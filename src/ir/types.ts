@@ -264,6 +264,10 @@ export interface PipelineArtifacts {
   readonly normalizedAst: unknown; // QAst
   /** The Core IR linear instruction sequence keyed by script name. */
   readonly ir: readonly ScriptUnit[];
+  /** The compile-time Env after executing the file top-level compile block.
+   *  Contains registered aliases, imports, required modules, functions, macros,
+   *  and module definitions.  Used by macro expansion and subsequent passes. */
+  readonly compileEnv: unknown; // Env
   /** Any diagnostics produced during the pipeline (empty = clean). */
   readonly diagnostics: readonly PipelineDiagnostic[];
 }

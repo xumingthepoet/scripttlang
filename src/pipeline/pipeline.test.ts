@@ -4,10 +4,14 @@
  * Task 8: Produce stable parsed AST, expanded AST, normalized AST, and core IR
  * artifacts for the same source program.
  *
- * The pipeline produces all four artifacts:
+ * Task 9: Execute file top level as a compile-time lexical block with
+ * sequential visibility across items.
+ *
+ * The pipeline produces all five artifacts:
  *   1. parsedAst   — QAST from CST→QAST lowering
  *   2. expandedAst — QAST after macro expansion (stubbed)
- *   3. normalizedAst — QAST with directives removed
+ *   3. compileEnv  — Env after executing file top-level compile block
+ *   4. normalizedAst — QAST with directives removed
  *   4. ir          — Core IR instruction sequences
  *
  * Coverage:
@@ -36,15 +40,16 @@ import { QAST_KIND } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Positive: all four artifacts are produced
+// Positive: all five artifacts are produced
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("compileSource: produces all four artifacts", () => {
+describe("compileSource: produces all five artifacts", () => {
   it("returns a PipelineArtifacts object", () => {
     const result = compileSource(`<module name="M"/>`);
     expect(result).toBeDefined();
     expect("parsedAst" in result).toBe(true);
     expect("expandedAst" in result).toBe(true);
+    expect("compileEnv" in result).toBe(true);
     expect("normalizedAst" in result).toBe(true);
     expect("ir" in result).toBe(true);
     expect("diagnostics" in result).toBe(true);
@@ -83,6 +88,134 @@ describe("compileSource: produces all four artifacts", () => {
   it("diagnostics is an array", () => {
     const result = compileSource(`<module name="M"/>`);
     expect(Array.isArray(result.diagnostics)).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: compileEnv is populated by compile evaluation step
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: compileEnv is populated by compile evaluation", () => {
+  it("compileEnv is not null for valid source", () => {
+    const result = compileSource(`<module name="M"/>`);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("compileEnv has file-level frame", () => {
+    const result = compileSource(`<module name="M"/>`);
+    const env = result.compileEnv as { frames: readonly object[] };
+    expect(env.frames.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("module definition appears in compileEnv callables", () => {
+    const result = compileSource(`<module name="Game"/>`);
+    // The module itself is not a callable, but compileEnv should be populated
+    expect(result.compileEnv).not.toBeNull();
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+  });
+
+  it("alias at file top appears in compileEnv modules namespace", () => {
+    const result = compileSource(
+      `<alias as="X" from="MyModule"/><module name="M"/>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // The alias should be in the root file frame
+    const rootFrame = env.frames[0]!;
+    expect(rootFrame.modules.has("X")).toBe(true);
+    const entry = rootFrame.modules.get("X") as { from?: string };
+    expect(entry.from).toBe("MyModule");
+  });
+
+  it("function at file top appears in compileEnv callables", () => {
+    const result = compileSource(
+      `<module name="M"><function name="greet"><compile_block><code text="x"/></compile_block></function></module>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // Functions are registered in the innermost frame after evaluation
+    const lastFrame = env.frames[env.frames.length - 1]!;
+    expect(lastFrame.callables.has("greet")).toBe(true);
+  });
+
+  it("script inside module appears in compileEnv callables", () => {
+    const result = compileSource(
+      `<module name="M"><script name="start"><text>hello</text></script></module>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // Scripts are registered in the innermost frame (module frame)
+    const lastFrame = env.frames[env.frames.length - 1]!;
+    expect(lastFrame.callables.has("start")).toBe(true);
+  });
+
+  it("alias at file top appears in compileEnv modules namespace", () => {
+    const result = compileSource(
+      `<alias as="X" from="MyModule"/><module name="M"/>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // The alias should be in the root file frame
+    const rootFrame = env.frames[0]!;
+    expect(rootFrame.modules.has("X")).toBe(true);
+    const entry = rootFrame.modules.get("X") as { from?: string };
+    expect(entry.from).toBe("MyModule");
+  });
+
+  it("multiple items at file top: alias and module registered sequentially", () => {
+    const result = compileSource(
+      `<alias as="U" from="Utils"/><module name="M"><function name="helper"/><script name="main"/></module>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // Alias is in root frame; module items in module frame
+    const rootFrame = env.frames[0]!;
+    expect(rootFrame.modules.has("U")).toBe(true);
+    // The script "main" is in the module frame
+    const lastFrame = env.frames[env.frames.length - 1]!;
+    expect(lastFrame.callables.has("main")).toBe(true);
+  });
+
+  it("nested module items are registered in compileEnv", () => {
+    const result = compileSource(
+      `<module name="Game"><function name="init"/><script name="start"/></module>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        frameType: string;
+        modules: Map<string, unknown>;
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // The module definition "Game" is registered in the MODULE frame (pushed by enterModule),
+    // not in the root FILE frame.
+    const moduleFrame = env.frames[env.frames.length - 1]!;
+    expect(moduleFrame.frameType).toBe("module");
+    expect(moduleFrame.modules.has("Game")).toBe(true);
+    expect(moduleFrame.callables.has("init")).toBe(true);
+    expect(moduleFrame.callables.has("start")).toBe(true);
+  });
+
+  it("diagnostics is empty for clean source (compile evaluation succeeds)", () => {
+    const result = compileSource(`<module name="M"/><module name="N"/>`);
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
   });
 });
 

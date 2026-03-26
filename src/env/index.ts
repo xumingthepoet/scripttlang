@@ -28,6 +28,7 @@ import {
   PHASE,
 } from "./types.js";
 export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, PHASE };
+export type { Env } from "./types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Frame stack operations

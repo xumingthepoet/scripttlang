@@ -177,10 +177,12 @@ describe("makeCompileCtx / makeMacroCtx / makeRuntimeCtx", () => {
     expect(Object.isFrozen(RUNTIME_CAPABILITIES)).toBe(true);
   });
 
-  it("EvalCtx is frozen (immutable)", () => {
+  it("EvalCtx env slot is mutable (for sequential directive propagation)", () => {
     const env = emptyEnv();
     const ctx = makeCompileCtx(env, makeNoopHandlers());
-    expect(Object.isFrozen(ctx)).toBe(true);
+    // The context object itself is not frozen; only the env slot is mutated
+    // to propagate directive effects through a sequence.  The Env itself is
+    // still immutable (all Env operations return new frozen Env instances).
     expect(Object.isFrozen(ctx.capabilities)).toBe(true);
   });
 
@@ -658,6 +660,110 @@ describe("eval — file", () => {
 
     const result = evaluate(file, ctx);
     expect(result).toBe(42);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — sequential visibility: later items see effects of earlier items
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — file top-level sequential visibility", () => {
+  it("alias registered in file top is visible in ctx.env after evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "X", from: "M" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The alias should be registered in the current frame's modules.
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.modules.has("X")).toBe(true);
+    const entry = frame.modules.get("X")!;
+    expect("from" in entry && entry.from).toBe("M");
+  });
+
+  it("function registered in file top is visible in ctx.env after evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "greet" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fnNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The function should be registered in the current frame's callables.
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.callables.has("greet")).toBe(true);
+  });
+
+  it("macro registered in file top is visible in ctx.env after evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const macroNode = node(QAST_KIND.MACRO, { name: "transform" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [macroNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.callables.has("transform")).toBe(true);
+  });
+
+  it("module registered in file top is visible in ctx.env after evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const modNode = node(QAST_KIND.MODULE, { name: "Game" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.modules.has("Game")).toBe(true);
+  });
+
+  it("script registered in file top is visible in ctx.env after evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const scriptNode = node(QAST_KIND.SCRIPT, { name: "start" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [scriptNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Scripts are registered in the innermost frame (a SCRIPT frame is pushed).
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.callables.has("start")).toBe(true);
+  });
+
+  it("multiple items evaluated sequentially: alias then function", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "A", from: "Alpha" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "foo" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode, fnNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Both should be registered in the same frame.
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.modules.has("A")).toBe(true);
+    expect(frame.callables.has("foo")).toBe(true);
+  });
+
+  it("module body items are evaluated sequentially with visibility", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "Lib", from: "Library" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "bar" });
+    const modNode = node(QAST_KIND.MODULE, { name: "Utils" }, [aliasNode, fnNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The module should have its own frame with both alias and function.
+    // Modules get their own frame pushed during evaluation.
+    // We check the module frame (second from end).
+    const moduleFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(moduleFrame.modules.has("Lib")).toBe(true);
+    expect(moduleFrame.callables.has("bar")).toBe(true);
   });
 });
 

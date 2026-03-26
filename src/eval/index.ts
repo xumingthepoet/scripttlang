@@ -145,6 +145,8 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     const innerEnv = enterModule(ctx.env, moduleRef);
     const innerCtx = { ...ctx, env: innerEnv };
     evalSeq(node.children, innerCtx);
+    // Propagate any env changes from the module body back to the parent.
+    ctx.env = innerCtx.env;
     return vNull();
   }
 
@@ -154,18 +156,26 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <script> missing name attribute");
 
-    // Register the script in the current scope.
-    const innerEnv = enterScript(ctx.env, name);
-    const callableEnv = registerFunction(innerEnv, name, node);
-    const scriptCtx = { ...ctx, env: callableEnv };
+    // Register the script in the CURRENT (parent) frame — not a new nested frame.
+    // This matches function/macro registration: the definition lives in the
+    // enclosing scope, and the body gets a fresh scope for its temps/breaks.
+    const callableEnv = registerFunction(ctx.env, name, node);
 
-    // In compile phase, script bodies are NOT executed (they are stored for runtime).
-    // In runtime phase, we fall through to eval the body.
+    // Enter a fresh script body scope (for temps/break/continue of the script body).
+    const bodyEnv = enterScript(callableEnv, name);
+    const scriptCtx = { ...ctx, env: bodyEnv };
+
+    // In compile phase, script bodies are NOT executed (stored for runtime).
     if (ctx.phase === PHASE.COMPILE || ctx.phase === PHASE.MACRO) {
+      // Propagate the registration up to the parent context.
+      ctx.env = callableEnv;
       return vNull();
     }
     // runtime: fall through to eval the body
-    return evalSeq(node.children, scriptCtx);
+    const result = evalSeq(node.children, scriptCtx);
+    // Propagate env changes from the script body back.
+    ctx.env = scriptCtx.env;
+    return result;
   }
 
   // ── Function declaration ──────────────────────────────────────────────────
@@ -175,8 +185,7 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     if (!name) throw new Error("[eval] <function> missing name attribute");
 
     // Register the function in the current scope (decl, not exec at compile time).
-    const callableEnv = registerFunction(ctx.env, name, node);
-    void callableEnv;
+    ctx.env = registerFunction(ctx.env, name, node);
     return vNull();
   }
 
@@ -186,8 +195,7 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <macro> missing name attribute");
 
-    const callableEnv = registerMacro(ctx.env, name, node);
-    void callableEnv;
+    ctx.env = registerMacro(ctx.env, name, node);
     return vNull();
   }
 
@@ -380,7 +388,7 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     const as = node.attrs.get("as") as string | undefined;
     const from = node.attrs.get("from") as string | undefined;
     if (!as || !from) return vNull();
-    void registerAlias(ctx.env, as, from);
+    ctx.env = registerAlias(ctx.env, as, from);
     return vNull();
   }
 
@@ -392,9 +400,9 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     if (!fn || !from) return vNull();
     const resolved = ctx.handlers.resolveModule(from, ctx.env) ?? from;
     // Register the imported function under its short name.
-    const entry = ctx.handlers.lookupCallable(fn, { ...ctx, env: ctx.env }.env);
+    const entry = ctx.handlers.lookupCallable(fn, ctx.env);
     if (entry) {
-      void registerImportedFunction(
+      ctx.env = registerImportedFunction(
         ctx.env,
         fn,
         fn,
@@ -410,7 +418,7 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
     requireCapability(ctx, node.kind);
     const moduleName = node.attrs.get("module") as string | undefined;
     if (!moduleName) return vNull();
-    void requireModule(ctx.env, moduleName);
+    ctx.env = requireModule(ctx.env, moduleName);
     return vNull();
   }
 
@@ -449,10 +457,17 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
  */
 function evalSeq(nodes: readonly QAst[], ctx: EvalCtx): Value | EvalSignal {
   let last: Value | EvalSignal = vNull();
+  // Use a mutable shell so that env updates from directive nodes accumulate
+  // and are visible to subsequent items in the same sequence.
+  const seqCtx = { ...ctx };
   for (const node of nodes) {
-    last = evaluate(node, ctx);
+    last = evaluate(node, seqCtx);
     if (isSignal(last)) return last;
   }
+  // Propagate the final env back to the caller's context so that nested
+  // evalSeq calls (e.g. module body) see the accumulated changes.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (ctx as any).env = seqCtx.env;
   return last;
 }
 
@@ -469,12 +484,16 @@ function evalSeq(nodes: readonly QAst[], ctx: EvalCtx): Value | EvalSignal {
  *   - handlers: compile-time code evaluation and module resolution
  */
 export function makeCompileCtx(env: Env, handlers: EvalHandlers): EvalCtx {
-  return Object.freeze({
+  // Note: the context object itself is NOT frozen here because the evaluator
+  // needs to mutate the env slot to propagate directive effects through a
+  // sequence.  The Env object itself is immutable (all operations return new
+  // frozen Env instances), so there is no hidden mutable state.
+  return {
     phase: PHASE.COMPILE,
     capabilities: COMPILE_CAPABILITIES,
     handlers,
     env,
-  });
+  };
 }
 
 /**
@@ -484,12 +503,12 @@ export function makeCompileCtx(env: Env, handlers: EvalHandlers): EvalCtx {
  * the result as an AST fragment rather than a runtime value.
  */
 export function makeMacroCtx(env: Env, handlers: EvalHandlers): EvalCtx {
-  return Object.freeze({
+  return {
     phase: PHASE.MACRO,
     capabilities: MACRO_CAPABILITIES,
     handlers,
     env,
-  });
+  };
 }
 
 /**
@@ -501,12 +520,12 @@ export function makeMacroCtx(env: Env, handlers: EvalHandlers): EvalCtx {
  *   - handlers: runtime code evaluation, VM interaction, event emission
  */
 export function makeRuntimeCtx(env: Env, handlers: EvalHandlers): EvalCtx {
-  return Object.freeze({
+  return {
     phase: PHASE.RUNTIME,
     capabilities: RUNTIME_CAPABILITIES,
     handlers,
     env,
-  });
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

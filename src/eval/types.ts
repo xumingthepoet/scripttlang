@@ -252,6 +252,8 @@ export interface EvalCtx {
 
   /**
    * The current lexical environment (shared across phases; Env carries no phase).
+   * Mutable so the evaluator can propagate env changes through a sequence of
+   * directive evaluations within the same context.
    */
-  readonly env: Env;
+  env: Env;
 }
