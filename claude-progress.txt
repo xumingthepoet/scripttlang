@@ -3,7 +3,7 @@ Session 1 initializer handoff
 What I learned from docs/goal.txt
 - The language uses XML as surface syntax, but QAST is the only canonical AST.
 - Ast is a first-class Value, and there must be one canonical Value model across compile, macro, and runtime phases.
-- There must be one canonical Env model and one evaluator core shared by compile helpers, macros, REPL, and runtime.
+- There must be one canonical Env model and one canonical evaluator core shared by compile helpers, macros, REPL, and runtime.
 - Expansion stays in QAST until fixpoint; only then do validation, attr cleanup, normalization, and IR lowering run.
 - The module system must follow Elixir-style alias/import/require/use rules, and use expands through a __using__ macro.
 - The runtime core is intentionally thin: text, input, call, goto, return, end, save, resume, and host events.
@@ -22,8 +22,8 @@ Commands future agents should run first
 - npm run build
 
 Highest-priority unfinished task to tackle next
-- feature_list.json task 1: Parse a full XML source file into a CST that preserves top-level item order and source spans.
-- That task should establish the durable source-span and ordering guarantees needed by nearly every later AST, env, macro, and diagnostics task.
+- feature_list.json task 2: Lower allowed file-top nodes into a file-level compile block QAST and reject runtime-only nodes at file top.
+- Task 2 builds on the CST from task 1 to begin the CST-to-QAST lowering pipeline.
 
 Verification recorded in this session
 - 2026-03-27: npm run check -> passed (eslint, prettier --check, vitest).
@@ -36,3 +36,58 @@ Completion status
 
 Current worktree notes
 - Uncommitted additions are limited to /Users/xuming/work/scriptlang-ts/feature_list.json and /Users/xuming/work/scriptlang-ts/claude-progress.txt.
+
+══════════════════════════════════════════════════════════════
+Session 2 (2026-03-27) — Full XML CST parser implementation
+══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 1 (Parse a full XML source file into a CST that preserves
+  top-level item order and source spans) with full test coverage.
+- Built src/utils/span.ts: SrcCursor for character-by-character scanning with
+  precise byte-offset, line, and column tracking; PosSnapshot for span
+  reconstruction; makeSourceSpan() for constructing SourceSpan objects with
+  offsets, start, and end views.
+- Built src/parser/cst.ts: All CST node types (XmlDocument, XmlElement,
+  XmlText, XmlComment, XmlPi, XmlCdata, XmlAttr) with kind-tag constants,
+  type guards, and documentation.
+- Built src/parser/index.ts: Custom recursive-descent XML parser producing
+  CST nodes with precise source spans. Handles elements (self-closing and
+  regular), attributes (single/double quotes, spaces around '='), text,
+  comments, PIs, CDATA, and doctype. XML prolog (<?xml?>) is consumed
+  silently; non-xml PIs are kept as top-level nodes.
+- Built src/parser/index.test.ts: 41 tests covering structural parsing,
+  source span accuracy (offset, line, column for all node types), edge
+  cases (multi-line, whitespace-only text, CDATA, PIs, comments), narrative
+  language elements, error reporting, and top-level ordering guarantee.
+- Fixed several subtle bugs during development:
+  * off-by-one in comment/PI/CDATA span computation (snapshot must be taken
+    BEFORE consuming opening delimiter)
+  * wrong lookahead condition in parseComment (was stopping at '>' instead
+    of the last '-' of '-->')
+  * duplicate 'text' field in SrcCursor class
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (41 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 1 marked as passing in feature_list.json
+
+Completion status
+- 1/200 tasks passing (task 1: XML CST parser)
+
+Current worktree notes
+- Clean git state after commit b9749cc
+- No uncommitted changes
+- Next task to implement: Task 2 (Lower allowed file-top nodes into file-level compile block QAST)
+
+Key architectural decisions made during this session
+- SrcCursor is a class (not a plain object) to encapsulate position tracking
+- SourceSpan uses three complementary views (offsets, start, end) so callers
+  can pick whichever is most convenient
+- CST is NOT QAST — CST is the raw parsed representation; QAST lowering
+  is a separate subsequent pass (task 2+)
+- XML prolog (<?xml?>) is consumed silently during parsing, not emitted as a
+  top-level CST node — this is a reasonable design choice that may need
+  revisiting if prolog metadata needs to be preserved
+- All CST nodes are immutable (readonly fields) — aligns with the
+  immutability coding rule
