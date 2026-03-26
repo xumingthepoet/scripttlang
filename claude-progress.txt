@@ -207,3 +207,57 @@ Key architectural decisions made during this session
 - The attrs map is double-frozen (Map object + Map.entries) to prevent mutation
 - All 26 node kinds are covered with both individual kind-specific tests and
   tree-walk tests that catch regressions in any node kind automatically
+
+═══════════════════════════════════════════════════════════════
+Session 5 (2026-03-27) — Canonical Value type model (Task 4)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 4 (index 3): canonical Value union shared by compile,
+  macro, and runtime phases per goal.txt §6.2.
+- Built src/value/types.ts: full Value type system with 10 variants
+  (VNull, VBool, VInt, VFloat, VString, VList, VMap, VFunctionRef,
+  VScriptRef, VAst/QAst), VALUE_TYPE constants, constructors, type
+  guards, valueEq() structural equality, eqKey() stable string key,
+  getValueType() tag accessor. All objects are frozen.
+  VMap deduplicates keys using structural equality (valueEq).
+- Built src/value/types.test.ts: 83 tests covering all variants,
+  type guard accuracy, immutability, valueEq(), eqKey(), getValueType(),
+  and a TypeScript exhaustiveness check that will fail if a new Value
+  variant is added without updating allVariants().
+- Fixed 2 bugs found during test development:
+  * isList guard was too loose — added elements property check so
+    { type: "list" } is no longer mistakenly identified as VList
+  * vMap keys deduplication used === for key comparison; changed to
+    eqKey-based deduplication for proper structural equality
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (190 tests, 0 lint errors, 0 format errors)
+- Task 4 marked as passing in feature_list.json
+
+Completion status
+- 4/200 tasks passing (task 1: XML CST parser; task 2: CST→QAST lowering;
+  task 3: canonical QAST shape; task 4: canonical Value type model)
+
+Current worktree notes
+- Clean git state after commit 700eadf
+- No uncommitted changes
+- Next task to implement: Task 5 (index 4): "Represent compile, macro, and
+  runtime lexical scopes with one canonical Env model instead of
+  phase-specific objects."
+
+Key architectural decisions made during this session
+- Scalar primitives (Null, Bool, Int, Float, String) are plain JS values
+  (no wrapping) for zero-overhead interop with Rhai evaluator
+- Container/reference types (List, Map, FunctionRef, ScriptRef, Ast) use
+  explicit { type: "..." } tagged objects so type guards can safely
+  discriminate them from plain objects
+- VList uses parallel arrays (elements: readonly Value[]) matching
+  the goal.txt requirement; no special list cell/cons structure
+- VMap uses parallel key/value arrays (keys: readonly Value[],
+  values: readonly Value[]) for stable ordering and serializability;
+  deduplication uses eqKey() structural equality
+- All Value objects are frozen (Object.freeze) to guarantee immutability
+  across compile, macro, and runtime phases
+- valueEq() is structural (recursive for List/Map, id-based for Ast,
+  module+name-based for FunctionRef/ScriptRef)
