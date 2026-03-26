@@ -1,0 +1,607 @@
+/**
+ * Canonical Env model — operations.
+ *
+ * Every operation that modifies the Env returns a NEW Env object, preserving
+ * the immutability guarantee established in types.ts.  No operation mutates
+ * an existing Env or its frames.
+ *
+ * Namespace lookup order (goal.txt §12):
+ *   Values:   temp → args → visible attr → var  (innermost frame first)
+ *   Callables: local function → imported function → remote #m.f
+ *   Modules:  alias → absolute module name
+ */
+
+import type { Value } from "../value/types.js";
+import type {
+  AliasEntry,
+  CallableEntry,
+  Env,
+  EnvFrame,
+  FrameType,
+  ModuleRef,
+} from "./types.js";
+import { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, makeFrame } from "./types.js";
+export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Frame stack operations
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Push a new lexical frame onto the Env and return a NEW Env.
+ *
+ * @param env       The current Env.
+ * @param frameType What syntactic construct opens the new scope.
+ * @param name      Optional display name (module, function, or script name).
+ */
+export function pushFrame(env: Env, frameType: FrameType, name?: string): Env {
+  const frame = makeFrame(frameType, name);
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze([...env.frames, frame]),
+  });
+}
+
+/**
+ * Pop the current (innermost) frame and return a NEW Env.
+ *
+ * The file-level frame can never be popped (the stack always has ≥1 frame).
+ *
+ * @throws Error if attempting to pop the root frame.
+ */
+export function popFrame(env: Env): Env {
+  if (env.frames.length <= 1) {
+    throw new Error("Cannot pop the root file-level frame");
+  }
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(env.frames.slice(0, -1)),
+  });
+}
+
+/**
+ * Return the current (innermost) frame, or the root frame if the stack is
+ * somehow empty (defensive; should never happen with a well-formed Env).
+ */
+export function currentFrame(env: Env): EnvFrame {
+  return env.frames[env.frames.length - 1] ?? env.frames[0]!;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Value namespace
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Look up a value (temp / args / attr / var) by searching from the innermost
+ * frame outward.  Returns undefined if the name is not bound in any frame.
+ */
+export function getValue(env: Env, name: string): Value | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.values.has(name)) {
+      return frame.values.get(name);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Set a value binding in the CURRENT (innermost) frame only.
+ * This creates a new Env; the previous frame is preserved unchanged.
+ *
+ * Use this for: temp declarations, argument binding, var writes.
+ * For new temp declarations in a scope use setValue after pushFrame.
+ */
+export function setValue(env: Env, name: string, value: Value): Env {
+  const top = currentFrame(env);
+  const newValues = new Map(top.values);
+  newValues.set(name, value);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    values: Object.freeze(newValues),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Check whether a value name is bound in any visible frame.
+ * (Short-hand for getValue(env, name) !== undefined.)
+ */
+export function hasValue(env: Env, name: string): boolean {
+  return getValue(env, name) !== undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Callable namespace
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Look up a callable (function / macro / imported function) by searching from
+ * the innermost frame outward.  Returns undefined if not found.
+ *
+ * Remote #m.f lookups are NOT handled here — they go through resolveRemote().
+ */
+export function getCallable(env: Env, name: string): CallableEntry | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.callables.has(name)) {
+      return frame.callables.get(name);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Register a callable (function or macro) in the current frame.
+ * Returns a NEW Env.
+ *
+ * @param variant  FUNCTION | MACRO | IMPORTED_FUNCTION
+ * @param name     Local name (may differ from the node's attr["name"]).
+ * @param node     The defining QAST node.
+ * @param importedFrom  Module prefix if imported.
+ */
+export function registerCallable(
+  env: Env,
+  variant: CallableEntry["variant"],
+  name: string,
+  node: CallableEntry["node"],
+  importedFrom?: string,
+): Env {
+  const top = currentFrame(env);
+  const entry: CallableEntry = Object.freeze({
+    variant,
+    node,
+    ...(importedFrom !== undefined ? { importedFrom } : {}),
+  });
+  const newCallables = new Map(top.callables);
+  newCallables.set(name, entry);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    callables: Object.freeze(newCallables),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Register a local function in the current frame.
+ */
+export function registerFunction(
+  env: Env,
+  name: string,
+  node: CallableEntry["node"],
+): Env {
+  return registerCallable(env, CALLABLE_VARIANT.FUNCTION, name, node);
+}
+
+/**
+ * Register a local macro in the current frame.
+ */
+export function registerMacro(
+  env: Env,
+  name: string,
+  node: CallableEntry["node"],
+): Env {
+  return registerCallable(env, CALLABLE_VARIANT.MACRO, name, node);
+}
+
+/**
+ * Register an imported function in the current frame.
+ */
+export function registerImportedFunction(
+  env: Env,
+  localName: string,
+  remoteName: string,
+  node: CallableEntry["node"],
+  importedFrom: string,
+): Env {
+  // The callable is stored under its LOCAL name; the importedFrom field
+  // tracks the origin for diagnostics and remote resolution.
+  const top = currentFrame(env);
+  const entry: CallableEntry = Object.freeze({
+    variant: CALLABLE_VARIANT.IMPORTED_FUNCTION,
+    node,
+    importedFrom,
+  });
+  const newCallables = new Map(top.callables);
+  newCallables.set(localName, entry);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    callables: Object.freeze(newCallables),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Module namespace
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Look up a module definition or alias in the current and parent frames.
+ * Resolution order: alias → absolute module name (innermost frame first).
+ *
+ * Returns the ModuleRef or AliasEntry, or undefined if not found.
+ */
+export function getModuleEntry(
+  env: Env,
+  name: string,
+): ModuleRef | AliasEntry | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.modules.has(name)) {
+      return frame.modules.get(name);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Register a module definition in the current frame.
+ * Returns a NEW Env.
+ */
+export function registerModule(env: Env, ref: ModuleRef): Env {
+  const top = currentFrame(env);
+  const newModules = new Map(top.modules);
+  newModules.set(ref.name, ref);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    modules: Object.freeze(newModules),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Register an alias (short-name → resolved-module-prefix mapping) in the
+ * current frame.  Returns a NEW Env.
+ */
+export function registerAlias(env: Env, as: string, from: string): Env {
+  const top = currentFrame(env);
+  const entry: AliasEntry = Object.freeze({ as, from });
+  const newModules = new Map(top.modules);
+  newModules.set(as, entry);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    modules: Object.freeze(newModules),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Resolve a module name through the alias chain.
+ *
+ * If `name` is an alias, returns the resolved module prefix.
+ * If `name` is an absolute module name (starts with uppercase), returns it as-is.
+ * If `name` is not found, returns undefined.
+ *
+ * Per goal.txt §12.4: lookup order is 1. lexical alias 2. absolute module name.
+ */
+export function resolveModule(env: Env, name: string): string | undefined {
+  // Absolute module names start with an uppercase letter.
+  if (/^[A-Z]/.test(name)) {
+    // Verify the absolute name actually exists as a module definition.
+    const entry = getModuleEntry(env, name);
+    if (entry !== undefined) return name;
+    return undefined;
+  }
+  // Try alias resolution.  If the alias resolves to another alias name (chain),
+  // keep resolving until we reach an absolute module name.
+  const entry = getModuleEntry(env, name);
+  if (entry === undefined) return undefined;
+  if ("from" in entry) {
+    // Recursively resolve the alias target (handles alias chains).
+    return resolveModule(env, entry.from);
+  }
+  // It's a ModuleRef with a name field — return the absolute module name.
+  return entry.name;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Require / use
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Mark a module as "required" (宏模块已启用) in the current frame.
+ *
+ * This is a lightweight flag: unlike registerModule which stores a ModuleRef,
+ * requiredModules just tracks which modules have been `require`d so that
+ * macro calls can be dispatched correctly.
+ *
+ * The set of required modules is stored on the current frame under a
+ * synthetic "__required" key in the modules map.
+ */
+export function requireModule(env: Env, moduleName: string): Env {
+  const top = currentFrame(env);
+  const newModules = new Map(top.modules);
+  const required: ReadonlySet<string> =
+    (newModules.get("__required") as unknown as ReadonlySet<string>) ??
+    new Set<string>();
+  const newRequired = new Set(required);
+  newRequired.add(moduleName);
+  newModules.set(
+    "__required",
+    Object.freeze(newRequired) as unknown as ModuleRef | AliasEntry,
+  );
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    modules: Object.freeze(newModules),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Return the set of module names that have been `require`d in the current
+ * frame (and all parent frames, innermost first).
+ */
+export function getRequiredModules(env: Env): Set<string> {
+  const result = new Set<string>();
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const required = env.frames[i]!.modules.get("__required") as unknown as
+      | ReadonlySet<string>
+      | undefined;
+    if (required) {
+      for (const m of required) result.add(m);
+    }
+  }
+  return result;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Module context helpers (__MODULE__ / __CALLER__)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Return the current module context (__MODULE__ equivalent).
+ * Returns null when evaluation is happening at the file top level with no
+ * enclosing module.
+ */
+export function getModuleContext(env: Env): ModuleRef | null {
+  return env.currentModule;
+}
+
+/**
+ * Return the compile-time caller context (__CALLER__ equivalent).
+ * Only populated when eval() is called inside macro expansion.
+ */
+export function getCallerContext(env: Env): ModuleRef | null {
+  return env.caller;
+}
+
+/**
+ * Return a NEW Env with the currentModule field set to `ref`.
+ * This is called when entering a module body during expand.
+ */
+export function setModuleContext(env: Env, ref: ModuleRef | null): Env {
+  return Object.freeze({
+    ...env,
+    currentModule: ref,
+  });
+}
+
+/**
+ * Return a NEW Env with the caller field set to `ref`.
+ * This is called by the macro expander when invoking a macro.
+ */
+export function setCallerContext(env: Env, ref: ModuleRef | null): Env {
+  return Object.freeze({
+    ...env,
+    caller: ref,
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Scope helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Return a NEW Env representing entering a named module scope.
+ *
+ * This is a convenience that:
+ *   1. Pushes a MODULE frame
+ *   2. Registers the module definition
+ *   3. Sets currentModule to the new ModuleRef
+ *
+ * The returned Env is ready for expanding the module body.
+ */
+export function enterModule(env: Env, moduleRef: ModuleRef): Env {
+  const withFrame = pushFrame(env, FRAME_TYPE.MODULE, moduleRef.name);
+  const withDef = registerModule(withFrame, moduleRef);
+  return setModuleContext(withDef, moduleRef);
+}
+
+/**
+ * Return a NEW Env representing exiting the current module scope.
+ *
+ * This pops the MODULE frame and restores currentModule to the parent module
+ * (or null if the parent was the file level).
+ */
+export function leaveModule(env: Env): Env {
+  const popped = popFrame(env);
+  // Restore currentModule to the enclosing module, if any.
+  // Walk parent frames to find the nearest MODULE frame.
+  let parentModule: ModuleRef | null = null;
+  for (let i = popped.frames.length - 1; i >= 0; i--) {
+    const f = popped.frames[i]!;
+    if (f.frameType === FRAME_TYPE.MODULE && f.name) {
+      const entry = f.modules.get(f.name);
+      if (entry !== undefined && "node" in entry) {
+        parentModule = entry;
+        break;
+      }
+    }
+  }
+  return Object.freeze({
+    ...popped,
+    currentModule: parentModule,
+  });
+}
+
+/**
+ * Return a NEW Env representing entering a function body.
+ *
+ * The function's QAST node should already be registered via registerFunction
+ * BEFORE calling this (so the callable is visible in the parent scope).
+ *
+ * @param name  The function name (for diagnostics).
+ */
+export function enterFunction(env: Env, name: string): Env {
+  return pushFrame(env, FRAME_TYPE.FUNCTION, name);
+}
+
+/**
+ * Return a NEW Env representing entering a macro body.
+ *
+ * The macro's QAST node should already be registered via registerMacro
+ * BEFORE calling this.
+ *
+ * @param name  The macro name (for diagnostics).
+ */
+export function enterMacro(env: Env, name: string): Env {
+  return pushFrame(env, FRAME_TYPE.MACRO, name);
+}
+
+/**
+ * Return a NEW Env representing entering a script body.
+ *
+ * @param name  The script name (for diagnostics).
+ */
+export function enterScript(env: Env, name: string): Env {
+  return pushFrame(env, FRAME_TYPE.SCRIPT, name);
+}
+
+/**
+ * Return a NEW Env representing entering a loop body (for break/continue validation).
+ *
+ * @param name  Optional label for the loop.
+ */
+export function enterLoop(env: Env, name?: string): Env {
+  return pushFrame(env, FRAME_TYPE.LOOP, name);
+}
+
+/**
+ * Return a NEW Env representing entering a compile block scope.
+ */
+export function enterCompileBlock(env: Env): Env {
+  return pushFrame(env, FRAME_TYPE.COMPILE_BLOCK);
+}
+
+/**
+ * Return a NEW Env representing exiting a compile block scope.
+ */
+export function leaveCompileBlock(env: Env): Env {
+  return popFrame(env);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Break / continue frame guard
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Return true when the current Env has a LOOP frame visible in its chain.
+ * Used to validate that break/continue appear only inside loop bodies.
+ */
+export function isInsideLoop(env: Env): boolean {
+  return env.frames.some((f) => f.frameType === FRAME_TYPE.LOOP);
+}
+
+/**
+ * Return the nearest enclosing loop frame, or undefined if not inside a loop.
+ */
+export function getEnclosingLoop(env: Env): EnvFrame | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const f = env.frames[i]!;
+    if (f.frameType === FRAME_TYPE.LOOP) return f;
+  }
+  return undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Frame introspection
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Return all frame type labels from root to current (for debugging / diagnostics).
+ */
+export function frameTypes(env: Env): FrameType[] {
+  return env.frames.map((f) => f.frameType);
+}
+
+/**
+ * Return the depth of the frame stack (≥ 1; the root file frame is always present).
+ */
+export function frameDepth(env: Env): number {
+  return env.frames.length;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Binding existence checks (used by linter / validator)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * True when a name is bound as a value (temp / args / attr / var) in any visible frame.
+ */
+export function isValueBound(env: Env, name: string): boolean {
+  return getValue(env, name) !== undefined;
+}
+
+/**
+ * True when a name is registered as a callable in any visible frame.
+ */
+export function isCallableBound(env: Env, name: string): boolean {
+  return getCallable(env, name) !== undefined;
+}
+
+/**
+ * True when a name is registered as a module or alias in any visible frame.
+ */
+export function isModuleBound(env: Env, name: string): boolean {
+  return getModuleEntry(env, name) !== undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Immutability helpers (for tests)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Return true when the Env and all its frames are deeply frozen.
+ * Used in tests to verify immutability guarantees.
+ */
+export function isEnvFrozen(env: Env): boolean {
+  if (!Object.isFrozen(env)) return false;
+  if (!Object.isFrozen(env.frames)) return false;
+  for (const frame of env.frames) {
+    if (!Object.isFrozen(frame)) return false;
+    if (!Object.isFrozen(frame.values)) return false;
+    if (!Object.isFrozen(frame.callables)) return false;
+    if (!Object.isFrozen(frame.modules)) return false;
+  }
+  return true;
+}

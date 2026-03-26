@@ -1,0 +1,241 @@
+/**
+ * Canonical Env model for the narrative language.
+ *
+ * Per goal.txt §6.3, there must be exactly ONE canonical Env type shared by
+ * compile, macro, and runtime phases.  The Env model covers:
+ *   - Lexical scoping (nested frames, chain lookup)
+ *   - Three namespaces: values, callables, modules
+ *   - Compile directives: alias / import / require / use
+ *   - Module-level metadata (__MODULE__, __CALLER__)
+ *
+ * All three phases share this same Env representation; the evaluator core
+ * operates on the same Env structure regardless of phase.  Only the
+ * surrounding context (ctx.phase) determines what side-effects are allowed.
+ *
+ * Design decisions:
+ *   - Immutable: every mutating operation returns a NEW Env (frames are
+ *     frozen objects).  This guarantees no hidden shared state across phases.
+ *   - Frame stack: the Env owns a stack of lexical frames; lookups cascade
+ *     through the chain from innermost to outermost.
+ *   - Three namespaces per frame:
+ *       values    — temp / args / visible attr / var
+ *       callables — function / macro / imported function
+ *       modules   — module definitions / alias prefixes
+ *   - ModuleRef carries compile-time metadata (attrs, line 1 col 1 source loc)
+ *     so that __MODULE__ and __CALLER__ can be populated during expansion.
+ *   - No phase field here — phase belongs to the surrounding EvalCtx, which
+ *     is the only thing that differs between compile and runtime entry-points.
+ */
+
+import type { QAst } from "../qast/types.js";
+import type { Value } from "../value/types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase (documented intent; the field lives in EvalCtx, not Env)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The compilation / evaluation phase.
+ *
+ * Phase is stored in EvalCtx, not Env, so that the same Env can be used
+ * in different phases (e.g. a macro called during compile, or a function
+ * called at runtime — both use the same Env structure).
+ */
+export const PHASE = {
+  COMPILE: "compile",
+  MACRO: "macro",
+  RUNTIME: "runtime",
+} as const;
+
+export type Phase = (typeof PHASE)[keyof typeof PHASE];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Frame type
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The syntactic construct that introduced a new lexical scope.
+ *
+ * Used for diagnostics, for break/continue validation (loop frames), and
+ * for __MODULE__ / __CALLER__ tracking.
+ */
+export const FRAME_TYPE = {
+  FILE: "file",
+  MODULE: "module",
+  FUNCTION: "function",
+  MACRO: "macro",
+  SCRIPT: "script",
+  COMPILE_BLOCK: "compile_block",
+  LOOP: "loop",
+} as const;
+
+export type FrameType = (typeof FRAME_TYPE)[keyof typeof FRAME_TYPE];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Callable entry
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The variant of a callable registered in the callable namespace. */
+export const CALLABLE_VARIANT = {
+  FUNCTION: "function",
+  MACRO: "macro",
+  IMPORTED_FUNCTION: "imported_function",
+} as const;
+
+export type CallableVariant =
+  (typeof CALLABLE_VARIANT)[keyof typeof CALLABLE_VARIANT];
+
+/** A registered callable (function or macro) in the callable namespace. */
+export interface CallableEntry {
+  readonly variant: CallableVariant;
+  /** The QAST node that defines this callable (QFunction or QMacro). */
+  readonly node: QAst;
+  /**
+   * For imported functions: the original module prefix (e.g. `"Utils"`).
+   * Undefined for locally defined or macro callables.
+   */
+  readonly importedFrom?: string;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Module reference
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A module reference in the module namespace.
+ *
+ * Carries the module's own QAST node plus compile-time metadata so that
+ * __MODULE__ and __CALLER__ can be populated accurately during expansion.
+ */
+export interface ModuleRef {
+  /** The defining QModule node. */
+  readonly node: QAst;
+  /**
+   * Module name (e.g. `"Game"`).  Used for diagnostics and __MODULE__ population.
+   */
+  readonly name: string;
+  /**
+   * Source location of the module declaration (line 1, col 1 of the <module> tag).
+   * Used for __MODULE__ / __CALLER__ tracking.
+   */
+  readonly loc: {
+    readonly line: number;
+    readonly col: number;
+  };
+}
+
+/**
+ * An alias entry: maps a short alias name to the resolved module prefix.
+ *
+ * Example: `<alias as="U" from="Utils"/>` → alias `"U"` → resolved `"Utils"`.
+ */
+export interface AliasEntry {
+  /** The alias short name (e.g. `"U"`). */
+  readonly as: string;
+  /** The resolved module prefix (e.g. `"Utils"`). */
+  readonly from: string;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Frame
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One lexical scope frame.
+ *
+ * A frame groups bindings for three namespaces that are visible within that
+ * scope.  Child scopes can shadow names from parent frames; lookups always
+ * search from the innermost frame outward.
+ */
+export interface EnvFrame {
+  /** What syntactic construct opened this frame. */
+  readonly frameType: FrameType;
+  /**
+   * Optional human-readable name (e.g. the module name, function name, or
+   * script name).  Used for diagnostics and __MODULE__ population.
+   */
+  readonly name?: string;
+  /**
+   * Value namespace: temp / args / visible attr / var bindings.
+   * Keys are Symbol strings; values are canonical Values.
+   */
+  readonly values: ReadonlyMap<string, Value>;
+  /**
+   * Callable namespace: locally defined function/macro nodes, plus imported
+   * functions registered in this scope.
+   */
+  readonly callables: ReadonlyMap<string, CallableEntry>;
+  /**
+   * Module namespace: module definitions and alias prefixes visible in this scope.
+   */
+  readonly modules: ReadonlyMap<string, ModuleRef | AliasEntry>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Env
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The canonical lexical environment.
+ *
+ * Env is an immutable stack of lexical frames.  The top frame is the current
+ * scope; lookups cascade through the frame chain from innermost to outermost.
+ *
+ * Every mutating operation (push, set, register) returns a NEW Env rather
+ * than mutating the receiver, guaranteeing no shared mutable state across
+ * phases or concurrent evaluations.
+ */
+export interface Env {
+  /**
+   * The stack of lexical frames, innermost last.
+   * The last element is the current (innermost) scope.
+   */
+  readonly frames: readonly EnvFrame[];
+
+  /**
+   * The module in which the current evaluation is happening.
+   * Used to populate __MODULE__ for macros and to resolve bare references.
+   */
+  readonly currentModule: ModuleRef | null;
+
+  /**
+   * The compile-time caller context for the current macro invocation.
+   * Only populated when eval() is called inside macro expansion.
+   * Used to populate __CALLER__ for __using__ macros.
+   */
+  readonly caller: ModuleRef | null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EnvFrame factory (plain frozen objects)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Build a new empty EnvFrame with the given frame type and optional name.
+ *
+ * All three namespaces are initialised as empty frozen Maps so that the
+ * frame is safe to share immediately.
+ */
+export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
+  return Object.freeze({
+    frameType,
+    name,
+    values: Object.freeze(new Map<string, Value>()),
+    callables: Object.freeze(new Map<string, CallableEntry>()),
+    modules: Object.freeze(new Map<string, ModuleRef | AliasEntry>()),
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Initial / empty Env
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** An empty Env with a single empty file-level frame. */
+export function emptyEnv(): Env {
+  const root = makeFrame(FRAME_TYPE.FILE);
+  return Object.freeze({
+    frames: Object.freeze([root]),
+    currentModule: null,
+    caller: null,
+  });
+}
