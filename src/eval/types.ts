@@ -1,0 +1,257 @@
+/**
+ * Canonical evaluator core — types.
+ *
+ * Per goal.txt §6.4 and §22, there must be exactly ONE evaluator core shared by
+ * compile, macro, and runtime phases.  The eval() function operates identically on
+ * QAST nodes regardless of phase; the only differences are:
+ *   - ctx.phase       (compile | macro | runtime)
+ *   - ctx.capabilities  (which node kinds are allowed)
+ *   - ctx.handlers   (the side-effect interface)
+ *
+ * Design decisions:
+ *   - EvalResult is a discriminated union covering normal values and control-flow
+ *     signals (break / continue / return / end).  Throwing is NOT used for control
+ *     flow — signals are explicit values, making the evaluator deterministically
+ *     testable.
+ *   - EvalHandlers is the pluggable side-effect layer.  The same eval() body
+ *     calls different handler implementations for compile vs runtime.
+ *   - Capabilities are a Set<string> of allowed QAST node kinds.  The evaluator
+ *     checks a capability before processing a node and throws a descriptive error
+ *     if the node kind is not allowed in the current phase.
+ *   - All three phases share the same Env structure (§6.3); Env carries no phase.
+ *   - Phase is stored in EvalCtx so the same Env can be reused across phases
+ *     (e.g. a macro's Env is passed back into the runtime evaluator unchanged).
+ */
+
+import type { Env } from "../env/types.js";
+import type { Phase } from "../env/types.js";
+import type { Value } from "../value/types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EvalResult — explicit result including control-flow signals
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Control-flow signals produced by break / continue / return / end nodes.
+ * These are NOT thrown — they are returned as ordinary values so that the
+ * evaluator can propagate them up the call stack without try/catch overhead.
+ */
+export type EvalSignal =
+  | { readonly type: "break"; readonly label?: string }
+  | { readonly type: "continue"; readonly label?: string }
+  | { readonly type: "return"; readonly value: Value }
+  | { readonly type: "end" };
+
+/** True when the result is a control-flow signal (break/continue/return/end). */
+export function isSignal(v: EvalSignal | Value): v is EvalSignal {
+  return (
+    v !== null &&
+    typeof v === "object" &&
+    "type" in v &&
+    (v.type === "break" ||
+      v.type === "continue" ||
+      v.type === "return" ||
+      v.type === "end")
+  );
+}
+
+/** Extract the value from a return signal, or return the value as-is. */
+export function signalValue(v: EvalSignal | Value): Value {
+  if (isSignal(v)) {
+    if (v.type === "return") return v.value;
+    return null;
+  }
+  return v;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Capabilities — which node kinds are allowed per phase
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The set of QAST node kinds (head symbols) that the evaluator is allowed to
+ * process in a given phase.
+ *
+ * - Compile phase: declarations + control flow + code evaluation
+ *   (no runtime nodes: text / input / call / goto / end)
+ * - Macro phase: same as compile, plus macros transform AST
+ * - Runtime phase: all script-body nodes + runtime control flow
+ *   (no compile directives: alias / import / require / use)
+ */
+export type EvalCapabilities = ReadonlySet<string>;
+
+/** Capability constants for the compile phase. */
+export const COMPILE_CAPABILITIES: EvalCapabilities = Object.freeze(
+  new Set([
+    // Declarations (processed during compile)
+    "module",
+    "function",
+    "macro",
+    "attr",
+    "var",
+    // Compile-block nodes
+    "compile_block",
+    "temp",
+    "code",
+    "if",
+    "while",
+    "for_each",
+    "break",
+    "continue",
+    "return",
+    "group",
+    // Module directives
+    "alias",
+    "import",
+    "require",
+    "use",
+    // Script declaration (registered but not executed at compile time)
+    "script",
+  ]),
+);
+
+/** Capability constants for the macro phase (same as compile; macro transformer
+ *  has access to the same nodes but treats them as AST fragments). */
+export const MACRO_CAPABILITIES: EvalCapabilities = Object.freeze(
+  new Set([
+    "module",
+    "function",
+    "macro",
+    "attr",
+    "var",
+    "compile_block",
+    "temp",
+    "code",
+    "if",
+    "while",
+    "for_each",
+    "break",
+    "continue",
+    "group",
+    "alias",
+    "import",
+    "require",
+    "use",
+    "script",
+    // Additional nodes accessible during macro expansion
+    "text",
+    "input",
+    "call",
+    "goto",
+    "return",
+    "end",
+  ]),
+);
+
+/** Capability constants for the runtime phase. */
+export const RUNTIME_CAPABILITIES: EvalCapabilities = Object.freeze(
+  new Set([
+    // Declarations visible at runtime (script only — no new module/function defs)
+    "script",
+    // Runtime-block nodes
+    "compile_block",
+    "temp",
+    "code",
+    "if",
+    "while",
+    "for_each",
+    "break",
+    "continue",
+    "group",
+    // Script-body nodes
+    "text",
+    "input",
+    "call",
+    "goto",
+    "return",
+    "end",
+  ]),
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EvalHandlers — the pluggable side-effect interface
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The side-effect operations that eval() delegates to the surrounding context.
+ *
+ * By providing different handler implementations, the same eval() core can serve:
+ *   - Compile phase: evaluate Rhai expressions against the compile Env
+ *   - Macro phase: same, but macro bodies return AST fragments
+ *   - Runtime phase: emit text/input events, manage call stack, interact with the VM
+ *
+ * Handlers are NOT responsible for control-flow signals (break/continue/return/end).
+ * Those are detected and returned directly by the evaluator.
+ */
+export interface EvalHandlers {
+  /**
+   * Evaluate a Rhai code snippet and return its result as a Value.
+   *
+   * Compile/runtime: this is the Rhai interpreter call.
+   * Macro phase: used to evaluate `when=` conditions and unquote expressions.
+   *
+   * @param code    The Rhai source text (e.g. the content of a <code> node).
+   * @param env     The current lexical environment.
+   * @returns The Value produced by evaluating the code.
+   */
+  readonly evalCode: (code: string, env: Env) => Value;
+
+  /**
+   * Look up a callable by its local name in the current environment.
+   *
+   * @param name  The function / macro name to look up.
+   * @param env   The current lexical environment.
+   * @returns The CallableEntry if found, or undefined.
+   */
+  readonly lookupCallable: (name: string, env: Env) => unknown;
+
+  /**
+   * Resolve a module name to its absolute module prefix.
+   *
+   * @param name  The module name or alias to resolve.
+   * @param env   The current lexical environment.
+   * @returns The resolved absolute module name, or undefined if not found.
+   */
+  readonly resolveModule: (name: string, env: Env) => string | undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EvalCtx — the phase-aware evaluation context
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The canonical evaluation context.
+ *
+ * All phases share the same structure; only the fields differ:
+ *   - phase          (compile | macro | runtime)
+ *   - capabilities   (which node kinds are permitted)
+ *   - handlers       (the side-effect implementation)
+ *
+ * The evaluator core (eval) reads only these three fields to determine what
+ * operations are permitted and how side-effects are performed.  Every other
+ * difference between compile and runtime entrypoints flows from these three.
+ *
+ * @see makeCompileCtx  — compile-time entrypoint
+ * @see makeRuntimeCtx  — runtime entrypoint
+ */
+export interface EvalCtx {
+  /** The current evaluation phase. */
+  readonly phase: Phase;
+
+  /**
+   * The set of QAST node kinds permitted in this phase.
+   * The evaluator checks this set before processing a node.
+   */
+  readonly capabilities: EvalCapabilities;
+
+  /**
+   * The side-effect interface.  Different implementations give compile,
+   * macro, and runtime behaviour from the same eval() core.
+   */
+  readonly handlers: EvalHandlers;
+
+  /**
+   * The current lexical environment (shared across phases; Env carries no phase).
+   */
+  readonly env: Env;
+}

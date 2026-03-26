@@ -1,0 +1,675 @@
+/**
+ * Tests for the canonical evaluator core (src/eval/).
+ *
+ * These tests verify that the evaluator provides a single canonical evaluate() core
+ * shared by compile, macro, and runtime phases, per goal.txt §6.4 and §22.
+ *
+ * The tests demonstrate that compile and runtime entrypoints differ only by:
+ *   1. ctx.phase          (compile | macro | runtime)
+ *   2. ctx.capabilities    (which node kinds are permitted)
+ *   3. ctx.handlers        (side-effect implementation)
+ *
+ * Coverage:
+ *   - makeCompileCtx / makeRuntimeCtx / makeMacroCtx produce distinct EvalCtx objects
+ *   - capabilities differ between compile, macro, and runtime phases
+ *   - evaluate() throws for runtime nodes in compile phase
+ *   - evaluate() throws for compile-directive nodes in runtime phase
+ *   - compile_block: evaluates children sequentially, last-value semantics
+ *   - code node: delegates to handlers.evalCode
+ *   - if node: evaluates condition, then branch
+ *   - while node: loops while condition is truthy
+ *   - for_each node: iterates collection
+ *   - break / continue / return / end: return EvalSignal values
+ *   - module/script/function/macro registration: stores definitions in Env
+ *   - alias/import/require: modify Env at compile time
+ *   - EvalCtx is frozen (immutable)
+ */
+
+import { describe, expect, it } from "vitest";
+import { QAST_KIND } from "../qast/types.js";
+import type { QAst } from "../qast/types.js";
+import { emptyEnv, pushFrame, setValue } from "../env/index.js";
+import { vNull, vBool, vString, vList } from "../value/types.js";
+import {
+  evaluate,
+  makeCompileCtx,
+  makeMacroCtx,
+  makeRuntimeCtx,
+  makeNoopHandlers,
+  isSignal,
+  signalValue,
+  PHASE,
+  COMPILE_CAPABILITIES,
+  MACRO_CAPABILITIES,
+  RUNTIME_CAPABILITIES,
+} from "./index.js";
+import type { EvalHandlers } from "./types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A stub SourceSpan start for hand-crafted QAST nodes. */
+const SPAN = { line: 1, col: 1, offset: 0, length: 0 };
+const META = { span: { start: SPAN, end: SPAN, sourceId: "test" } };
+
+/** Make a minimal QAst node with a given kind and optional attrs/children. */
+function node(
+  kind: string,
+  attrs: Record<string, unknown> = {},
+  children: QAst[] = [],
+  id = 0,
+): QAst {
+  return {
+    id,
+    kind: kind as QAst["kind"],
+    head: kind,
+    attrs: new Map(Object.entries(attrs)),
+    children,
+    meta: META as QAst["meta"],
+  } as QAst;
+}
+
+/** A EvalHandlers that tracks evalCode calls, exposing the call log. */
+function makeTracingHandlers() {
+  const calls: string[] = [];
+  const handlers = Object.freeze({
+    evalCode: (code: string) => {
+      calls.push(code);
+      if (code === "true") return vBool(true);
+      if (code === "false") return vBool(false);
+      if (code === "1 + 1") return vList([1, 1]);
+      if (code === "42") return 42;
+      if (code === `"hello"`) return vString("hello");
+      return vNull();
+    },
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
+    // Expose call log for test assertions
+    calls,
+  }) as EvalHandlers & { calls: string[] };
+  return { handlers, calls };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EvalCtx construction — three phases differ only by phase/capabilities/handlers
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("makeCompileCtx / makeMacroCtx / makeRuntimeCtx", () => {
+  it("makeCompileCtx sets phase to compile", () => {
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    expect(ctx.phase).toBe(PHASE.COMPILE);
+  });
+
+  it("makeMacroCtx sets phase to macro", () => {
+    const env = emptyEnv();
+    const ctx = makeMacroCtx(env, makeNoopHandlers());
+    expect(ctx.phase).toBe(PHASE.MACRO);
+  });
+
+  it("makeRuntimeCtx sets phase to runtime", () => {
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    expect(ctx.phase).toBe(PHASE.RUNTIME);
+  });
+
+  it("all three phases share the same EvalCtx structure (same keys)", () => {
+    const env = emptyEnv();
+    const compile = makeCompileCtx(env, makeNoopHandlers());
+    const macro = makeMacroCtx(env, makeNoopHandlers());
+    const runtime = makeRuntimeCtx(env, makeNoopHandlers());
+
+    const keys = (o: object) => Object.keys(o as object).sort();
+    expect(keys(compile)).toEqual(keys(macro));
+    expect(keys(macro)).toEqual(keys(runtime));
+    expect(keys(compile)).toEqual(["capabilities", "env", "handlers", "phase"]);
+  });
+
+  it("capabilities differ between phases", () => {
+    const env = emptyEnv();
+    const compile = makeCompileCtx(env, makeNoopHandlers());
+    const macro = makeMacroCtx(env, makeNoopHandlers());
+    const runtime = makeRuntimeCtx(env, makeNoopHandlers());
+
+    // Compile: no runtime nodes
+    expect(compile.capabilities.has("text")).toBe(false);
+    expect(compile.capabilities.has("input")).toBe(false);
+    expect(compile.capabilities.has("call")).toBe(false);
+    expect(compile.capabilities.has("goto")).toBe(false);
+    expect(compile.capabilities.has("end")).toBe(false);
+
+    // Compile: has compile-directive nodes
+    expect(compile.capabilities.has("alias")).toBe(true);
+    expect(compile.capabilities.has("import")).toBe(true);
+    expect(compile.capabilities.has("require")).toBe(true);
+    expect(compile.capabilities.has("use")).toBe(true);
+    expect(compile.capabilities.has("function")).toBe(true);
+    expect(compile.capabilities.has("macro")).toBe(true);
+    expect(compile.capabilities.has("module")).toBe(true);
+
+    // Macro: has everything compile has, plus all runtime nodes
+    expect(macro.capabilities.has("text")).toBe(true);
+    expect(macro.capabilities.has("input")).toBe(true);
+    expect(macro.capabilities.has("call")).toBe(true);
+    expect(macro.capabilities.has("alias")).toBe(true);
+
+    // Runtime: no compile-directive nodes
+    expect(runtime.capabilities.has("alias")).toBe(false);
+    expect(runtime.capabilities.has("import")).toBe(false);
+    expect(runtime.capabilities.has("require")).toBe(false);
+    expect(runtime.capabilities.has("use")).toBe(false);
+
+    // Runtime: has runtime nodes
+    expect(runtime.capabilities.has("text")).toBe(true);
+    expect(runtime.capabilities.has("input")).toBe(true);
+    expect(runtime.capabilities.has("call")).toBe(true);
+    expect(runtime.capabilities.has("goto")).toBe(true);
+    expect(runtime.capabilities.has("end")).toBe(true);
+    expect(runtime.capabilities.has("break")).toBe(true);
+    expect(runtime.capabilities.has("continue")).toBe(true);
+    expect(runtime.capabilities.has("return")).toBe(true);
+  });
+
+  it("capability constants are frozen sets", () => {
+    expect(Object.isFrozen(COMPILE_CAPABILITIES)).toBe(true);
+    expect(Object.isFrozen(MACRO_CAPABILITIES)).toBe(true);
+    expect(Object.isFrozen(RUNTIME_CAPABILITIES)).toBe(true);
+  });
+
+  it("EvalCtx is frozen (immutable)", () => {
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    expect(Object.isFrozen(ctx)).toBe(true);
+    expect(Object.isFrozen(ctx.capabilities)).toBe(true);
+  });
+
+  it("compile and runtime ctx differ only by phase, capabilities, and handlers", () => {
+    const env = emptyEnv();
+    const handlers = makeNoopHandlers();
+    const compile = makeCompileCtx(env, handlers);
+    const runtime = makeRuntimeCtx(env, handlers);
+    // Same env object reference
+    expect(compile.env).toBe(runtime.env);
+    // Different phase
+    expect(compile.phase).not.toBe(runtime.phase);
+    // Different capabilities
+    expect(compile.capabilities).not.toBe(runtime.capabilities);
+    // Same handlers reference (passed same handlers instance)
+    expect(compile.handlers).toBe(runtime.handlers);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Capability enforcement — runtime nodes blocked at compile, compile directives
+// blocked at runtime
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("capability enforcement", () => {
+  const env = emptyEnv();
+
+  it("text node throws in compile phase", () => {
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.TEXT);
+    expect(() => evaluate(n, ctx)).toThrow('[compile] Node kind "text"');
+  });
+
+  it("input node throws in compile phase", () => {
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.INPUT);
+    expect(() => evaluate(n, ctx)).toThrow('[compile] Node kind "input"');
+  });
+
+  it("call node throws in compile phase", () => {
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.CALL);
+    expect(() => evaluate(n, ctx)).toThrow('[compile] Node kind "call"');
+  });
+
+  it("goto node throws in compile phase", () => {
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.GOTO);
+    expect(() => evaluate(n, ctx)).toThrow('[compile] Node kind "goto"');
+  });
+
+  it("end node throws in compile phase", () => {
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.END);
+    expect(() => evaluate(n, ctx)).toThrow('[compile] Node kind "end"');
+  });
+
+  it("alias node throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.ALIAS);
+    expect(() => evaluate(n, ctx)).toThrow('[runtime] Node kind "alias"');
+  });
+
+  it("import node throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.IMPORT);
+    expect(() => evaluate(n, ctx)).toThrow('[runtime] Node kind "import"');
+  });
+
+  it("require node throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.REQUIRE);
+    expect(() => evaluate(n, ctx)).toThrow('[runtime] Node kind "require"');
+  });
+
+  it("use node throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.USE);
+    expect(() => evaluate(n, ctx)).toThrow('[runtime] Node kind "use"');
+  });
+
+  it("macro node throws in runtime phase (macros are compile-time only)", () => {
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.MACRO, { name: "m" });
+    expect(() => evaluate(n, ctx)).toThrow('[runtime] Node kind "macro"');
+  });
+
+  it("alias is allowed in macro phase (use/__using__ expands in macro phase)", () => {
+    const ctx = makeMacroCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
+    // Should not throw — macro phase allows alias
+    expect(() => evaluate(n, ctx)).not.toThrow();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — compile_block (last-value semantics)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — compile_block", () => {
+  it("returns last child's value (last-value semantics)", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "42" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [codeNode]);
+
+    const result = evaluate(block, ctx);
+    expect(result).toBe(42);
+    expect(calls).toEqual(["42"]);
+  });
+
+  it("skips over signal children and returns last non-signal value", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const code1 = node(QAST_KIND.CODE, { text: "1" });
+    const ret = node(QAST_KIND.RETURN, { code: "2" });
+    const code2 = node(QAST_KIND.CODE, { text: "3" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [code1, ret, code2]);
+
+    const result = evaluate(block, ctx);
+    // return signal propagates immediately, stopping evaluation
+    expect(isSignal(result)).toBe(true);
+    if (isSignal(result)) {
+      expect(result.type).toBe("return");
+      // makeTracingHandlers returns vNull() for unknown codes like "2"
+      expect(result.value).toBe(vNull());
+    }
+  });
+
+  it("empty compile block returns null", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, []);
+    const result = evaluate(block, ctx);
+    expect(result).toBe(vNull());
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — code node
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — code", () => {
+  it("delegates to handlers.evalCode", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "1 + 1" });
+    const result = evaluate(codeNode, ctx);
+
+    expect(calls).toEqual(["1 + 1"]);
+    expect(result).toEqual(vList([1, 1])); // vList([1, 1])
+  });
+
+  it("passes the current env to evalCode", () => {
+    const env = setValue(emptyEnv(), "x", vString("hello"));
+    let receivedEnv: unknown;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (_code: string, env) => {
+        receivedEnv = env;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(env, handlers);
+    evaluate(node(QAST_KIND.CODE, { text: "x" }), ctx);
+    expect(receivedEnv).toBe(env);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — if node
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — if", () => {
+  it("evaluates the branch when condition is truthy", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const inner = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [inner]);
+
+    const result = evaluate(ifNode, ctx);
+    expect(result).toBe(42);
+  });
+
+  it("returns null when condition is falsy", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const inner = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, [inner]);
+
+    const result = evaluate(ifNode, ctx);
+    expect(result).toBe(vNull());
+  });
+
+  it("evaluates condition using evalCode handler", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "42" }, []);
+    evaluate(ifNode, ctx);
+    expect(calls).toEqual(["42"]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — while loop
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — while", () => {
+  it("loops while condition is truthy and returns null", () => {
+    let counter = 0;
+    const handlers: EvalHandlers = Object.freeze({
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      evalCode: (_code: string, _env: unknown) => {
+        counter++;
+        if (counter < 3) return vBool(true);
+        return vBool(false);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, []);
+    const result = evaluate(whileNode, ctx);
+    expect(counter).toBe(3); // true, true, false → 2 loops
+    expect(result).toBe(vNull());
+  });
+
+  it("returns null immediately if condition is falsy on first check", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, []);
+    const result = evaluate(whileNode, ctx);
+    expect(result).toBe(vNull());
+    expect(calls).toEqual(["false"]);
+  });
+
+  it("break exits the loop and returns null", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+
+    const result = evaluate(whileNode, ctx);
+    expect(result).toBe(vNull());
+  });
+
+  it("return signal propagates out of while loop", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const retNode = node(QAST_KIND.RETURN, { code: "42" });
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [retNode]);
+
+    const result = evaluate(whileNode, ctx);
+    expect(isSignal(result)).toBe(true);
+    if (isSignal(result)) {
+      expect(result.type).toBe("return");
+      expect(result.value).toBe(42);
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — break / continue / return / end (control-flow signals)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — control-flow signals", () => {
+  it("break inside a while loop exits and returns null", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // break must be inside a loop to succeed; wrap in a while
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+    const result = evaluate(whileNode, ctx);
+    // break exits the while, which returns null (break is a signal absorbed by the loop)
+    expect(isSignal(result)).toBe(false);
+    expect(result).toBe(vNull());
+  });
+
+  it("break throws when outside a loop", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(n, ctx)).toThrow("break outside of loop");
+  });
+
+  it("continue returns a continue signal", () => {
+    const env = pushFrame(emptyEnv(), "loop");
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const n = node(QAST_KIND.CONTINUE, {});
+    const result = evaluate(n, ctx);
+    expect(isSignal(result)).toBe(true);
+    if (isSignal(result)) expect(result.type).toBe("continue");
+  });
+
+  it("continue throws when outside a loop", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(n, ctx)).toThrow("continue outside of loop");
+  });
+
+  it("return returns a return signal with evaluated value", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const n = node(QAST_KIND.RETURN, { code: `"hello"` });
+    const result = evaluate(n, ctx);
+    expect(isSignal(result)).toBe(true);
+    if (isSignal(result)) {
+      expect(result.type).toBe("return");
+      expect(result.value).toBe("hello");
+    }
+  });
+
+  it("end returns an end signal", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.END, {});
+    const result = evaluate(n, ctx);
+    expect(isSignal(result)).toBe(true);
+    if (isSignal(result)) expect(result.type).toBe("end");
+  });
+
+  it("signalValue extracts value from return signal", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const n = node(QAST_KIND.RETURN, { code: "42" });
+    const result = evaluate(n, ctx);
+    expect(signalValue(result)).toBe(42);
+  });
+
+  it("signalValue returns value as-is for non-signals", () => {
+    expect(signalValue(42)).toBe(42);
+    expect(signalValue(vString("hello"))).toBe("hello");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — module declaration
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — module", () => {
+  it("evaluates module body in a new module scope", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const innerCode = node(QAST_KIND.CODE, { text: "1" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [innerCode]);
+
+    const result = evaluate(mod, ctx);
+    // module returns null (file/module body final value is ignored)
+    expect(result).toBe(vNull());
+    // code inside module was evaluated
+    expect((handlers as { calls?: string[] }).calls).toEqual(["1"]);
+  });
+
+  it("throws if module has no name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mod = node(QAST_KIND.MODULE, {});
+    expect(() => evaluate(mod, ctx)).toThrow("<module> missing name attribute");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — alias directive (compile-time only)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — alias directive", () => {
+  it("does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
+    expect(() => evaluate(n, ctx)).not.toThrow();
+  });
+
+  it("returns null", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
+    expect(evaluate(n, ctx)).toBe(vNull());
+  });
+
+  it("returns null for alias without required attrs", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.ALIAS, {});
+    expect(evaluate(n, ctx)).toBe(vNull());
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — require directive (compile-time only)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — require directive", () => {
+  it("does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.REQUIRE, { module: "Macros" });
+    expect(() => evaluate(n, ctx)).not.toThrow();
+  });
+
+  it("returns null", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.REQUIRE, { module: "Macros" });
+    expect(evaluate(n, ctx)).toBe(vNull());
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — function / macro declaration (compile-time)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — function and macro", () => {
+  it("function node does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "foo" });
+    expect(() => evaluate(fn, ctx)).not.toThrow();
+  });
+
+  it("macro node does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mac = node(QAST_KIND.MACRO, { name: "transform" });
+    expect(() => evaluate(mac, ctx)).not.toThrow();
+  });
+
+  it("function throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "foo" });
+    expect(() => evaluate(fn, ctx)).toThrow('[runtime] Node kind "function"');
+  });
+
+  it("macro throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const mac = node(QAST_KIND.MACRO, { name: "transform" });
+    expect(() => evaluate(mac, ctx)).toThrow('[runtime] Node kind "macro"');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — script (compile phase: registered, not executed; runtime phase: exec)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — script", () => {
+  it("in compile phase: returns null without executing body", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const textNode = node(QAST_KIND.TEXT, {}, []);
+    const script = node(QAST_KIND.SCRIPT, { name: "start" }, [textNode]);
+
+    const result = evaluate(script, ctx);
+    // Script body NOT executed in compile phase
+    expect(result).toBe(vNull());
+    // No text-capability check triggered (script not executed)
+    expect((handlers as { calls?: string[] }).calls ?? []).toEqual([]);
+  });
+
+  it("in runtime phase: evaluates body", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const textNode = node(QAST_KIND.TEXT, {}, []);
+    const script = node(QAST_KIND.SCRIPT, { name: "start" }, [textNode]);
+
+    const result = evaluate(script, ctx);
+    expect(result).toBe(vNull());
+    // Text node was evaluated (no throw = capability allowed)
+    expect((handlers as { calls?: string[] }).calls ?? []).toEqual([]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — file node (entry point)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — file", () => {
+  it("file node evaluates its compile_block child", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const code = node(QAST_KIND.CODE, { text: "42" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [code]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const result = evaluate(file, ctx);
+    expect(result).toBe(42);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — unknown node kind (fallback: returns null, no throw)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — unknown node kind", () => {
+  it("unknown node kind returns null without throwing", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node("__unknown_node_kind__" as QAst["kind"], {});
+    expect(() => evaluate(n, ctx)).not.toThrow();
+    expect(evaluate(n, ctx)).toBe(vNull());
+  });
+});

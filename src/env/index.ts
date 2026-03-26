@@ -20,8 +20,14 @@ import type {
   FrameType,
   ModuleRef,
 } from "./types.js";
-import { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, makeFrame } from "./types.js";
-export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE };
+import {
+  CALLABLE_VARIANT,
+  emptyEnv,
+  FRAME_TYPE,
+  makeFrame,
+  PHASE,
+} from "./types.js";
+export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, PHASE };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Frame stack operations
