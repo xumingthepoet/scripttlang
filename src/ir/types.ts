@@ -1,0 +1,278 @@
+/**
+ * Core IR — linear instruction sequence for the narrative language VM.
+ *
+ * Per goal.txt §25, the Core IR is a linear instruction stream used for:
+ *   - Execution by the runtime VM
+ *   - Validation
+ *   - Serialization (save/restore)
+ *   - Logging and debugging
+ *
+ * Each script compiles to a linear instruction sequence.  The pc (program counter)
+ * always points to the next instruction to execute.  After executing an instruction
+ * that succeeds, pc advances to pc+1.  Only jump instructions (goto, call, return)
+ * modify pc non-sequentially.
+ *
+ * Design decisions:
+ *   - Core IR is a plain data structure — no methods, no behaviour.
+ *   - Instructions are discriminated unions — exhaustive switch in the VM
+ *     guarantees that every instruction kind is handled.
+ *   - pc is NOT stored in the IR — it is a runtime register in the VM state.
+ *   - Source location (span) is attached to each instruction for error reporting.
+ *   - module-level globals (var) are stored in the GlobalsMap, not in instructions.
+ */
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IR node identity
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Unique integer identity for each instruction in a script's IR sequence. */
+export type IrId = number;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Source location
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Source location attached to each IR instruction. */
+export interface IrSpan {
+  readonly line: number;
+  readonly col: number;
+  readonly offset: number;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Script compilation unit
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A compiled script: its linear instruction sequence and its variable slots.
+ *
+ * The VM state holds:
+ *   - a GlobalsMap (module-level var bindings, shared across scripts)
+ *   - a pc register (index into the instruction array)
+ *   - a stack of ScriptFrame (return addresses for call/return)
+ *   - per-frame temp bindings
+ *
+ * A ScriptUnit is the artifact of compiling a single <script> element.
+ */
+export interface ScriptUnit {
+  /** Stable script name (e.g. "Game.Tavern.enter"). */
+  readonly name: string;
+  /** Linearly ordered instructions. pc is an index into this array. */
+  readonly instructions: readonly IrInstruction[];
+  /** Names of module-level vars (in declaration order) for globals indexing. */
+  readonly varNames: readonly string[];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IR instructions
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Core IR instructions — the VM's executable vocabulary.
+ *
+ * Per goal.txt §25.2, pc advances after each successful instruction.
+ * Jump instructions (goto, call) set pc to the target label.
+ * end terminates execution.
+ */
+export type IrInstruction =
+  | IrText
+  | IrInput
+  | IrCall
+  | IrGoto
+  | IrReturn
+  | IrEnd
+  | IrTemp
+  | IrSetTemp
+  | IrCode
+  | IrIf
+  | IrWhile
+  | IrForEach
+  | IrBreak
+  | IrContinue
+  | IrLabel;
+
+/** A text output instruction. */
+export interface IrText {
+  readonly kind: "text";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** The literal text string to emit. */
+  readonly text: string;
+  /** Interpolation expressions (as Rhai code strings) evaluated before output. */
+  readonly interpolations: readonly string[];
+  /** Optional tag (e.g. "autosave") interpreted by the host. */
+  readonly tag: string | null;
+}
+
+/** An input instruction. */
+export interface IrInput {
+  readonly kind: "input";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Variable name to bind the input result. */
+  readonly bind: string;
+  /** Prompt string shown to the user. */
+  readonly prompt: string;
+  /** Optional result transformation (Rhai code, evaluated after input). */
+  readonly transform: string | null;
+}
+
+/** A call instruction: push return address and jump to target script. */
+export interface IrCall {
+  readonly kind: "call";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Target script reference (e.g. "@Game.Tavern.enter"). */
+  readonly script: string;
+}
+
+/** A goto instruction: clear stack and jump to target script. */
+export interface IrGoto {
+  readonly kind: "goto";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Target script reference. */
+  readonly script: string;
+}
+
+/** A return instruction: pop return address and jump back. */
+export interface IrReturn {
+  readonly kind: "return";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Optional return expression (Rhai code). */
+  readonly code: string | null;
+}
+
+/** An end instruction: terminate execution. */
+export interface IrEnd {
+  readonly kind: "end";
+  readonly id: IrId;
+  readonly span: IrSpan;
+}
+
+/** Declare a block-local temp binding (with null initial value). */
+export interface IrTemp {
+  readonly kind: "temp";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Temp variable name. */
+  readonly name: string;
+}
+
+/** Assign a value to a temp or var. */
+export interface IrSetTemp {
+  readonly kind: "set_temp";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Target variable name. */
+  readonly name: string;
+  /** Rhai expression producing the assigned value. */
+  readonly code: string;
+}
+
+/** Evaluate a Rhai code snippet (for side effects or value capture). */
+export interface IrCode {
+  readonly kind: "code";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** The Rhai source text. */
+  readonly code: string;
+}
+
+/** Conditional jump. If the condition is falsy, jump to the false label. */
+export interface IrIf {
+  readonly kind: "if";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Rhai condition expression. */
+  readonly when: string;
+  /** Jump target when condition is falsy (label of the next instruction after if body). */
+  readonly falseLabel: IrId;
+}
+
+/** Conditional loop. Evaluate condition before each iteration. */
+export interface IrWhile {
+  readonly kind: "while";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Rhai loop condition expression. */
+  readonly when: string;
+  /** Jump target when condition is falsy (loop exit). */
+  readonly exitLabel: IrId;
+}
+
+/** Iterator loop. Iterate over a collection, binding each element to a temp. */
+export interface IrForEach {
+  readonly kind: "for_each";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Temp name bound to each element. */
+  readonly as: string;
+  /** Rhai expression producing the collection. */
+  readonly from: string;
+  /** Jump target when collection is exhausted. */
+  readonly exitLabel: IrId;
+}
+
+/** Break: jump to the enclosing loop's exit label. */
+export interface IrBreak {
+  readonly kind: "break";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Optional label for named loops. */
+  readonly label: string | null;
+}
+
+/** Continue: jump to the loop's re-entry point. */
+export interface IrContinue {
+  readonly kind: "continue";
+  readonly id: IrId;
+  readonly span: IrSpan;
+  /** Optional label for named loops. */
+  readonly label: string | null;
+}
+
+/** A label instruction: a jump target. pc lands here after a branch. */
+export interface IrLabel {
+  readonly kind: "label";
+  readonly id: IrId;
+  readonly span: IrSpan;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pipeline result artifact
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The four stable artifacts produced by the compile pipeline.
+ *
+ * Per goal.txt §23 and §24:
+ *   - parsedAst: QAST after CST→QAST lowering (stable — no macro expansion yet)
+ *   - expandedAst: QAST after macro expansion (stubbed at this stage)
+ *   - normalizedAst: QAST after removing directives and inlining attrs
+ *   - ir: Core IR after lowering from normalized AST
+ *
+ * These artifacts are deterministic and reproducible for the same source input.
+ */
+export interface PipelineArtifacts {
+  /** The parsed QAST from CST lowering (source span preserved). */
+  readonly parsedAst: unknown; // QAst — imported lazily to avoid circular deps
+  /** The expanded QAST after macro expansion (stubbed as a copy of parsedAst). */
+  readonly expandedAst: unknown; // QAst
+  /** The normalized QAST with directives removed and attrs inlined. */
+  readonly normalizedAst: unknown; // QAst
+  /** The Core IR linear instruction sequence keyed by script name. */
+  readonly ir: readonly ScriptUnit[];
+  /** Any diagnostics produced during the pipeline (empty = clean). */
+  readonly diagnostics: readonly PipelineDiagnostic[];
+}
+
+/** A diagnostic produced during the pipeline. */
+export interface PipelineDiagnostic {
+  readonly message: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly line: number;
+  readonly col: number;
+  readonly offset: number;
+}

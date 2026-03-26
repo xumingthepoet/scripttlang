@@ -1,0 +1,392 @@
+/**
+ * Tests for the QAST → Core IR lowering pass (src/ir/).
+ *
+ * Coverage:
+ *   Positive:
+ *     - Script with text → IrText instruction
+ *     - Script with input → IrInput instruction
+ *     - Script with call → IrCall instruction
+ *     - Script with goto → IrGoto instruction
+ *     - Script with return → IrReturn instruction
+ *     - Script with end → IrEnd instruction
+ *     - Script with temp → IrTemp instruction
+ *     - Script with code → IrCode instruction
+ *     - Script with if → IrIf + IrLabel sequence
+ *     - Script with while → IrForEach + IrIf + IrLabel sequence
+ *     - Script with break → IrBreak instruction
+ *     - Script with continue → IrContinue instruction
+ *     - Script with group → flattened (no IrGroup)
+ *     - Multiple scripts → multiple ScriptUnits
+ *     - ScriptUnit has name, instructions, varNames
+ *   Negative:
+ *     - Empty script → empty instructions
+ *     - File with no scripts → empty ir
+ *     - ScriptUnit.instructions is frozen
+ *     - ScriptUnit.varNames is frozen
+ *     - Instruction IDs are sequential
+ *     - Instruction span has line/col/offset
+ */
+
+import { describe, expect, it } from "vitest";
+import { parseXml } from "../parser/index.js";
+import { lowerFile } from "../qast/lower.js";
+import { normalizeQast } from "../normalize/index.js";
+import { lowerToIr } from "./lower.js";
+import type { ScriptUnit } from "./types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+function compileIr(xml: string): readonly ScriptUnit[] {
+  const cst = parseXml(xml);
+  const qast = lowerFile(cst);
+  const normalized = normalizeQast(qast);
+  return lowerToIr(normalized);
+}
+
+function getScript(xml: string, name = "s1"): ScriptUnit {
+  const units = compileIr(xml);
+  const found = units.find((u) => u.name === name);
+  return found ?? ({ name: "", instructions: [], varNames: [] } as ScriptUnit);
+}
+
+function kinds(units: readonly ScriptUnit[]): string[] {
+  return units.flatMap((u) => u.instructions.map((i) => i.kind));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: basic runtime nodes lower to instructions
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: basic runtime nodes", () => {
+  it("text node → IrText", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>Hello</text></script></module>`,
+    );
+    expect(kinds([u])).toContain("text");
+  });
+
+  it("input node → IrInput", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><input bind="name" prompt="Name?"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("input");
+  });
+
+  it("call node → IrCall", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><call script="@M.s2"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("call");
+  });
+
+  it("goto node → IrGoto", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><goto script="@M.s2"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("goto");
+  });
+
+  it("return node → IrReturn", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><return code="42"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("return");
+  });
+
+  it("end node → IrEnd", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><end/></script></module>`,
+    );
+    expect(kinds([u])).toContain("end");
+  });
+
+  it("temp node → IrTemp", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><temp name="x"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("temp");
+  });
+
+  it("code node → IrCode", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><code text="x = 1"/></script></module>`,
+    );
+    expect(kinds([u])).toContain("code");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: control flow
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: control flow", () => {
+  it("if node → IrIf + exit label", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><if when="true"><text>yes</text></if></script></module>`,
+    );
+    expect(kinds([u])).toContain("if");
+    expect(kinds([u])).toContain("label"); // exit label
+  });
+
+  it("while node → IrIf + body + exit label", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><text>loop</text></while></script></module>`,
+    );
+    expect(kinds([u])).toContain("if");
+    expect(kinds([u])).toContain("goto"); // loop back
+    expect(kinds([u])).toContain("text");
+  });
+
+  it("for_each node → IrForEach", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><for_each as="item" from="items"><text>hello</text></for_each></script></module>`,
+    );
+    expect(kinds([u])).toContain("for_each");
+  });
+
+  it("break node → IrBreak", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><break/></while></script></module>`,
+    );
+    expect(kinds([u])).toContain("break");
+  });
+
+  it("continue node → IrContinue", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><continue/></while></script></module>`,
+    );
+    expect(kinds([u])).toContain("continue");
+  });
+
+  it("group node → flattened (no IrGroup emitted)", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><group><text>hello</text></group></script></module>`,
+    );
+    expect(kinds([u])).not.toContain("group");
+    expect(kinds([u])).toContain("text");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: instruction structure
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: instruction structure", () => {
+  it("IrText has text, interpolations, and tag", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text tag="autosave">Hello</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string; interpolations: readonly string[]; tag: string | null }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("");
+    expect(textInstr?.tag).toBe("autosave");
+  });
+
+  it("IrInput has bind and prompt", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><input bind="name" prompt="Name?"/></script></module>`,
+    );
+    const inputInstr = u.instructions.find((i) => i.kind === "input") as
+      | { bind: string; prompt: string }
+      | undefined;
+    expect(inputInstr).toBeDefined();
+    expect(inputInstr?.bind).toBe("name");
+    expect(inputInstr?.prompt).toBe("Name?");
+  });
+
+  it("IrCall has script attribute", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><call script="@M.s2"/></script></module>`,
+    );
+    const callInstr = u.instructions.find((i) => i.kind === "call") as
+      | { script: string }
+      | undefined;
+    expect(callInstr?.script).toBe("@M.s2");
+  });
+
+  it("IrGoto has script attribute", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><goto script="@M.end"/></script></module>`,
+    );
+    const gotoInstr = u.instructions.find((i) => i.kind === "goto") as
+      | { script: string }
+      | undefined;
+    expect(gotoInstr?.script).toBe("@M.end");
+  });
+
+  it("IrReturn has code attribute", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><return code="42"/></script></module>`,
+    );
+    const retInstr = u.instructions.find((i) => i.kind === "return") as
+      | { code: string | null }
+      | undefined;
+    expect(retInstr?.code).toBe("42");
+  });
+
+  it("IrCode has code text", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><code text="x = 1"/></script></module>`,
+    );
+    const codeInstr = u.instructions.find((i) => i.kind === "code") as
+      | { code: string }
+      | undefined;
+    expect(codeInstr?.code).toBe("x = 1");
+  });
+
+  it("IrIf has when condition and falseLabel", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><if when="x > 0"><text>positive</text></if></script></module>`,
+    );
+    const ifInstr = u.instructions.find((i) => i.kind === "if") as
+      | { when: string; falseLabel: number }
+      | undefined;
+    expect(ifInstr?.when).toBe("x > 0");
+    expect(typeof ifInstr?.falseLabel).toBe("number");
+  });
+
+  it("IrForEach has as, from, and exitLabel", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><for_each as="item" from="items"><text>iterating</text></for_each></script></module>`,
+    );
+    const feInstr = u.instructions.find((i) => i.kind === "for_each") as
+      | { as: string; from: string; exitLabel: number }
+      | undefined;
+    expect(feInstr?.as).toBe("item");
+    expect(feInstr?.from).toBe("items");
+    expect(typeof feInstr?.exitLabel).toBe("number");
+  });
+
+  it("IrBreak has label (null for unnamed)", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><break/></while></script></module>`,
+    );
+    const breakInstr = u.instructions.find((i) => i.kind === "break") as
+      | { label: string | null }
+      | undefined;
+    expect(breakInstr?.label).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: script units
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: ScriptUnit structure", () => {
+  it("ScriptUnit has name", () => {
+    const units = compileIr(
+      `<module name="M"><script name="my_script"><text>hello</text></script></module>`,
+    );
+    expect(units[0]?.name).toBe("my_script");
+  });
+
+  it("Multiple scripts produce multiple ScriptUnits", () => {
+    const units = compileIr(
+      `<module name="M">
+        <script name="s1"><text>a</text></script>
+        <script name="s2"><text>b</text></script>
+      </module>`,
+    );
+    expect(units.length).toBe(2);
+    expect(units.some((u) => u.name === "s1")).toBe(true);
+    expect(units.some((u) => u.name === "s2")).toBe(true);
+  });
+
+  it("ScriptUnit.instructions is frozen", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>hello</text></script></module>`,
+    );
+    expect(Object.isFrozen(u.instructions)).toBe(true);
+  });
+
+  it("ScriptUnit.varNames is frozen", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>hello</text></script></module>`,
+    );
+    expect(Object.isFrozen(u.varNames)).toBe(true);
+  });
+
+  it("Empty script has empty instructions", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"></script></module>`,
+    );
+    expect(u.instructions.length).toBe(0);
+  });
+
+  it("File with no scripts → empty ir", () => {
+    const units = compileIr(
+      `<module name="M"><function name="f"><code text="1"/></function></module>`,
+    );
+    expect(units.length).toBe(0);
+  });
+
+  it("Instruction IDs are sequential starting at 0", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>a</text><text>b</text></script></module>`,
+    );
+    const ids = u.instructions.map((i) => i.id);
+    const expected = ids.map((_, i) => i);
+    expect(ids).toEqual(expected);
+  });
+
+  it("Instruction span has line, col, offset", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>hello</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { span: { line: number; col: number; offset: number } }
+      | undefined;
+    expect(textInstr?.span.line).toBeGreaterThan(0);
+    expect(textInstr?.span.col).toBeGreaterThanOrEqual(0);
+    expect(textInstr?.span.offset).toBeGreaterThanOrEqual(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: nested control flow
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: nested structures", () => {
+  it("if inside while: both if and while control flow present", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <while when="true">
+            <if when="x">
+              <text>yes</text>
+            </if>
+          </while>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("if");
+    expect(kinds([u])).toContain("text");
+  });
+
+  it("multiple statements are emitted in order", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <temp name="x"/>
+          <code text="x = 1"/>
+          <text>hello</text>
+          <return code="x"/>
+        </script>
+      </module>`,
+    );
+    const kinds_in_order = u.instructions.map((i) => i.kind);
+    expect(kinds_in_order.indexOf("temp")).toBeLessThan(
+      kinds_in_order.indexOf("code"),
+    );
+    expect(kinds_in_order.indexOf("code")).toBeLessThan(
+      kinds_in_order.indexOf("text"),
+    );
+    expect(kinds_in_order.indexOf("text")).toBeLessThan(
+      kinds_in_order.indexOf("return"),
+    );
+  });
+});

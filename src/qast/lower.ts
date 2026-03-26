@@ -279,9 +279,15 @@ function lowerElement(el: XmlElement): QAst {
       return makeNode(qkind, qkind, attrs, [], span);
     }
     case QAST_KIND.TEXT: {
-      // Text node: body content may contain interpolation; preserve as children
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      // Text node: the literal text content is stored as element body (already
+      // extracted as attrs.text above), not as XmlText children.  Interpolation
+      // children (<code> elements inside <text>) would be handled here, but that
+      // is future work.  For now, no interpolation children are emitted.
+      // NOTE: we intentionally do NOT call lowerBody() here, because lowerBody
+      // creates TEXT QAST nodes from XmlText children (which would be the raw
+      // text content, not interpolation).  The raw text is already captured
+      // separately; XmlText children of a <text> element are not nested TEXT nodes.
+      return makeNode(qkind, qkind, attrs, [], span);
     }
     case QAST_KIND.INPUT: {
       // Input: body is a compile block (result transformation)

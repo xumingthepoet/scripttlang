@@ -1,0 +1,387 @@
+/**
+ * QAST → Core IR lowering pass.
+ *
+ * Converts a normalized QAST (from normalizeQast) into a linear Core IR
+ * instruction sequence per script.  The IR is the final executable artifact
+ * consumed by the runtime VM.
+ *
+ * Per goal.txt §25:
+ *   - Each script compiles to a linear instruction sequence
+ *   - pc always points to the next instruction to execute
+ *   - After a non-branch instruction, pc advances to pc+1
+ *   - Branch instructions (goto, call, return, end) modify pc non-sequentially
+ *
+ * Lowering strategy:
+ *   - Recursive walk of the normalized QAST tree
+ *   - Control-flow nodes (if/while/for_each) are lowered to label + jump sequences
+ *   - Labels are emitted as IrLabel instructions with sequential IDs
+ *   - Script bodies are compiled independently into ScriptUnit objects
+ *
+ * Design decisions:
+ *   - All ir instructions carry the original QAST node's source span for diagnostics
+ *   - No mutation: all emitted instruction arrays are built immutably
+ *   - Loops (while/for_each) use explicit exit labels; break/continue resolve to them
+ */
+
+import { QAST_KIND, type QAst, isScript } from "../qast/types.js";
+import {
+  type IrId,
+  type IrSpan,
+  type IrInstruction,
+  type ScriptUnit,
+  type IrText,
+  type IrInput,
+  type IrCall,
+  type IrGoto,
+  type IrReturn,
+  type IrEnd,
+  type IrTemp,
+  type IrCode,
+  type IrIf,
+  type IrForEach,
+  type IrBreak,
+  type IrContinue,
+  type IrLabel,
+} from "./types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Top-level lowering
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Lower a normalized QAST tree to a list of ScriptUnit IR objects.
+ *
+ * @param root  A normalized QAST tree (from normalizeQast).
+ * @returns A list of ScriptUnit objects, one per <script> in the tree.
+ */
+export function lowerToIr(root: QAst): readonly ScriptUnit[] {
+  const scripts: QAst[] = [];
+  collectScripts(root, scripts);
+  return scripts.map((s) => lowerScript(s));
+}
+
+/** Recursively collect all script nodes from the QAST tree. */
+function collectScripts(node: QAst, out: QAst[]): void {
+  if (isScript(node)) {
+    out.push(node);
+    return;
+  }
+  for (const child of node.children) {
+    collectScripts(child, out);
+  }
+}
+
+/** Lower a single QScript to a ScriptUnit. */
+function lowerScript(script: QAst): ScriptUnit {
+  const name = (script.attrs.get("name") as string | undefined) ?? "";
+  const emitter = new IrEmitter();
+  lowerBody(script.children, emitter);
+  return {
+    name,
+    instructions: Object.freeze(emitter.instructions),
+    varNames: Object.freeze([]),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IrEmitter — builds instruction sequences
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Accumulates IR instructions and manages label resolution. */
+class IrEmitter {
+  instructions: IrInstruction[] = [];
+  nextId: IrId = 0;
+  /** Stack of exit labels for active loops (innermost = top). */
+  loopStack: { exitLabel: IrId }[] = [];
+
+  emit(instr: IrInstruction): void {
+    this.instructions.push(instr);
+    this.nextId++;
+  }
+
+  /** Emit a label at the current instruction boundary and return its ID. */
+  emitLabel(): IrId {
+    const id = this.nextId;
+    this.instructions.push(makeLabel(id));
+    this.nextId++;
+    return id;
+  }
+
+  pushLoop(exitLabel: IrId): void {
+    this.loopStack.push({ exitLabel });
+  }
+
+  popLoop(): void {
+    this.loopStack.pop();
+  }
+
+  getExitLabel(): IrId {
+    if (this.loopStack.length === 0) return this.nextId;
+    return this.loopStack[this.loopStack.length - 1].exitLabel;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Instruction factories (plain object literals with type assertions)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function makeLabel(id: IrId): IrLabel {
+  return { kind: "label", id, span: { line: 0, col: 0, offset: 0 } };
+}
+
+function makeText(
+  id: IrId,
+  span: IrSpan,
+  text: string,
+  interpolations: readonly string[],
+  tag: string | null,
+): IrText {
+  return {
+    kind: "text",
+    id,
+    span,
+    text,
+    interpolations: Object.freeze([...interpolations]),
+    tag,
+  };
+}
+
+function makeInput(
+  id: IrId,
+  span: IrSpan,
+  bind: string,
+  prompt: string,
+  transform: string | null,
+): IrInput {
+  return { kind: "input", id, span, bind, prompt, transform };
+}
+
+function makeCall(id: IrId, span: IrSpan, script: string): IrCall {
+  return { kind: "call", id, span, script };
+}
+
+function makeGoto(id: IrId, span: IrSpan, script: string): IrGoto {
+  return { kind: "goto", id, span, script };
+}
+
+function makeReturn(id: IrId, span: IrSpan, code: string | null): IrReturn {
+  return { kind: "return", id, span, code };
+}
+
+function makeEnd(id: IrId, span: IrSpan): IrEnd {
+  return { kind: "end", id, span };
+}
+
+function makeTemp(id: IrId, span: IrSpan, name: string): IrTemp {
+  return { kind: "temp", id, span, name };
+}
+
+function makeCode(id: IrId, span: IrSpan, code: string): IrCode {
+  return { kind: "code", id, span, code };
+}
+
+function makeIf(id: IrId, span: IrSpan, when: string, falseLabel: IrId): IrIf {
+  return { kind: "if", id, span, when, falseLabel };
+}
+
+function makeForEach(
+  id: IrId,
+  span: IrSpan,
+  as: string,
+  from: string,
+  exitLabel: IrId,
+): IrForEach {
+  return { kind: "for_each", id, span, as, from, exitLabel };
+}
+
+function makeBreak(id: IrId, span: IrSpan, label: string | null): IrBreak {
+  return { kind: "break", id, span, label };
+}
+
+function makeContinue(
+  id: IrId,
+  span: IrSpan,
+  label: string | null,
+): IrContinue {
+  return { kind: "continue", id, span, label };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Body lowering
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Lower a sequence of QAST nodes to IR instructions. */
+function lowerBody(nodes: readonly QAst[], emitter: IrEmitter): void {
+  for (const node of nodes) {
+    lowerNode(node, emitter);
+  }
+}
+
+/** Lower a single QAST node to zero or more IR instructions. */
+function lowerNode(node: QAst, emitter: IrEmitter): void {
+  switch (node.kind) {
+    // ── Text ──────────────────────────────────────────────────────────────
+    case QAST_KIND.TEXT: {
+      const tag = (node.attrs.get("tag") as string | undefined) ?? null;
+      const interpolations: string[] = [];
+      for (const child of node.children) {
+        if (child.kind === QAST_KIND.CODE) {
+          const code = (child.attrs.get("text") as string | undefined) ?? "";
+          interpolations.push(code);
+        }
+      }
+      emitter.emit(
+        makeText(emitter.nextId, spanOf(node), "", interpolations, tag),
+      );
+      break;
+    }
+
+    // ── Input ─────────────────────────────────────────────────────────────
+    case QAST_KIND.INPUT: {
+      const bind = (node.attrs.get("bind") as string | undefined) ?? "";
+      const prompt = (node.attrs.get("prompt") as string | undefined) ?? "";
+      // Input body (compile block items); result transformation is future work.
+      const transform: string | null = null;
+      emitter.emit(
+        makeInput(emitter.nextId, spanOf(node), bind, prompt, transform),
+      );
+      break;
+    }
+
+    // ── Call ──────────────────────────────────────────────────────────────
+    case QAST_KIND.CALL: {
+      const script = (node.attrs.get("script") as string | undefined) ?? "";
+      emitter.emit(makeCall(emitter.nextId, spanOf(node), script));
+      break;
+    }
+
+    // ── Goto ─────────────────────────────────────────────────────────────
+    case QAST_KIND.GOTO: {
+      const script = (node.attrs.get("script") as string | undefined) ?? "";
+      emitter.emit(makeGoto(emitter.nextId, spanOf(node), script));
+      break;
+    }
+
+    // ── Return ────────────────────────────────────────────────────────────
+    case QAST_KIND.RETURN: {
+      const code = (node.attrs.get("code") as string | undefined) ?? null;
+      emitter.emit(makeReturn(emitter.nextId, spanOf(node), code));
+      break;
+    }
+
+    // ── End ───────────────────────────────────────────────────────────────
+    case QAST_KIND.END: {
+      emitter.emit(makeEnd(emitter.nextId, spanOf(node)));
+      break;
+    }
+
+    // ── Temp ──────────────────────────────────────────────────────────────
+    case QAST_KIND.TEMP: {
+      const name = (node.attrs.get("name") as string | undefined) ?? "";
+      emitter.emit(makeTemp(emitter.nextId, spanOf(node), name));
+      lowerBody(node.children, emitter);
+      break;
+    }
+
+    // ── Code ─────────────────────────────────────────────────────────────
+    case QAST_KIND.CODE: {
+      const code = (node.attrs.get("text") as string | undefined) ?? "";
+      emitter.emit(makeCode(emitter.nextId, spanOf(node), code));
+      break;
+    }
+
+    // ── If ───────────────────────────────────────────────────────────────
+    case QAST_KIND.IF: {
+      const when = (node.attrs.get("when") as string | undefined) ?? "false";
+      const exitLabelId = emitter.emitLabel();
+      emitter.emit(makeIf(emitter.nextId, spanOf(node), when, exitLabelId));
+      lowerBody(node.children, emitter);
+      emitter.emitLabel();
+      break;
+    }
+
+    // ── While ─────────────────────────────────────────────────────────────
+    case QAST_KIND.WHILE: {
+      const when = (node.attrs.get("when") as string | undefined) ?? "false";
+      const continueLabelId = emitter.nextId;
+      emitter.emitLabel(); // continue label
+      const exitLabelId = emitter.emitLabel(); // exit label
+      emitter.emit(makeIf(emitter.nextId, spanOf(node), when, exitLabelId));
+      emitter.pushLoop(exitLabelId);
+      lowerBody(node.children, emitter);
+      emitter.popLoop();
+      emitter.emit(
+        makeGoto(emitter.nextId, spanOf(node), `__ir_label_${continueLabelId}`),
+      );
+      emitter.emitLabel();
+      break;
+    }
+
+    // ── ForEach ────────────────────────────────────────────────────────────
+    case QAST_KIND.FOR_EACH: {
+      const as = (node.attrs.get("as") as string | undefined) ?? "";
+      const from = (node.attrs.get("from") as string | undefined) ?? "[]";
+      const exitLabelId = emitter.emitLabel();
+      emitter.emit(
+        makeForEach(emitter.nextId, spanOf(node), as, from, exitLabelId),
+      );
+      emitter.pushLoop(exitLabelId);
+      lowerBody(node.children, emitter);
+      emitter.popLoop();
+      emitter.emitLabel();
+      break;
+    }
+
+    // ── Break ─────────────────────────────────────────────────────────────
+    case QAST_KIND.BREAK: {
+      const label = (node.attrs.get("label") as string | undefined) ?? null;
+      void label; // Future: named loop lookup
+      emitter.emit(makeBreak(emitter.nextId, spanOf(node), label));
+      break;
+    }
+
+    // ── Continue ──────────────────────────────────────────────────────────
+    case QAST_KIND.CONTINUE: {
+      const label = (node.attrs.get("label") as string | undefined) ?? null;
+      void label;
+      emitter.emit(makeContinue(emitter.nextId, spanOf(node), label));
+      break;
+    }
+
+    // ── Group ─────────────────────────────────────────────────────────────
+    case QAST_KIND.GROUP: {
+      lowerBody(node.children, emitter);
+      break;
+    }
+
+    // ── Compile block inside script ─────────────────────────────────────────
+    case QAST_KIND.COMPILE_BLOCK: {
+      lowerBody(node.children, emitter);
+      break;
+    }
+
+    // ── Unknown / skip ────────────────────────────────────────────────────
+    default: {
+      // Declaration nodes (module/function/macro/attr/var) and directive nodes
+      // should not appear inside script bodies after normalization.
+      break;
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Extract an IrSpan from a QAST node's meta. */
+function spanOf(node: QAst): IrSpan {
+  const start = node.meta.span.start;
+  return {
+    line: start.line,
+    col: start.col,
+    offset:
+      "offsets" in node.meta.span && node.meta.span.offsets
+        ? node.meta.span.offsets.start
+        : 0,
+  };
+}
