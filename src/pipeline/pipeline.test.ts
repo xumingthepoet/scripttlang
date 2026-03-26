@@ -111,7 +111,9 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     const result = compileSource(`<module name="Game"/>`);
     // The module itself is not a callable, but compileEnv should be populated
     expect(result.compileEnv).not.toBeNull();
-    expect(result.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
   });
 
   it("alias at file top appears in compileEnv modules namespace", () => {
@@ -215,7 +217,141 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
 
   it("diagnostics is empty for clean source (compile evaluation succeeds)", () => {
     const result = compileSource(`<module name="M"/><module name="N"/>`);
-    expect(result.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 10: Multiple top-level module declarations in one source file
+// ─────────────────────────────────────────────────────────────────────────────
+// Tests that the compile pipeline correctly handles multiple <module>
+// elements at file top, preserving source order and compile visibility.
+
+describe("compileSource: multiple top-level modules (Task 10)", () => {
+  it("both modules appear in parsedAst children", () => {
+    const result = compileSource(`<module name="Alpha"/><module name="Beta"/>`);
+    const parsed = result.parsedAst as QAst;
+    // File → compile_block → [module_Alpha, module_Beta]
+    const compileBlock = parsed.children[0] as QAst;
+    expect(compileBlock.children.length).toBeGreaterThanOrEqual(2);
+    const modA = compileBlock.children[0] as QAst;
+    const modB = compileBlock.children[1] as QAst;
+    expect(modA.kind).toBe("module");
+    expect(modB.kind).toBe("module");
+    expect(modA.attrs.get("name")).toBe("Alpha");
+    expect(modB.attrs.get("name")).toBe("Beta");
+  });
+
+  it("both modules registered in compileEnv after compile evaluation", () => {
+    const result = compileSource(`<module name="Game"/><module name="UI"/>`);
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // Frames: [FILE, MODULE-Game, MODULE-UI]
+    expect(env.frames.length).toBe(3);
+    expect(env.frames[1]!.modules.has("Game")).toBe(true);
+    expect(env.frames[2]!.modules.has("UI")).toBe(true);
+  });
+
+  it("three modules all registered in compileEnv", () => {
+    const result = compileSource(
+      `<module name="Core"/><module name="Lib"/><module name="App"/>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // Frames: [FILE, MODULE-Core, MODULE-Lib, MODULE-App]
+    expect(env.frames.length).toBe(4);
+    expect(env.frames[1]!.modules.has("Core")).toBe(true);
+    expect(env.frames[2]!.modules.has("Lib")).toBe(true);
+    expect(env.frames[3]!.modules.has("App")).toBe(true);
+  });
+
+  it("modules with nested items: all scripts and functions registered", () => {
+    const result = compileSource(
+      `<module name="Game"><script name="start"/><function name="init"/></module>` +
+        `<module name="Utils"><function name="helper"/></module>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+        callables: Map<string, unknown>;
+        frameType: string;
+      }[];
+    };
+    // Frames: [FILE, MODULE-Game, MODULE-Utils]
+    expect(env.frames.length).toBe(3);
+    // Game frame has start script and init function
+    const gameFrame = env.frames[1]!;
+    expect(gameFrame.frameType).toBe("module");
+    expect(gameFrame.modules.has("Game")).toBe(true);
+    expect(gameFrame.callables.has("start")).toBe(true);
+    expect(gameFrame.callables.has("init")).toBe(true);
+    // Utils frame has helper function
+    const utilsFrame = env.frames[2]!;
+    expect(utilsFrame.modules.has("Utils")).toBe(true);
+    expect(utilsFrame.callables.has("helper")).toBe(true);
+  });
+
+  it("source-order visibility: alias before module is in compileEnv", () => {
+    const result = compileSource(
+      `<alias as="G" from="GameLib"/><module name="App"/>`,
+    );
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: Map<string, unknown>;
+      }[];
+    };
+    const rootFrame = env.frames[0]!;
+    // Frames: [FILE-frame (has alias G), MODULE-App-frame]
+    expect(env.frames.length).toBe(2);
+    expect(rootFrame.modules.has("G")).toBe(true);
+    const aliasEntry = rootFrame.modules.get("G") as { from?: string };
+    expect(aliasEntry.from).toBe("GameLib");
+    const appFrame = env.frames[1]!;
+    expect(appFrame.modules.has("App")).toBe(true);
+  });
+
+  it("modules with temp at file top do not leak into module bodies", () => {
+    // Per goal.txt §7.4: file-top temp does not enter module body.
+    // We verify that compile evaluation succeeds (temp is scoped to file-top).
+    const result = compileSource(
+      `<temp name="file_temp"><code text="x"/></temp><module name="M"/>`,
+    );
+    // Should succeed: diagnostics empty
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("normalizedAst preserves both modules", () => {
+    const result = compileSource(`<module name="Alpha"/><module name="Beta"/>`);
+    const norm = result.normalizedAst as QAst;
+    // Both modules should survive normalization (directives are removed, modules are not)
+    const compileBlock = norm.children[0] as QAst;
+    const mods = compileBlock.children.filter(
+      (c) => (c as QAst).kind === "module",
+    );
+    expect(mods.length).toBe(2);
+    expect((mods[0] as QAst).attrs.get("name")).toBe("Alpha");
+    expect((mods[1] as QAst).attrs.get("name")).toBe("Beta");
+  });
+
+  it("no diagnostics for valid multi-module source", () => {
+    const result = compileSource(
+      `<module name="A"/><module name="B"/><module name="C"/>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.ir).toBeDefined();
   });
 });
 

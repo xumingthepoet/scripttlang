@@ -752,7 +752,10 @@ describe("eval — file top-level sequential visibility", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const aliasNode = node(QAST_KIND.ALIAS, { as: "Lib", from: "Library" });
     const fnNode = node(QAST_KIND.FUNCTION, { name: "bar" });
-    const modNode = node(QAST_KIND.MODULE, { name: "Utils" }, [aliasNode, fnNode]);
+    const modNode = node(QAST_KIND.MODULE, { name: "Utils" }, [
+      aliasNode,
+      fnNode,
+    ]);
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
@@ -764,6 +767,109 @@ describe("eval — file top-level sequential visibility", () => {
     const moduleFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
     expect(moduleFrame.modules.has("Lib")).toBe(true);
     expect(moduleFrame.callables.has("bar")).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — multiple top-level modules (file-top compile block)
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 10: Support multiple top-level module declarations in one source file
+// while preserving source-order compile visibility.
+//
+// Multiple <module> elements at file top are evaluated sequentially.
+// Each module evaluation calls enterModule(), which pushes a new MODULE frame.
+// After evaluating N modules the frame stack is: [FILE, MODULE_1, ..., MODULE_N].
+// Module registrations are stored in their respective MODULE frames.
+
+describe("eval — multiple top-level modules at file top", () => {
+  it("evaluates two top-level modules in source order", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const modA = node(QAST_KIND.MODULE, { name: "Alpha" });
+    const modB = node(QAST_KIND.MODULE, { name: "Beta" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Frame stack: [FILE-frame, MODULE-Alpha-frame, MODULE-Beta-frame]
+    expect(ctx.env.frames.length).toBe(3);
+    // Module Alpha is in its own frame (frames[1])
+    expect(ctx.env.frames[1]!.modules.has("Alpha")).toBe(true);
+    // Module Beta is in its own frame (frames[2], the last frame)
+    const lastFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(lastFrame.modules.has("Beta")).toBe(true);
+  });
+
+  it("each module gets its own frame pushed during evaluation", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const modA = node(QAST_KIND.MODULE, { name: "A" });
+    const modB = node(QAST_KIND.MODULE, { name: "B" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Structure: [FILE-frame, MODULE-A-frame, MODULE-B-frame]
+    expect(ctx.env.frames.length).toBe(3);
+    expect(ctx.env.frames[1]!.modules.has("A")).toBe(true);
+    expect(ctx.env.frames[2]!.modules.has("B")).toBe(true);
+  });
+
+  it("three top-level modules all register correctly", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const modA = node(QAST_KIND.MODULE, { name: "First" });
+    const modB = node(QAST_KIND.MODULE, { name: "Second" });
+    const modC = node(QAST_KIND.MODULE, { name: "Third" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB, modC]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Frame stack: [FILE, MODULE-First, MODULE-Second, MODULE-Third]
+    expect(ctx.env.frames.length).toBe(4);
+    expect(ctx.env.frames[1]!.modules.has("First")).toBe(true);
+    expect(ctx.env.frames[2]!.modules.has("Second")).toBe(true);
+    expect(ctx.env.frames[3]!.modules.has("Third")).toBe(true);
+  });
+
+  it("top-level modules with nested items register correctly", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // Module Lib has a function inside it
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "helper" });
+    const modA = node(QAST_KIND.MODULE, { name: "Lib" }, [fnNode]);
+    // Module App is empty
+    const modB = node(QAST_KIND.MODULE, { name: "App" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Frames: [FILE, MODULE-Lib, MODULE-App]
+    expect(ctx.env.frames.length).toBe(3);
+    // Lib frame has helper function
+    const libFrame = ctx.env.frames[1]!;
+    expect(libFrame.modules.has("Lib")).toBe(true);
+    expect(libFrame.callables.has("helper")).toBe(true);
+    // App frame has App module
+    const appFrame = ctx.env.frames[2]!;
+    expect(appFrame.modules.has("App")).toBe(true);
+  });
+
+  it("source-order visibility: alias before module is visible inside module", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "L", from: "Library" });
+    const modNode = node(QAST_KIND.MODULE, { name: "App" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode, modNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Frames: [FILE (has alias L), MODULE-App]
+    expect(ctx.env.frames.length).toBe(2);
+    const rootFrame = ctx.env.frames[0]!;
+    expect(rootFrame.modules.has("L")).toBe(true);
+    const appFrame = ctx.env.frames[1]!;
+    expect(appFrame.modules.has("App")).toBe(true);
   });
 });
 
