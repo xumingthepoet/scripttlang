@@ -476,3 +476,154 @@ Key architectural decisions made during this session
   META without offsets; production spans from lowerFile always have offsets
 - FILE_TOP_ITEMS is a union of MODULE_CHILDREN + compile block items because
   file top IS a compile block per §10.1 but also accepts module-level decls
+
+═══════════════════════════════════════════════════════════════
+Session 9 (2026-03-27) — Artifact pipeline and Core IR (Task 8)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 8 (index 7): "Produce stable parsed AST, expanded AST,
+  normalized AST, and core IR artifacts for the same source program."
+- Built src/ir/types.ts: Full Core IR type system with 13 instruction kinds
+  (IrText, IrInput, IrCall, IrGoto, IrReturn, IrEnd, IrTemp, IrSetTemp,
+  IrCode, IrIf, IrWhile, IrForEach, IrBreak, IrContinue, IrLabel), ScriptUnit
+  (name, instructions, varNames), PipelineArtifacts, PipelineDiagnostic.
+- Built src/ir/lower.ts: QAST→CoreIR lowering with IrEmitter class, recursive
+  tree walk, label+branch instruction sequences for if/while/for_each.
+- Built src/normalize/index.ts: Normalization pass per goal.txt §24: removes
+  alias/import/require/use nodes, removes attr mode="inline"/"compile", keeps
+  attr mode="persist" as __meta in parent module.
+- Built src/pipeline/index.ts: End-to-end compileSource() pipeline that runs
+  parse → lower → validate → normalize → IR, returns PipelineArtifacts.
+- Built 3 test files: src/normalize/index.test.ts (31 tests),
+  src/ir/ir.test.ts (33 tests), src/pipeline/pipeline.test.ts (33 tests).
+
+Bugs fixed during development:
+  * TEXT element lowering: lowerBody() was called on TEXT element children,
+    creating spurious nested TEXT QAST nodes from whitespace XmlText content.
+    Fixed by returning [] children for TEXT in lowerElement (text literal stored
+    separately as attrs.text; interpolation is future work).
+  * diagFromError: parser throws plain Object { message, span } (not Error).
+    Fixed to handle err !== null && typeof err === "object" with "span" check.
+  * Test sources: stray </xml> closing tag after XML source strings caused parse
+    errors (self-closing <module/> makes remaining tags orphaned). Fixed by
+    removing </xml> from all test template literals.
+  * Template literal ${x} interpolation: ${x} inside test template literals
+    tried to interpolate JS variable x. Fixed by using simple text strings
+    (no interpolation patterns in test sources).
+  * temp inside <module>: goal.txt §9.2 disallows temp directly inside module
+    (only compile block items allowed). Fixed test sources to use
+    <compile_block><temp name="x"></temp></compile_block> or <var> instead.
+  * Unused imports: removed 27+ unused type/function imports to satisfy lint.
+
+Verification
+- 2026-03-27: npm run check -> 474 tests, 0 lint errors, 0 format errors
+- Task 8 marked as passing in feature_list.json
+
+Completion status
+- 8/200 tasks passing (task 8: artifact pipeline)
+
+Next task to implement: Task 9 (index 8): "Execute file, macro, and runtime
+lexical scopes with one canonical Env model..."
+
+Current worktree notes
+- Clean git state after commit fa8fc6c
+- No uncommitted changes
+- Next task: Task 9 is about file top-level as compile-time lexical block
+
+Key architectural decisions made during this session
+- Core IR uses a discriminated union of IrInstruction interfaces, all frozen
+- IrEmitter accumulates instructions sequentially; labels are IrLabel instructions
+  with concrete IDs (future: fixup for forward references)
+- Normalization preserves file/compile_block/module structure, drops directives,
+  inlines attr mode="persist" into __meta
+- Pipeline returns all four artifacts even on partial failure (diagnostics
+  accumulates errors; callers can inspect partial results)
+- Macro expansion stub: expandedAst = parsedAst (structural copy)
+
+═══════════════════════════════════════════════════════════════
+
+═══════════════════════════════════════════════════════════════
+Session 10 (2026-03-27) — File top-level compile block execution (Task 9)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 9 (index 8): "Execute file top level as a compile-time
+  lexical block with sequential visibility across items."
+- Fixed critical env mutation bugs in src/eval/index.ts: registerAlias,
+  registerImportedFunction, requireModule, registerFunction, registerMacro,
+  registerScript all returned new Env objects that were voided (discarded).
+  Also fixed evalSeq to propagate ctx.env changes through sequences.
+- Removed Object.freeze() from makeCompileCtx/makeRuntimeCtx/makeMacroCtx
+  factories (ctx.env needs to be mutable for sequential directive propagation).
+  Updated EvalCtx interface to make env non-readonly.
+- Added compile evaluation step to src/pipeline/index.ts: after validation,
+  run evaluate(parsedAst) in compile phase using makeCompileCtx. The returned
+  compileEnv (Env after file-top execution) is stored in PipelineArtifacts.
+- Added runCompileEvaluation() helper that creates a compile ctx with noop
+  handlers and runs evaluate() on the parsed AST.
+- Added 7 new eval tests: alias registration visible in ctx.env, function
+  registration, macro registration, module registration, script registration,
+  sequential alias+function evaluation, module body sequential visibility.
+- Added 9 new pipeline tests for compileEnv artifact: compileEnv not null,
+  has file-level frame, module/script/function/alias registrations, nested
+  module items, diagnostics empty for clean source.
+- Updated 1 existing eval test (EvalCtx frozen check removed since ctx is no
+  longer frozen — env is mutable slot for directive propagation).
+
+Bugs fixed during development:
+  * evalSeq: ctx.env mutations were not propagated to subsequent iterations
+    because ctx.env was readonly. Fixed by making ctx.env a mutable slot and
+    having evalSeq create a mutable seqCtx copy that accumulates env changes.
+  * isAlias/isImport/isRequire: void registerAlias() discarded the new Env.
+    Fixed to ctx.env = registerAlias(ctx.env, as, from).
+  * isFunction/isMacro: void registerFunction() discarded the new Env.
+    Fixed to ctx.env = registerFunction(ctx.env, name, node).
+  * isModule: evalSeq results not propagated to parent ctx.env.
+    Fixed to ctx.env = innerCtx.env after evalSeq.
+  * isScript: early return in compile phase lost the script registration.
+    Fixed to ctx.env = callableEnv before return vNull().
+  * Pipeline test sources: <script> at file top level was rejected by
+    validation (not in COMPILE_BLOCK_ITEMS). Fixed sources to wrap in
+    <module> where script is a valid child.
+  * Pipeline test source: code text="\"hello\"" caused XML parse error.
+    Fixed to use code text="x" instead.
+  * Test frame expectations: module registrations go in the MODULE frame
+    (pushed by enterModule), not the FILE frame. Updated test assertions.
+  * Object.freeze() on EvalCtx: prevented ctx.env reassignment (TypeError
+    in strict mode). Removed Object.freeze() from all three factory functions.
+
+Verification
+- 2026-03-27: npm run lint -> 0 errors, npm run test -> 491 tests, all pass
+- Task 9 marked as passing in feature_list.json
+
+Completion status
+- 9/200 tasks passing (tasks 1-9: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution)
+
+Next task to implement: Task 10 (index 9): "Support multiple top-level
+module declarations in one source file while preserving ordering."
+
+Current worktree notes
+- Clean git state after commit fa8fc6c (session 9)
+- All changes are local and need to be committed
+- Next task is about supporting multiple top-level module declarations
+
+Key architectural decisions made during this session
+- Made ctx.env a mutable slot (non-readonly) on EvalCtx, despite losing the
+  frozen-context guarantee. Rationale: Env itself is immutable (all operations
+  return new frozen Env instances), so there is no hidden mutable state.
+  Only the env slot can be reassigned; phase/capabilities/handlers are
+  truly immutable.
+- evalSeq creates a mutable seqCtx copy so that env updates within the
+  sequence accumulate and propagate to later items (sequential visibility).
+- Script evaluation: register in CURRENT (parent) frame, but enter a fresh
+  SCRIPT frame for the body. This matches function behavior (definition in
+  parent scope, body has its own scope for temps/break/continue).
+- Pipeline now adds compileEnv to PipelineArtifacts: Env after executing
+  the file top-level compile block. This carries all registered definitions
+  (aliases, modules, functions, macros, scripts) for use by subsequent passes.
+- module definitions are registered in the MODULE frame (pushed by enterModule),
+  not the FILE root frame. This is consistent with module scope semantics.
