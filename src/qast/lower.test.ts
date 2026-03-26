@@ -418,3 +418,417 @@ describe("lowerFile", () => {
     }
   });
 });
+
+/**
+ * Task 3 — Canonical QAST shape tests.
+ *
+ * Verifies that every QAST node produced by the lowering pass has the
+ * canonical shape: id, kind, head, attrs, children, meta.
+ *
+ * This is a structural test: we walk the tree and assert that every node
+ * conforms to the QAstBase interface regardless of its specific kind.
+ */
+describe("canonical QAST shape", () => {
+  // Helper: assert a node has all five canonical fields
+  function assertCanonicalShape(node: QAst): void {
+    expect(typeof node.id).toBe("number");
+    expect(typeof node.kind).toBe("string");
+    expect(typeof node.head).toBe("string");
+    expect(node.attrs).toBeInstanceOf(Map);
+    expect(Array.isArray(node.children)).toBe(true);
+    expect(node.meta).toBeDefined();
+    expect(node.meta.span).toBeDefined();
+    expect(typeof node.meta.span.start).toBe("object");
+    expect(typeof node.meta.span.end).toBe("object");
+    expect(typeof node.meta.span.offsets).toBe("object");
+  }
+
+  // Walk every node in a tree and assert canonical shape
+  function walkAllNodes(node: QAst): void {
+    assertCanonicalShape(node);
+    for (const child of node.children) {
+      walkAllNodes(child);
+    }
+  }
+
+  it("QFile has canonical shape", () => {
+    const doc = parseXml(`<module name="Game"/>`);
+    const qfile = lowerFile(doc);
+    assertCanonicalShape(qfile);
+    // QFile.children is [compileBlock] — check the compile block too
+    assertCanonicalShape(qfile.children[0]);
+  });
+
+  it("QCompileBlock has canonical shape", () => {
+    const doc = parseXml(`<code>x = 1</code>`);
+    const qfile = lowerFile(doc);
+    const cb = qfile.children[0];
+    assertCanonicalShape(cb);
+  });
+
+  it("QModule has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="Game"><script name="main"><text>hi</text></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0];
+    assertCanonicalShape(mod);
+    expect(mod.kind).toBe(QAST_KIND.MODULE);
+    expect(mod.head).toBe(QAST_KIND.MODULE);
+  });
+
+  it("QScript has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="main"><text>hi</text></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const script = qfile.children[0].children[0].children[0];
+    assertCanonicalShape(script);
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.head).toBe(QAST_KIND.SCRIPT);
+  });
+
+  it("QFunction has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="M"><function name="f" args="x"><code>x</code></function></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const fn = qfile.children[0].children[0].children[0];
+    assertCanonicalShape(fn);
+    expect(fn.kind).toBe(QAST_KIND.FUNCTION);
+    expect(fn.head).toBe(QAST_KIND.FUNCTION);
+  });
+
+  it("QMacro has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="M"><macro name="m"><code>quote{ 1 }</code></macro></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const mac = qfile.children[0].children[0].children[0];
+    assertCanonicalShape(mac);
+    expect(mac.kind).toBe(QAST_KIND.MACRO);
+    expect(mac.head).toBe(QAST_KIND.MACRO);
+  });
+
+  it("QAttr has canonical shape", () => {
+    const doc = parseXml(`<attr name="title" mode="persist" value="My Game"/>`);
+    const qfile = lowerFile(doc);
+    const attrNode = qfile.children[0].children[0];
+    assertCanonicalShape(attrNode);
+    expect(attrNode.kind).toBe(QAST_KIND.ATTR);
+    expect(attrNode.head).toBe(QAST_KIND.ATTR);
+  });
+
+  it("QVar has canonical shape", () => {
+    const doc = parseXml(`<module name="M"><var name="score"/></module>`);
+    const qfile = lowerFile(doc);
+    const v = qfile.children[0].children[0].children[0];
+    assertCanonicalShape(v);
+    expect(v.kind).toBe(QAST_KIND.VAR);
+    expect(v.head).toBe(QAST_KIND.VAR);
+  });
+
+  it("QTemp has canonical shape", () => {
+    const doc = parseXml(`<temp name="counter" init="0"/>`);
+    const qfile = lowerFile(doc);
+    const t = qfile.children[0].children[0];
+    assertCanonicalShape(t);
+    expect(t.kind).toBe(QAST_KIND.TEMP);
+    expect(t.head).toBe(QAST_KIND.TEMP);
+  });
+
+  it("QIf has canonical shape", () => {
+    const doc = parseXml(`<if when="debug"><code>log(1)</code></if>`);
+    const qfile = lowerFile(doc);
+    const iff = qfile.children[0].children[0];
+    assertCanonicalShape(iff);
+    expect(iff.kind).toBe(QAST_KIND.IF);
+    expect(iff.head).toBe(QAST_KIND.IF);
+  });
+
+  it("QWhile has canonical shape", () => {
+    const doc = parseXml(`<while when="n > 0"><code>n = n - 1</code></while>`);
+    const qfile = lowerFile(doc);
+    const w = qfile.children[0].children[0];
+    assertCanonicalShape(w);
+    expect(w.kind).toBe(QAST_KIND.WHILE);
+    expect(w.head).toBe(QAST_KIND.WHILE);
+  });
+
+  it("QForEach has canonical shape", () => {
+    const doc = parseXml(
+      `<for-each from="items" as="item"><code>item</code></for-each>`,
+    );
+    const qfile = lowerFile(doc);
+    const fe = qfile.children[0].children[0];
+    assertCanonicalShape(fe);
+    expect(fe.kind).toBe(QAST_KIND.FOR_EACH);
+    expect(fe.head).toBe(QAST_KIND.FOR_EACH);
+  });
+
+  it("QBreak has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="M"><script name="s"><while when="true"><break/></while></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const brk =
+      qfile.children[0].children[0].children[0].children[0].children[0];
+    assertCanonicalShape(brk);
+    expect(brk.kind).toBe(QAST_KIND.BREAK);
+    expect(brk.head).toBe(QAST_KIND.BREAK);
+  });
+
+  it("QContinue has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="M"><script name="s"><while when="true"><continue/></while></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const cont =
+      qfile.children[0].children[0].children[0].children[0].children[0];
+    assertCanonicalShape(cont);
+    expect(cont.kind).toBe(QAST_KIND.CONTINUE);
+    expect(cont.head).toBe(QAST_KIND.CONTINUE);
+  });
+
+  it("QGroup has canonical shape", () => {
+    const doc = parseXml(`<group><module name="G"/></group>`);
+    const qfile = lowerFile(doc);
+    const grp = qfile.children[0].children[0];
+    assertCanonicalShape(grp);
+    expect(grp.kind).toBe(QAST_KIND.GROUP);
+    expect(grp.head).toBe(QAST_KIND.GROUP);
+  });
+
+  it("QText (from bare text inside script) has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><text>Hello</text></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const txt = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(txt);
+    expect(txt.kind).toBe(QAST_KIND.TEXT);
+    expect(txt.head).toBe(QAST_KIND.TEXT);
+  });
+
+  it("QText (from bare text in element body) has canonical shape", () => {
+    // Whitespace-only text is filtered; non-whitespace text creates QText
+    const doc = parseXml(
+      `<module name="G"><script name="s"><text>line 1\nline 2</text></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const txt = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(txt);
+    expect(txt.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("QInput has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><input bind="n" prompt="?"/></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const inp = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(inp);
+    expect(inp.kind).toBe(QAST_KIND.INPUT);
+    expect(inp.head).toBe(QAST_KIND.INPUT);
+  });
+
+  it("QCall has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><call script="@G.other"/></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const call = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(call);
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.head).toBe(QAST_KIND.CALL);
+  });
+
+  it("QGoto has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><goto script="@G.next"/></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const gto = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(gto);
+    expect(gto.kind).toBe(QAST_KIND.GOTO);
+    expect(gto.head).toBe(QAST_KIND.GOTO);
+  });
+
+  it("QReturn has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><return code="42"/></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const ret = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(ret);
+    expect(ret.kind).toBe(QAST_KIND.RETURN);
+    expect(ret.head).toBe(QAST_KIND.RETURN);
+  });
+
+  it("QEnd has canonical shape", () => {
+    const doc = parseXml(
+      `<module name="G"><script name="s"><end/></script></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const end = qfile.children[0].children[0].children[0].children[0];
+    assertCanonicalShape(end);
+    expect(end.kind).toBe(QAST_KIND.END);
+    expect(end.head).toBe(QAST_KIND.END);
+  });
+
+  it("QAlias has canonical shape", () => {
+    const doc = parseXml(`<alias as="G" from="Game"/>`);
+    const qfile = lowerFile(doc);
+    const al = qfile.children[0].children[0];
+    assertCanonicalShape(al);
+    expect(al.kind).toBe(QAST_KIND.ALIAS);
+    expect(al.head).toBe(QAST_KIND.ALIAS);
+  });
+
+  it("QImport has canonical shape", () => {
+    const doc = parseXml(`<import function="format" from="Utils"/>`);
+    const qfile = lowerFile(doc);
+    const imp = qfile.children[0].children[0];
+    assertCanonicalShape(imp);
+    expect(imp.kind).toBe(QAST_KIND.IMPORT);
+    expect(imp.head).toBe(QAST_KIND.IMPORT);
+  });
+
+  it("QRequire has canonical shape", () => {
+    const doc = parseXml(`<require module="Macros"/>`);
+    const qfile = lowerFile(doc);
+    const req = qfile.children[0].children[0];
+    assertCanonicalShape(req);
+    expect(req.kind).toBe(QAST_KIND.REQUIRE);
+    expect(req.head).toBe(QAST_KIND.REQUIRE);
+  });
+
+  it("QUse has canonical shape", () => {
+    const doc = parseXml(`<use module="MyMacros" opts="foo: 1"/>`);
+    const qfile = lowerFile(doc);
+    const use = qfile.children[0].children[0];
+    assertCanonicalShape(use);
+    expect(use.kind).toBe(QAST_KIND.USE);
+    expect(use.head).toBe(QAST_KIND.USE);
+  });
+
+  it("QCode has canonical shape", () => {
+    const doc = parseXml(`<code>let x = 42;</code>`);
+    const qfile = lowerFile(doc);
+    const code = qfile.children[0].children[0];
+    assertCanonicalShape(code);
+    expect(code.kind).toBe(QAST_KIND.CODE);
+    expect(code.head).toBe(QAST_KIND.CODE);
+  });
+
+  it("walkAllNodes finds canonical shape on every node in a complex tree", () => {
+    const doc = parseXml(`<module name="Game">
+      <attr name="v" mode="persist" value="1"/>
+      <function name="add" args="a,b"><code>a + b</code></function>
+      <macro name="m"><code>quote{ 1 }</code></macro>
+      <script name="main">
+        <text>Hello</text>
+        <input bind="n" prompt="?"/>
+        <if when="debug"><code>log(1)</code></if>
+        <while when="running"><code>step()</code></while>
+        <goto script="@G.next"/>
+        <return code="0"/>
+        <end/>
+      </script>
+    </module>`);
+    const qfile = lowerFile(doc);
+    // This will walk every node in the tree and assert canonical shape
+    expect(() => walkAllNodes(qfile)).not.toThrow();
+  });
+
+  it("every node in a deeply nested tree has canonical shape", () => {
+    const doc = parseXml(`<module name="Outer">
+      <module name="Inner">
+        <function name="f"><code>1</code></function>
+        <script name="s"><text>x</text></script>
+      </module>
+    </module>`);
+    const qfile = lowerFile(doc);
+    expect(() => walkAllNodes(qfile)).not.toThrow();
+  });
+
+  it("kind and head are identical for all standard node types", () => {
+    const src = `<module name="M">
+      <attr name="a" mode="persist" value="1"/>
+      <var name="v"/>
+      <temp name="t"/>
+      <function name="f"><code>1</code></function>
+      <macro name="m"><code>1</code></macro>
+      <script name="s"><text>x</text></script>
+      <code>1</code>
+      <alias as="X" from="Y"/>
+      <import function="f" from="M"/>
+      <require module="M"/>
+      <use module="M"/>
+      <compile_block/>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    // Collect every node and verify head === kind
+    const collectNodes = (n: QAst): QAst[] => [
+      n,
+      ...n.children.flatMap(collectNodes),
+    ];
+    const allNodes = collectNodes(qfile);
+    for (const node of allNodes) {
+      expect(node.head).toBe(node.kind);
+    }
+  });
+
+  it("attrs is a frozen ReadonlyMap for every node kind", () => {
+    const src = `<module name="M">
+      <attr name="a" mode="persist" value="1"/>
+      <function name="f" args="x"><code>x</code></function>
+      <script name="s"><input bind="x" prompt="?"/></script>
+      <alias as="A" from="B"/>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    const collectNodes = (n: QAst): QAst[] => [
+      n,
+      ...n.children.flatMap(collectNodes),
+    ];
+    const allNodes = collectNodes(qfile);
+    for (const node of allNodes) {
+      expect(Object.isFrozen(node.attrs)).toBe(true);
+    }
+  });
+
+  it("children is an immutable array for every node kind", () => {
+    const src = `<module name="M"><script name="s"><text>x</text></script></module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    const collectNodes = (n: QAst): QAst[] => [
+      n,
+      ...n.children.flatMap(collectNodes),
+    ];
+    const allNodes = collectNodes(qfile);
+    for (const node of allNodes) {
+      expect(Array.isArray(node.children)).toBe(true);
+      expect(Object.isFrozen(node.children)).toBe(true);
+    }
+  });
+
+  it("meta.span contains offsets, start, and end views", () => {
+    const doc = parseXml(`<module name="M"/>`);
+    const qfile = lowerFile(doc);
+    const collectNodes = (n: QAst): QAst[] => [
+      n,
+      ...n.children.flatMap(collectNodes),
+    ];
+    const allNodes = collectNodes(qfile);
+    for (const node of allNodes) {
+      expect(typeof node.meta.span.offsets.start).toBe("number");
+      expect(typeof node.meta.span.offsets.end).toBe("number");
+      expect(typeof node.meta.span.start.line).toBe("number");
+      expect(typeof node.meta.span.start.col).toBe("number");
+      expect(typeof node.meta.span.end.line).toBe("number");
+      expect(typeof node.meta.span.end.col).toBe("number");
+    }
+  });
+});

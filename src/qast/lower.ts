@@ -91,10 +91,10 @@ function makeNode<K extends QAstKind>(
     id: nextId(),
     kind,
     head,
-    attrs: new Map(
-      Object.entries(attrs) as [Symbol, AttrValue][],
-    ) as ReadonlyMap<Symbol, AttrValue>,
-    children,
+    attrs: Object.freeze(
+      Object.freeze(new Map(Object.entries(attrs) as [Symbol, AttrValue][])),
+    ),
+    children: Object.freeze([...children]),
     meta: { span },
   } as QAst;
 }
@@ -383,7 +383,7 @@ export function lowerFile(doc: XmlDocument): QFile {
     kind: QAST_KIND.COMPILE_BLOCK,
     head: QAST_KIND.COMPILE_BLOCK,
     attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
-    children: compileItems,
+    children: Object.freeze(compileItems) as readonly QAst[],
     meta: { span: fileSpan },
   };
 
