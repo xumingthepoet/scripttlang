@@ -91,3 +91,71 @@ Key architectural decisions made during this session
   revisiting if prolog metadata needs to be preserved
 - All CST nodes are immutable (readonly fields) — aligns with the
   immutability coding rule
+
+══════════════════════════════════════════════════════════════
+Session 3 (2026-03-27) — CST→QAST lowering (Task 2)
+══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 2 (Lower allowed file-top nodes into a file-level compile
+  block QAST and reject runtime-only nodes at file top) with full test coverage.
+- Built src/qast/types.ts: Full QAST type system with 26 node kinds (QFile,
+  QCompileBlock, QModule, QScript, QFunction, QMacro, QAttr, QVar, QTemp,
+  QIf, QWhile, QForEach, QBreak, QContinue, QGroup, QText, QInput, QCall,
+  QGoto, QReturn, QEnd, QAlias, QImport, QRequire, QUse, QCode), QMeta,
+  AttrValue union, Symbol type, NodeId type, kind constants (QAST_KIND), and
+  type guard functions. All QAST nodes share the shape: id, kind, head, attrs
+  (Map<Symbol, AttrValue>), children (QAst[]), meta (QMeta with span).
+- Built src/qast/lower.ts: CST→QAST lowering pass. lowerFile() wraps all
+  file-top items in a compile block (QFile → QCompileBlock → items). Each
+  XmlElement is mapped via TAG_TO_QAST to its QAST kind. XML attributes become
+  the QAST node's attrs Map. Element body content is lowered via lowerBody().
+  Comments/PIs are silently skipped. Bare text and runtime-only elements
+  (text, input, call, goto, return, end) at file top produce CompileError
+  with source span. Whitespace-only text inside element bodies is skipped
+  (not meaningful narrative content). Hyphenated tags (compile-block, for-each)
+  are accepted alongside underscore forms. Node IDs are sequential starting at 0
+  (file=0, compileBlock=1, items=2+).
+- Built src/qast/lower.test.ts: 33 tests (74 total including parser tests):
+  positive cases covering module, attr, temp, code, if, while, for_each, group,
+  alias, import, require, use, break, continue, compile_block, empty file,
+  comments-only, nested children, span preservation, sequential IDs; negative
+  cases covering all 6 runtime-only elements, bare text, unknown element,
+  and error span accuracy.
+
+Key bugs fixed during development:
+  * Wrong import placement: QAST_KIND was accidentally imported from
+    parser/cst.js instead of types.js (TypeScript caught this at compile time)
+  * Whitespace text nodes: multi-line XML with indentation created whitespace-only
+    XmlText nodes that appeared as QAST children, inflating counts. Fixed by
+    skipping whitespace-only text in lowerBody() with /^\s*$/ test.
+  * ID assignment order: QFile was created after lowerElement() calls, causing
+    file to get wrong ID. Fixed by claiming IDs for file and compile block
+    first (nextId() calls) before lowering, then constructing file/compile
+    block inline with pre-reserved IDs.
+  * makeCompileBlock() became unused after refactoring and was removed.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (74 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 2 marked as passing in feature_list.json
+
+Completion status
+- 2/200 tasks passing (task 1: XML CST parser; task 2: CST→QAST lowering)
+
+Current worktree notes
+- Clean git state after commit a3d8fa0
+- No uncommitted changes
+- Next task to implement: Task 3 (Represent every syntax node with a canonical
+  QAST shape of head, attrs, children)
+
+Key architectural decisions made during this session
+- QAST nodes use a discriminated union with `kind` field for exhaustiveness
+- attrs is Map<Symbol, AttrValue> for O(1) lookup (vs plain object)
+- Whitespace-only text inside element bodies is skipped (formatting noise),
+  non-whitespace text is preserved as QText
+- CompileError carries source span (line, col, offset) for precise diagnostics
+- File/compile block IDs are pre-reserved before lowering items to ensure
+  deterministic sequential IDs starting at 0
+- Runtime-only elements (text, input, call, goto, return, end) are blocked
+  at file top, not at module top — they belong inside script blocks
