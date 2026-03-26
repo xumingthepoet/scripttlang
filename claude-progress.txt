@@ -1,0 +1,38 @@
+Session 1 initializer handoff
+
+What I learned from docs/goal.txt
+- The language uses XML as surface syntax, but QAST is the only canonical AST.
+- Ast is a first-class Value, and there must be one canonical Value model across compile, macro, and runtime phases.
+- There must be one canonical Env model and one evaluator core shared by compile helpers, macros, REPL, and runtime.
+- Expansion stays in QAST until fixpoint; only then do validation, attr cleanup, normalization, and IR lowering run.
+- The module system must follow Elixir-style alias/import/require/use rules, and use expands through a __using__ macro.
+- The runtime core is intentionally thin: text, input, call, goto, return, end, save, resume, and host events.
+
+Current repo baseline
+- Repository state is still the starter scaffold, not a language implementation.
+- /Users/xuming/work/scriptlang-ts/src/index.ts only exports noop().
+- /Users/xuming/work/scriptlang-ts/src/index.test.ts only verifies that noop() returns undefined.
+- There is no parser, CST/QAST lowerer, Value model, Env model, evaluator core, macro expander, module resolver, runtime VM, diagnostics engine, formatter, CLI, or REPL yet.
+- feature_list.json was created as the durable task list with 200 ordered tasks, all currently marked false.
+
+Commands future agents should run first
+- sed -n '1,220p' claude-progress.txt
+- node --input-type=module -e "import { readFileSync } from 'node:fs'; const tasks = JSON.parse(readFileSync('feature_list.json', 'utf8')); console.log(tasks.length, tasks.filter(t => t.passes).length);"
+- npm run check
+- npm run build
+
+Highest-priority unfinished task to tackle next
+- feature_list.json task 1: Parse a full XML source file into a CST that preserves top-level item order and source spans.
+- That task should establish the durable source-span and ordering guarantees needed by nearly every later AST, env, macro, and diagnostics task.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (eslint, prettier --check, vitest).
+- 2026-03-27: npm run build -> passed.
+- 2026-03-27: npm run check -> passed again after generating feature_list.json and claude-progress.txt.
+- No OPTIONAL implementation task was started in this session.
+
+Completion status
+- 0/200 tasks passing
+
+Current worktree notes
+- Uncommitted additions are limited to /Users/xuming/work/scriptlang-ts/feature_list.json and /Users/xuming/work/scriptlang-ts/claude-progress.txt.

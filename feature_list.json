@@ -1,0 +1,2282 @@
+[
+  {
+    "category": "core_model",
+    "description": "Parse a full XML source file into a CST that preserves top-level item order and source spans.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises parse a full XML source file into a CST that preserves top-level item order and source spans.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves parse a full XML source file into a CST that preserves top-level item order and source spans.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Lower allowed file-top nodes into a file-level compile block QAST and reject runtime-only nodes at file top.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises lower allowed file-top nodes into a file-level compile block QAST and reject runtime-only nodes at file top.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves lower allowed file-top nodes into a file-level compile block QAST and reject runtime-only nodes at file top.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Represent every syntax node with a canonical QAST shape of head, attrs, children, and meta.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises represent every syntax node with a canonical QAST shape of head, attrs, children, and meta.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies represent every syntax node with a canonical QAST shape of head, attrs, children, and meta."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Represent the canonical Value union as Null, Bool, Int, Float, String, List, Map, FunctionRef, ScriptRef, and Ast.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises represent the canonical Value union as Null, Bool, Int, Float, String, List, Map, FunctionRef, ScriptRef, and Ast.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies represent the canonical Value union as Null, Bool, Int, Float, String, List, Map, FunctionRef, ScriptRef, and Ast."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Represent compile, macro, and runtime lexical scopes with one canonical Env model instead of phase-specific objects.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises represent compile, macro, and runtime lexical scopes with one canonical Env model instead of phase-specific objects.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves represent compile, macro, and runtime lexical scopes with one canonical Env model instead of phase-specific objects.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Provide phase-aware context objects so compile and runtime entrypoints differ only by phase, capabilities, and handlers.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises provide phase-aware context objects so compile and runtime entrypoints differ only by phase, capabilities, and handlers.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies provide phase-aware context objects so compile and runtime entrypoints differ only by phase, capabilities, and handlers."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Validate compile-block and script-block node sets against their allowed positions before evaluation begins.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises validate compile-block and script-block node sets against their allowed positions before evaluation begins.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies validate compile-block and script-block node sets against their allowed positions before evaluation begins."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Produce stable parsed AST, expanded AST, normalized AST, and core IR artifacts for the same source program.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises produce stable parsed AST, expanded AST, normalized AST, and core IR artifacts for the same source program.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves produce stable parsed AST, expanded AST, normalized AST, and core IR artifacts for the same source program.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Execute file top level as a compile-time lexical block with sequential visibility across items.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute file top level as a compile-time lexical block with sequential visibility across items.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies execute file top level as a compile-time lexical block with sequential visibility across items."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Support multiple top-level module declarations in one source file while preserving source-order compile visibility.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises support multiple top-level module declarations in one source file while preserving source-order compile visibility.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves support multiple top-level module declarations in one source file while preserving source-order compile visibility.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Make file-top attrs visible to following top-level items and following modules in the same file.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises make file-top attrs visible to following top-level items and following modules in the same file.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies make file-top attrs visible to following top-level items and following modules in the same file."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Prevent file-top temps from leaking into later module bodies or later file-level compile scopes.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises prevent file-top temps from leaking into later module bodies or later file-level compile scopes.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves prevent file-top temps from leaking into later module bodies or later file-level compile scopes.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Allow module bodies to mix submodules, directives, attrs, vars, functions, macros, scripts, and compile-block nodes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow module bodies to mix submodules, directives, attrs, vars, functions, macros, scripts, and compile-block nodes.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies allow module bodies to mix submodules, directives, attrs, vars, functions, macros, scripts, and compile-block nodes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Restrict script bodies to runtime block nodes and reject compile-only structure where it is not legal.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises restrict script bodies to runtime block nodes and reject compile-only structure where it is not legal.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies restrict script bodies to runtime block nodes and reject compile-only structure where it is not legal."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Preserve source spans and expansion-chain metadata on every QAST node through parse, expand, normalize, and IR lowering.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises preserve source spans and expansion-chain metadata on every QAST node through parse, expand, normalize, and IR lowering.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves preserve source spans and expansion-chain metadata on every QAST node through parse, expand, normalize, and IR lowering.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Treat code bodies, when attributes, return code, input transforms, and text interpolation expressions as CodeChunk leaves.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises treat code bodies, when attributes, return code, input transforms, and text interpolation expressions as CodeChunk leaves.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies treat code bodies, when attributes, return code, input transforms, and text interpolation expressions as CodeChunk leaves."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Carry file path and origin metadata from XML nodes through every pipeline stage for downstream diagnostics and logs.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises carry file path and origin metadata from XML nodes through every pipeline stage for downstream diagnostics and logs.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced intermediate artifact or structural result for the positive case.",
+      "Step 5: Assert that the positive-case result proves carry file path and origin metadata from XML nodes through every pipeline stage for downstream diagnostics and logs.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Preserve tag strings, empty text, and pure-whitespace text without trimming or host-side interpretation in the compiler core.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve tag strings, empty text, and pure-whitespace text without trimming or host-side interpretation in the compiler core.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies preserve tag strings, empty text, and pure-whitespace text without trimming or host-side interpretation in the compiler core."
+    ],
+    "passes": false
+  },
+  {
+    "category": "core_model",
+    "description": "Reject char literals and normalize code-string handling to the language string rules described in the spec.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject char literals and normalize code-string handling to the language string rules described in the spec.",
+      "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
+      "Step 3: Assert that the observed result verifies reject char literals and normalize code-string handling to the language string rules described in the spec."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Lower a mixed file fixture with module, attr, temp, code, if, while, break, continue, group, alias, import, require, and use into canonical QAST.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises lower a mixed file fixture with module, attr, temp, code, if, while, break, continue, group, alias, import, require, and use into canonical QAST.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves lower a mixed file fixture with module, attr, temp, code, if, while, break, continue, group, alias, import, require, and use into canonical QAST.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Lower module bodies with nested modules, vars, attrs, functions, macros, scripts, and compile-block nodes into typed QAST views.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises lower module bodies with nested modules, vars, attrs, functions, macros, scripts, and compile-block nodes into typed QAST views.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies lower module bodies with nested modules, vars, attrs, functions, macros, scripts, and compile-block nodes into typed QAST views."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Lower script bodies with temp, text, code, if, while, break, continue, input, call, goto, return, end, and group nodes while preserving order.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises lower script bodies with temp, text, code, if, while, break, continue, input, call, goto, return, end, and group nodes while preserving order.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies lower script bodies with temp, text, code, if, while, break, continue, input, call, goto, return, end, and group nodes while preserving order."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Convert a quote subtree into first-class Ast values with canonical QAST structure and preserved nested metadata.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises convert a quote subtree into first-class Ast values with canonical QAST structure and preserved nested metadata.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves convert a quote subtree into first-class Ast values with canonical QAST structure and preserved nested metadata.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Reject unquote when it appears outside quote during parse or lower passes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject unquote when it appears outside quote during parse or lower passes.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies reject unquote when it appears outside quote during parse or lower passes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Insert a single-node or subtree unquote result into the quoted AST child list in source order.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises insert a single-node or subtree unquote result into the quoted AST child list in source order.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies insert a single-node or subtree unquote result into the quoted AST child list in source order."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Reject attribute-level unquote in the MVP quote implementation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject attribute-level unquote in the MVP quote implementation.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies reject attribute-level unquote in the MVP quote implementation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Escape primitive values into AST literal nodes that macros can splice back into quoted trees.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises escape primitive values into AST literal nodes that macros can splice back into quoted trees.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves escape primitive values into AST literal nodes that macros can splice back into quoted trees.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Distinguish Ast values from executable script/function references so quoted code is never auto-run.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises distinguish Ast values from executable script/function references so quoted code is never auto-run.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies distinguish Ast values from executable script/function references so quoted code is never auto-run."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Preserve function refs like #m.foo and script refs like @m.s1 as dedicated AST and Value forms.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve function refs like #m.foo and script refs like @m.s1 as dedicated AST and Value forms.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies preserve function refs like #m.foo and script refs like @m.s1 as dedicated AST and Value forms."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Keep Rhai-derived code fragments opaque as CodeChunk leaves instead of lowering them into a second internal AST.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep Rhai-derived code fragments opaque as CodeChunk leaves instead of lowering them into a second internal AST.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies keep Rhai-derived code fragments opaque as CodeChunk leaves instead of lowering them into a second internal AST."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Split text into literal segments and ${...} interpolation chunks during normalization without losing ordering or spans.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises split text into literal segments and ${...} interpolation chunks during normalization without losing ordering or spans.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves split text into literal segments and ${...} interpolation chunks during normalization without losing ordering or spans.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Preserve empty text nodes and pure-whitespace text nodes as legal AST output nodes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve empty text nodes and pure-whitespace text nodes as legal AST output nodes.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies preserve empty text nodes and pure-whitespace text nodes as legal AST output nodes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Preserve the text tag attribute as raw string metadata without compiler interpretation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve the text tag attribute as raw string metadata without compiler interpretation.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies preserve the text tag attribute as raw string metadata without compiler interpretation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Parse input bind, prompt, as, and body into a canonical input node representation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises parse input bind, prompt, as, and body into a canonical input node representation.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies parse input bind, prompt, as, and body into a canonical input node representation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Lower if, while, group, break, and continue into consistent block forms in both compile and runtime contexts.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises lower if, while, group, break, and continue into consistent block forms in both compile and runtime contexts.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves lower if, while, group, break, and continue into consistent block forms in both compile and runtime contexts.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Keep return code as a CodeChunk leaf until the relevant evaluation or normalization stage consumes it.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep return code as a CodeChunk leaf until the relevant evaluation or normalization stage consumes it.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies keep return code as a CodeChunk leaf until the relevant evaluation or normalization stage consumes it."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Represent attr modes inline, persist, and compile distinctly in AST and normalization logic.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises represent attr modes inline, persist, and compile distinctly in AST and normalization logic.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies represent attr modes inline, persist, and compile distinctly in AST and normalization logic."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Represent var declarations as module-scoped runtime globals in canonical AST.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises represent var declarations as module-scoped runtime globals in canonical AST.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies represent var declarations as module-scoped runtime globals in canonical AST."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Provide a stable QAST JSON serializer suitable for golden tests, macro inspection, and REPL views.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises provide a stable QAST JSON serializer suitable for golden tests, macro inspection, and REPL views.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves provide a stable QAST JSON serializer suitable for golden tests, macro inspection, and REPL views.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Expose typed-view helpers over normalized core nodes without replacing QAST as the canonical representation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose typed-view helpers over normalized core nodes without replacing QAST as the canonical representation.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies expose typed-view helpers over normalized core nodes without replacing QAST as the canonical representation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Preserve original source metadata on quoted nodes so macro-originated diagnostics can still point to XML source.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve original source metadata on quoted nodes so macro-originated diagnostics can still point to XML source.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies preserve original source metadata on quoted nodes so macro-originated diagnostics can still point to XML source."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Reject unknown node names with syntax errors that report the offending tag and exact span.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject unknown node names with syntax errors that report the offending tag and exact span.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies reject unknown node names with syntax errors that report the offending tag and exact span."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Reject illegal or unexpected attributes per node with deterministic diagnostics that name the node and attribute.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises reject illegal or unexpected attributes per node with deterministic diagnostics that name the node and attribute.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves reject illegal or unexpected attributes per node with deterministic diagnostics that name the node and attribute.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Represent group as a generic ordered child container that can live in compile and runtime blocks.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises represent group as a generic ordered child container that can live in compile and runtime blocks.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies represent group as a generic ordered child container that can live in compile and runtime blocks."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Parse nested modules and absolute module names without confusing alias references for real module declarations.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises parse nested modules and absolute module names without confusing alias references for real module declarations.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies parse nested modules and absolute module names without confusing alias references for real module declarations."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Preserve deterministic child ordering for file-level and module-level compile-block nodes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve deterministic child ordering for file-level and module-level compile-block nodes.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies preserve deterministic child ordering for file-level and module-level compile-block nodes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Normalize expanded AST so alias, import, require, use, inline attrs, compile attrs, and macro sugar nodes are removed.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises normalize expanded AST so alias, import, require, use, inline attrs, compile attrs, and macro sugar nodes are removed.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant QAST lowering and normalization pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves normalize expanded AST so alias, import, require, use, inline attrs, compile attrs, and macro sugar nodes are removed.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same QAST lowering and normalization pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Retain persist attrs as module metadata in normalized AST and downstream IR metadata.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises retain persist attrs as module metadata in normalized AST and downstream IR metadata.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies retain persist attrs as module metadata in normalized AST and downstream IR metadata."
+    ],
+    "passes": false
+  },
+  {
+    "category": "ast",
+    "description": "Guarantee that normalized AST contains only resolved names and core nodes that are ready for IR lowering.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises guarantee that normalized AST contains only resolved names and core nodes that are ready for IR lowering.",
+      "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
+      "Step 3: Assert that the observed result verifies guarantee that normalized AST contains only resolved names and core nodes that are ready for IR lowering."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Resolve value names by the required order temp, args, visible attr, then current-module var.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises resolve value names by the required order temp, args, visible attr, then current-module var.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution and environment pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding or scope result for the positive case.",
+      "Step 5: Assert that the positive-case result proves resolve value names by the required order temp, args, visible attr, then current-module var.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same name-resolution and environment pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Resolve callable names by the required order local function, imported function, then remote #m.f.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve callable names by the required order local function, imported function, then remote #m.f.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies resolve callable names by the required order local function, imported function, then remote #m.f."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Resolve module names by lexical alias first and absolute module name second.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve module names by lexical alias first and absolute module name second.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies resolve module names by lexical alias first and absolute module name second."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Register local functions and macros during the first semantic pass before body resolution begins.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises register local functions and macros during the first semantic pass before body resolution begins.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies register local functions and macros during the first semantic pass before body resolution begins."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Record alias, import, require, and use directives in compile env so later items see the correct lexical state.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises record alias, import, require, and use directives in compile env so later items see the correct lexical state.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution and environment pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding or scope result for the positive case.",
+      "Step 5: Assert that the positive-case result proves record alias, import, require, and use directives in compile env so later items see the correct lexical state.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same name-resolution and environment pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Restrict attr visibility to file and module scopes and reject script-local attr declarations or lookups.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises restrict attr visibility to file and module scopes and reject script-local attr declarations or lookups.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies restrict attr visibility to file and module scopes and reject script-local attr declarations or lookups."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Keep compile temps out of runtime state and save payloads even when the same evaluator core executes them.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep compile temps out of runtime state and save payloads even when the same evaluator core executes them.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies keep compile temps out of runtime state and save payloads even when the same evaluator core executes them."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Keep runtime temps in script frames and mark them persistable only when their values are save-safe.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep runtime temps in script frames and mark them persistable only when their values are save-safe.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies keep runtime temps in script frames and mark them persistable only when their values are save-safe."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Assign hygienic local identities of name, context, and counter for temps, macro locals, args, and dynamic option locals.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises assign hygienic local identities of name, context, and counter for temps, macro locals, args, and dynamic option locals.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution and environment pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding or scope result for the positive case.",
+      "Step 5: Assert that the positive-case result proves assign hygienic local identities of name, context, and counter for temps, macro locals, args, and dynamic option locals.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same name-resolution and environment pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Expose read-only __MODULE__ in module definition and macro expansion contexts.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose read-only __MODULE__ in module definition and macro expansion contexts.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies expose read-only __MODULE__ in module definition and macro expansion contexts."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Expose read-only __CALLER__ only inside macro execution and make it reflect call-site compile env state.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose read-only __CALLER__ only inside macro execution and make it reflect call-site compile env state.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies expose read-only __CALLER__ only inside macro execution and make it reflect call-site compile env state."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Keep module, function, and script names separate from the value namespace to avoid accidental collisions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep module, function, and script names separate from the value namespace to avoid accidental collisions.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies keep module, function, and script names separate from the value namespace to avoid accidental collisions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Make file-top attrs visible inside following modules while withholding file-top temps from those modules.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises make file-top attrs visible inside following modules while withholding file-top temps from those modules.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution and environment pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding or scope result for the positive case.",
+      "Step 5: Assert that the positive-case result proves make file-top attrs visible inside following modules while withholding file-top temps from those modules.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same name-resolution and environment pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Allow forward references for remote function and script symbols until the validate pass checks them.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow forward references for remote function and script symbols until the validate pass checks them.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies allow forward references for remote function and script symbols until the validate pass checks them."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Require immediate resolution for use targets and direct macro invocation targets during expansion.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises require immediate resolution for use targets and direct macro invocation targets during expansion.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies require immediate resolution for use targets and direct macro invocation targets during expansion."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Require immediate resolution for compile-time reflection queries that need module metadata during expansion.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises require immediate resolution for compile-time reflection queries that need module metadata during expansion.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies require immediate resolution for compile-time reflection queries that need module metadata during expansion."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Preserve lexical visibility order for alias, import, and require across sequential file and module compile items.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises preserve lexical visibility order for alias, import, and require across sequential file and module compile items.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution and environment pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding or scope result for the positive case.",
+      "Step 5: Assert that the positive-case result proves preserve lexical visibility order for alias, import, and require across sequential file and module compile items.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same name-resolution and environment pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Report duplicate local definitions with namespace-aware errors rather than generic duplicate-name failures.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report duplicate local definitions with namespace-aware errors rather than generic duplicate-name failures.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies report duplicate local definitions with namespace-aware errors rather than generic duplicate-name failures."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Report undefined variable, function, module, and script lookups at the nearest relevant source span.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report undefined variable, function, module, and script lookups at the nearest relevant source span.",
+      "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
+      "Step 3: Assert that the observed result verifies report undefined variable, function, module, and script lookups at the nearest relevant source span."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Implement one eval(node, ctx, env) core that serves compile helpers, macro bodies, input transforms, REPL snippets, and runtime scripts.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement one eval(node, ctx, env) core that serves compile helpers, macro bodies, input transforms, REPL snippets, and runtime scripts.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies implement one eval(node, ctx, env) core that serves compile helpers, macro bodies, input transforms, REPL snippets, and runtime scripts."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Evaluate compile blocks with last-value semantics for code, if, while, and group in function, macro, and helper contexts.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises evaluate compile blocks with last-value semantics for code, if, while, and group in function, macro, and helper contexts.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves evaluate compile blocks with last-value semantics for code, if, while, and group in function, macro, and helper contexts.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Ignore the final value of file and module compile blocks while still applying their side effects.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises ignore the final value of file and module compile blocks while still applying their side effects.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies ignore the final value of file and module compile blocks while still applying their side effects."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute runtime script blocks sequentially without exposing group last-value semantics to script authors.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute runtime script blocks sequentially without exposing group last-value semantics to script authors.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute runtime script blocks sequentially without exposing group last-value semantics to script authors."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute code nodes against the shared Value and Env model in both compile and runtime phases.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute code nodes against the shared Value and Env model in both compile and runtime phases.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute code nodes against the shared Value and Env model in both compile and runtime phases."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Evaluate single-branch if nodes with the same core semantics in compile and runtime contexts.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises evaluate single-branch if nodes with the same core semantics in compile and runtime contexts.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves evaluate single-branch if nodes with the same core semantics in compile and runtime contexts.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Evaluate while nodes with shared semantics and a null result in compile-block value contexts.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises evaluate while nodes with shared semantics and a null result in compile-block value contexts.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies evaluate while nodes with shared semantics and a null result in compile-block value contexts."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Implement break and continue control flow for loops without splitting compile and runtime evaluator logic.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement break and continue control flow for loops without splitting compile and runtime evaluator logic.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies implement break and continue control flow for loops without splitting compile and runtime evaluator logic."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Reject break and continue when they appear outside loops with clear phase-aware diagnostics.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject break and continue when they appear outside loops with clear phase-aware diagnostics.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies reject break and continue when they appear outside loops with clear phase-aware diagnostics."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute temp binding nodes against compile frames and runtime frames with the same core binding rules.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises execute temp binding nodes against compile frames and runtime frames with the same core binding rules.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves execute temp binding nodes against compile frames and runtime frames with the same core binding rules.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute function calls as Value-level computations that can be used from code, macros, and runtime expressions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute function calls as Value-level computations that can be used from code, macros, and runtime expressions.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute function calls as Value-level computations that can be used from code, macros, and runtime expressions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Honor ctx.capabilities so compile evaluation can forbid runtime-only effects while reusing the same evaluator core.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises honor ctx.capabilities so compile evaluation can forbid runtime-only effects while reusing the same evaluator core.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies honor ctx.capabilities so compile evaluation can forbid runtime-only effects while reusing the same evaluator core."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute scripts with pc-compatible semantics for text, input, call, goto, return, and end under one runtime wrapper.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises execute scripts with pc-compatible semantics for text, input, call, goto, return, and end under one runtime wrapper.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves execute scripts with pc-compatible semantics for text, input, call, goto, return, and end under one runtime wrapper.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Emit text runtime events with exact text payload and tag payload preserved from normalized AST or IR.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises emit text runtime events with exact text payload and tag payload preserved from normalized AST or IR.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies emit text runtime events with exact text payload and tag payload preserved from normalized AST or IR."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Suspend on input events and resume after binding the host-provided text through the input transform body.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises suspend on input events and resume after binding the host-provided text through the input transform body.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies suspend on input events and resume after binding the host-provided text through the input transform body."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Raise runtime errors when input transform bodies fail instead of retrying implicitly in the core runtime.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises raise runtime errors when input transform bodies fail instead of retrying implicitly in the core runtime.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies raise runtime errors when input transform bodies fail instead of retrying implicitly in the core runtime."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute call by pushing a new script frame and resume the caller on return.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute call by pushing a new script frame and resume the caller on return.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute call by pushing a new script frame and resume the caller on return."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute goto by clearing the current script stack and transferring control to the target script.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute goto by clearing the current script stack and transferring control to the target script.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute goto by clearing the current script stack and transferring control to the target script."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute return by unwinding the current script frame and resuming the caller with the correct continuation.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises execute return by unwinding the current script frame and resuming the caller with the correct continuation.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves execute return by unwinding the current script frame and resuming the caller with the correct continuation.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute end by terminating the whole runtime program and emitting a terminal End event.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises execute end by terminating the whole runtime program and emitting a terminal End event.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies execute end by terminating the whole runtime program and emitting a terminal End event."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Commit side effects before advancing pc for runtime instructions, including empty autosave text.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises commit side effects before advancing pc for runtime instructions, including empty autosave text.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies commit side effects before advancing pc for runtime instructions, including empty autosave text."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Advance pc past autosave-tag empty text before exposing the state snapshot point to the host save hook.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises advance pc past autosave-tag empty text before exposing the state snapshot point to the host save hook.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies advance pc past autosave-tag empty text before exposing the state snapshot point to the host save hook."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Keep runtime globals module-scoped and mutable across nested script calls and resumed sessions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep runtime globals module-scoped and mutable across nested script calls and resumed sessions.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies keep runtime globals module-scoped and mutable across nested script calls and resumed sessions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Share evaluator semantics between REPL snippet execution and normal normalized-AST execution paths.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises share evaluator semantics between REPL snippet execution and normal normalized-AST execution paths.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant shared evaluator and execution pipeline for the positive case.",
+      "Step 4: Capture the produced value, event, or execution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves share evaluator semantics between REPL snippet execution and normal normalized-AST execution paths.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same shared evaluator and execution pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Evaluate list and map literals consistently across compile and runtime contexts.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises evaluate list and map literals consistently across compile and runtime contexts.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies evaluate list and map literals consistently across compile and runtime contexts."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Evaluate text interpolation expressions through CodeChunk execution and deterministic Value-to-string coercion.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises evaluate text interpolation expressions through CodeChunk execution and deterministic Value-to-string coercion.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies evaluate text interpolation expressions through CodeChunk execution and deterministic Value-to-string coercion."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Preserve deterministic evaluation order for list elements, map entries, and text interpolation segments.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve deterministic evaluation order for list elements, map entries, and text interpolation segments.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies preserve deterministic evaluation order for list elements, map entries, and text interpolation segments."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Route runtime host events through thin handlers without embedding UI or persistence policy into the evaluator core.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises route runtime host events through thin handlers without embedding UI or persistence policy into the evaluator core.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies route runtime host events through thin handlers without embedding UI or persistence policy into the evaluator core."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Keep compile and runtime entrypoints as thin wrappers over the shared evaluator core.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep compile and runtime entrypoints as thin wrappers over the shared evaluator core.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies keep compile and runtime entrypoints as thin wrappers over the shared evaluator core."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Surface runtime evaluation errors with script ids, source spans, and stack context.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises surface runtime evaluation errors with script ids, source spans, and stack context.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies surface runtime evaluation errors with script ids, source spans, and stack context."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Surface compile-phase evaluation errors with function or macro context and source spans.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises surface compile-phase evaluation errors with function or macro context and source spans.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies surface compile-phase evaluation errors with function or macro context and source spans."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Ensure the evaluator treats Ast values as data and never auto-executes them as scripts or macros.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises ensure the evaluator treats Ast values as data and never auto-executes them as scripts or macros.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies ensure the evaluator treats Ast values as data and never auto-executes them as scripts or macros."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Expose AST read, construct, and transform operations as evaluator-visible primitives over the canonical Value model.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose AST read, construct, and transform operations as evaluator-visible primitives over the canonical Value model.",
+      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
+      "Step 3: Assert that the observed result verifies expose AST read, construct, and transform operations as evaluator-visible primitives over the canonical Value model."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so expansion always stays in QAST until fixpoint.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so expansion always stays in QAST until fixpoint.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so expansion always stays in QAST until fixpoint."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Treat alias, import, and require as compile-env mutations during expansion instead of runtime-visible nodes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises treat alias, import, and require as compile-env mutations during expansion instead of runtime-visible nodes.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies treat alias, import, and require as compile-env mutations during expansion instead of runtime-visible nodes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Resolve and invoke macros in the compile VM with AST or Value inputs and AST outputs.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve and invoke macros in the compile VM with AST or Value inputs and AST outputs.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies resolve and invoke macros in the compile VM with AST or Value inputs and AST outputs."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Requeue macro output into the same expansion loop until no expandable forms remain.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises requeue macro output into the same expansion loop until no expandable forms remain.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies requeue macro output into the same expansion loop until no expandable forms remain."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Reject macro results that are not valid QAST Ast values with compile errors that name the offending macro.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises reject macro results that are not valid QAST Ast values with compile errors that name the offending macro.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant macro expansion and compile-VM pipeline for the positive case.",
+      "Step 4: Capture the produced expanded AST result for the positive case.",
+      "Step 5: Assert that the positive-case result proves reject macro results that are not valid QAST Ast values with compile errors that name the offending macro.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same macro expansion and compile-VM pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Implement quote so macros and helpers can obtain first-class Ast values from XML subtrees.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement quote so macros and helpers can obtain first-class Ast values from XML subtrees.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies implement quote so macros and helpers can obtain first-class Ast values from XML subtrees."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Implement unquote inside quote for single-node or subtree insertion into quoted AST.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement unquote inside quote for single-node or subtree insertion into quoted AST.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies implement unquote inside quote for single-node or subtree insertion into quoted AST."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Reject unquote outside quote, attribute-level unquote, and unquote_splicing in the MVP macro system.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject unquote outside quote, attribute-level unquote, and unquote_splicing in the MVP macro system.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies reject unquote outside quote, attribute-level unquote, and unquote_splicing in the MVP macro system."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Implement escape so ordinary values can become AST literals that macro code can splice into quote output.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises implement escape so ordinary values can become AST literals that macro code can splice into quote output.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies implement escape so ordinary values can become AST literals that macro code can splice into quote output."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Maintain hygiene for temps, macro-local bindings, args, and dynamic option locals during expansion.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises maintain hygiene for temps, macro-local bindings, args, and dynamic option locals during expansion.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant macro expansion and compile-VM pipeline for the positive case.",
+      "Step 4: Capture the produced expanded AST result for the positive case.",
+      "Step 5: Assert that the positive-case result proves maintain hygiene for temps, macro-local bindings, args, and dynamic option locals during expansion.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same macro expansion and compile-VM pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Preserve source locations and expansion chains from macro call sites into expanded nodes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve source locations and expansion chains from macro call sites into expanded nodes.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies preserve source locations and expansion chains from macro call sites into expanded nodes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expose alias, import, and require state from __CALLER__ to macros without allowing mutation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose alias, import, and require state from __CALLER__ to macros without allowing mutation.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies expose alias, import, and require state from __CALLER__ to macros without allowing mutation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expand use M, opts as require M plus M.__using__(opts) in the compile VM.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expand use M, opts as require M plus M.__using__(opts) in the compile VM.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies expand use M, opts as require M plus M.__using__(opts) in the compile VM."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Require __using__ to exist and be a macro before a use form can expand successfully.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises require __using__ to exist and be a macro before a use form can expand successfully.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies require __using__ to exist and be a macro before a use form can expand successfully."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Inject the AST returned from use expansion at the call site in lexical source order.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises inject the AST returned from use expansion at the call site in lexical source order.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant macro expansion and compile-VM pipeline for the positive case.",
+      "Step 4: Capture the produced expanded AST result for the positive case.",
+      "Step 5: Assert that the positive-case result proves inject the AST returned from use expansion at the call site in lexical source order.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same macro expansion and compile-VM pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Detect conflicting injected definitions from multiple use expansions when local code does not override them.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises detect conflicting injected definitions from multiple use expansions when local code does not override them.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies detect conflicting injected definitions from multiple use expansions when local code does not override them."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Keep local definitions higher priority than use-injected definitions in the same module body.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep local definitions higher priority than use-injected definitions in the same module body.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies keep local definitions higher priority than use-injected definitions in the same module body."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Support compile-time reflection over module metadata and definitions for macro and use implementations.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises support compile-time reflection over module metadata and definitions for macro and use implementations.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies support compile-time reflection over module metadata and definitions for macro and use implementations."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Apply alias, import, and require effects created during macro expansion to later items in lexical order.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises apply alias, import, and require effects created during macro expansion to later items in lexical order.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies apply alias, import, and require effects created during macro expansion to later items in lexical order."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expand the high-level choice form into autosave text, menu text, input, branching, and core control nodes only.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises expand the high-level choice form into autosave text, menu text, input, branching, and core control nodes only.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant macro expansion and compile-VM pipeline for the positive case.",
+      "Step 4: Capture the produced expanded AST result for the positive case.",
+      "Step 5: Assert that the positive-case result proves expand the high-level choice form into autosave text, menu text, input, branching, and core control nodes only.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same macro expansion and compile-VM pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expand static option branches while preserving source order and visible option text.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expand static option branches while preserving source order and visible option text.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies expand static option branches while preserving source order and visible option text."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expand dynamic options branches from runtime list expressions with hygienic as-bindings.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expand dynamic options branches from runtime list expressions with hygienic as-bindings.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies expand dynamic options branches from runtime list expressions with hygienic as-bindings."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Assign unified choice numbering across static option and dynamic options branches in source order.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises assign unified choice numbering across static option and dynamic options branches in source order.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies assign unified choice numbering across static option and dynamic options branches in source order."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Reject options from expressions that do not produce lists where the choice expansion logic expects them.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject options from expressions that do not produce lists where the choice expansion logic expects them.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies reject options from expressions that do not produce lists where the choice expansion logic expects them."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Lower choice expansion so no sugar nodes survive into normalized AST.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises lower choice expansion so no sugar nodes survive into normalized AST.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies lower choice expansion so no sugar nodes survive into normalized AST."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Emit hook or contract metadata from use templates for later module validation passes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises emit hook or contract metadata from use templates for later module validation passes.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies emit hook or contract metadata from use templates for later module validation passes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Let macros construct, inspect, and transform Ast values through ordinary evaluator primitives.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises let macros construct, inspect, and transform Ast values through ordinary evaluator primitives.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies let macros construct, inspect, and transform Ast values through ordinary evaluator primitives."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Stop expansion at fixpoint and report runaway expansion with deterministic compile diagnostics.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises stop expansion at fixpoint and report runaway expansion with deterministic compile diagnostics.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant macro expansion and compile-VM pipeline for the positive case.",
+      "Step 4: Capture the produced expanded AST result for the positive case.",
+      "Step 5: Assert that the positive-case result proves stop expansion at fixpoint and report runaway expansion with deterministic compile diagnostics.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same macro expansion and compile-VM pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Report macro failures at call-site spans with the expansion chain and one primary error cause.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report macro failures at call-site spans with the expansion chain and one primary error cause.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies report macro failures at call-site spans with the expansion chain and one primary error cause."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Allow macro bodies to run compile helper blocks outside quote without creating a second evaluator model.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow macro bodies to run compile helper blocks outside quote without creating a second evaluator model.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies allow macro bodies to run compile helper blocks outside quote without creating a second evaluator model."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Honor lexical sequencing when macro-injected alias, import, require, and use forms affect later expansion.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises honor lexical sequencing when macro-injected alias, import, require, and use forms affect later expansion.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies honor lexical sequencing when macro-injected alias, import, require, and use forms affect later expansion."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Expose expanded AST to tooling and REPL without requiring a second compilation strategy.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose expanded AST to tooling and REPL without requiring a second compilation strategy.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies expose expanded AST to tooling and REPL without requiring a second compilation strategy."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Validate that illegal nodes do not remain after macro expansion and before normalization begins.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises validate that illegal nodes do not remain after macro expansion and before normalization begins.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies validate that illegal nodes do not remain after macro expansion and before normalization begins."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Preserve persist attrs while stripping inline and compile attrs after expansion and validation.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises preserve persist attrs while stripping inline and compile attrs after expansion and validation.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
+      "Step 3: Assert that the observed result verifies preserve persist attrs while stripping inline and compile attrs after expansion and validation."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Parse and register absolute and nested module names across one or many source files.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises parse and register absolute and nested module names across one or many source files.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies parse and register absolute and nested module names across one or many source files."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Compile a file containing multiple top-level modules in the same source-order lexical environment.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises compile a file containing multiple top-level modules in the same source-order lexical environment.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies compile a file containing multiple top-level modules in the same source-order lexical environment."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Support alias directives that map lexical short names to absolute module names.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises support alias directives that map lexical short names to absolute module names.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies support alias directives that map lexical short names to absolute module names."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Support import directives that expose selected functions to code lookup without changing runtime state.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises support import directives that expose selected functions to code lookup without changing runtime state.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant module resolution and validation pipeline for the positive case.",
+      "Step 4: Capture the produced module graph or resolution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves support import directives that expose selected functions to code lookup without changing runtime state.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same module resolution and validation pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Support require directives that enable macro resolution without importing runtime callables.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises support require directives that enable macro resolution without importing runtime callables.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies support require directives that enable macro resolution without importing runtime callables."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Resolve remote function refs like #m.f and validate their existence in the validate pass.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve remote function refs like #m.f and validate their existence in the validate pass.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies resolve remote function refs like #m.f and validate their existence in the validate pass."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Resolve remote script refs like @m.s and validate their existence in the validate pass.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve remote script refs like @m.s and validate their existence in the validate pass.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies resolve remote script refs like @m.s and validate their existence in the validate pass."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Allow forward references for remote function and script calls across modules before validate checks run.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow forward references for remote function and script calls across modules before validate checks run.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies allow forward references for remote function and script calls across modules before validate checks run."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Reject missing imported functions, missing macro modules, and missing use targets with compile errors.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject missing imported functions, missing macro modules, and missing use targets with compile errors.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies reject missing imported functions, missing macro modules, and missing use targets with compile errors."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Validate duplicate function, macro, script, and var definitions within the correct module namespaces.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises validate duplicate function, macro, script, and var definitions within the correct module namespaces.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant module resolution and validation pipeline for the positive case.",
+      "Step 4: Capture the produced module graph or resolution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves validate duplicate function, macro, script, and var definitions within the correct module namespaces.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same module resolution and validation pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Compile persist attrs into module metadata that reflection APIs can read after normalization.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises compile persist attrs into module metadata that reflection APIs can read after normalization.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies compile persist attrs into module metadata that reflection APIs can read after normalization."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Inline inline attrs into later compile or runtime expressions before normalized AST snapshots are taken.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises inline inline attrs into later compile or runtime expressions before normalized AST snapshots are taken.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies inline inline attrs into later compile or runtime expressions before normalized AST snapshots are taken."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Drop compile attrs after compilation while preserving their compile-time effects.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises drop compile attrs after compilation while preserving their compile-time effects.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies drop compile attrs after compilation while preserving their compile-time effects."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Keep alias, import, require, and use out of normalized AST and core IR.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep alias, import, require, and use out of normalized AST and core IR.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies keep alias, import, require, and use out of normalized AST and core IR."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Support nested submodule lookup through absolute names and alias chains.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises support nested submodule lookup through absolute names and alias chains.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies support nested submodule lookup through absolute names and alias chains."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Resolve local function, macro, and script names within nested module scopes correctly.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resolve local function, macro, and script names within nested module scopes correctly.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies resolve local function, macro, and script names within nested module scopes correctly."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Detect ambiguous use-injected definitions from multiple sources when local code does not shadow them.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises detect ambiguous use-injected definitions from multiple sources when local code does not shadow them.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies detect ambiguous use-injected definitions from multiple sources when local code does not shadow them."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Validate hook and behaviour-like contracts emitted by templates against the module definitions that follow.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises validate hook and behaviour-like contracts emitted by templates against the module definitions that follow.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant module resolution and validation pipeline for the positive case.",
+      "Step 4: Capture the produced module graph or resolution result for the positive case.",
+      "Step 5: Assert that the positive-case result proves validate hook and behaviour-like contracts emitted by templates against the module definitions that follow.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same module resolution and validation pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Keep runtime globals isolated per module while allowing remote references across module boundaries.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep runtime globals isolated per module while allowing remote references across module boundaries.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies keep runtime globals isolated per module while allowing remote references across module boundaries."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Expose module metadata and exported symbols to REPL inspection commands.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose module metadata and exported symbols to REPL inspection commands.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies expose module metadata and exported symbols to REPL inspection commands."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Build a deterministic module graph for validation without requiring runtime artifact emission first.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises build a deterministic module graph for validation without requiring runtime artifact emission first.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies build a deterministic module graph for validation without requiring runtime artifact emission first."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Support compile-time reflection queries over current-module attrs and definitions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises support compile-time reflection queries over current-module attrs and definitions.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies support compile-time reflection queries over current-module attrs and definitions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Compile multiple source files with stable module resolution and source-aware diagnostics.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises compile multiple source files with stable module resolution and source-aware diagnostics.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies compile multiple source files with stable module resolution and source-aware diagnostics."
+    ],
+    "passes": false
+  },
+  {
+    "category": "module_system",
+    "description": "Keep module-system behavior aligned between normal builds and REPL load-file operations.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep module-system behavior aligned between normal builds and REPL load-file operations.",
+      "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
+      "Step 3: Assert that the observed result verifies keep module-system behavior aligned between normal builds and REPL load-file operations."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Lower normalized scripts into linear core IR where pc always points at the next instruction to execute.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises lower normalized scripts into linear core IR where pc always points at the next instruction to execute.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies lower normalized scripts into linear core IR where pc always points at the next instruction to execute."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Compile literal text segments and interpolation segments into runtime-ready output instructions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises compile literal text segments and interpolation segments into runtime-ready output instructions.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies compile literal text segments and interpolation segments into runtime-ready output instructions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Serialize save state using script_id, pc, stack, globals, temps, and rng_state only.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises serialize save state using script_id, pc, stack, globals, temps, and rng_state only.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant IR lowering, VM execution, and save-resume pipeline for the positive case.",
+      "Step 4: Capture the produced IR, runtime event, or save-state result for the positive case.",
+      "Step 5: Assert that the positive-case result proves serialize save state using script_id, pc, stack, globals, temps, and rng_state only.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same IR lowering, VM execution, and save-resume pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Exclude waiting, input_context, host payload, function values, script values, and Ast values from save state.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises exclude waiting, input_context, host payload, function values, script values, and Ast values from save state.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies exclude waiting, input_context, host payload, function values, script values, and Ast values from save state."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Expose only Text, Input, and End runtime events to the host adapter.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises expose only Text, Input, and End runtime events to the host adapter.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies expose only Text, Input, and End runtime events to the host adapter."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Resume input by feeding host text back through the stored input transform and runtime frame binding.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises resume input by feeding host text back through the stored input transform and runtime frame binding.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies resume input by feeding host text back through the stored input transform and runtime frame binding."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant IR lowering, VM execution, and save-resume pipeline for the positive case.",
+      "Step 4: Capture the produced IR, runtime event, or save-state result for the positive case.",
+      "Step 5: Assert that the positive-case result proves keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same IR lowering, VM execution, and save-resume pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Capture and restore deterministic RNG state so saved games resume reproducibly.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises capture and restore deterministic RNG state so saved games resume reproducibly.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies capture and restore deterministic RNG state so saved games resume reproducibly."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Reject save attempts when runtime state contains non-persistable values and report the responsible location.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises reject save attempts when runtime state contains non-persistable values and report the responsible location.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies reject save attempts when runtime state contains non-persistable values and report the responsible location."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Keep IR and runtime serialization formats stable enough for golden-file regression tests.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep IR and runtime serialization formats stable enough for golden-file regression tests.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies keep IR and runtime serialization formats stable enough for golden-file regression tests."
+    ],
+    "passes": false
+  },
+  {
+    "category": "runtime",
+    "description": "Share runtime semantics across normal execution, resumed execution, and REPL script execution.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises share runtime semantics across normal execution, resumed execution, and REPL script execution.",
+      "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
+      "Step 3: Assert that the observed result verifies share runtime semantics across normal execution, resumed execution, and REPL script execution."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report XML syntax errors with concise primary messages and exact source spans.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report XML syntax errors with concise primary messages and exact source spans.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report XML syntax errors with concise primary messages and exact source spans."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report illegal attribute names and missing required attributes with node-aware messages.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report illegal attribute names and missing required attributes with node-aware messages.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report illegal attribute names and missing required attributes with node-aware messages."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report unresolved variable, function, macro, script, and module names with lookup-context details.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report unresolved variable, function, macro, script, and module names with lookup-context details.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report unresolved variable, function, macro, script, and module names with lookup-context details."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant diagnostic and lint pipeline for the positive case.",
+      "Step 4: Capture the produced diagnostic output for the positive case.",
+      "Step 5: Assert that the positive-case result proves report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same diagnostic and lint pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report macro expansion failures with call-site spans, expansion chains, and one primary cause.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report macro expansion failures with call-site spans, expansion chains, and one primary cause.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report macro expansion failures with call-site spans, expansion chains, and one primary cause."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Report runtime failures with script stack, pc or source mapping, and a single actionable message.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises report runtime failures with script stack, pc or source mapping, and a single actionable message.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies report runtime failures with script stack, pc or source mapping, and a single actionable message."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint."
+    ],
+    "passes": false
+  },
+  {
+    "category": "diagnostics",
+    "description": "Pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs.",
+      "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
+      "Step 3: Assert that the observed result verifies pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add a formatter command that rewrites source XML into one stable canonical style without semantic change.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add a formatter command that rewrites source XML into one stable canonical style without semantic change.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add a formatter command that rewrites source XML into one stable canonical style without semantic change."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add a lint command that prints diagnostics directly against source locations and diagnostic classes.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add a lint command that prints diagnostics directly against source locations and diagnostic classes.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add a lint command that prints diagnostics directly against source locations and diagnostic classes."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add a run command that executes scripts against a thin host adapter and feeds text input sequences.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add a run command that executes scripts against a thin host adapter and feeds text input sequences.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add a run command that executes scripts against a thin host adapter and feeds text input sequences."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add REPL commands for loading files, evaluating compile code, evaluating runtime code, running scripts, inspecting vars, and continuing input.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises add REPL commands for loading files, evaluating compile code, evaluating runtime code, running scripts, inspecting vars, and continuing input.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant CLI, fixture, formatter, or REPL tooling path for the positive case.",
+      "Step 4: Capture the produced command output or generated artifact for the positive case.",
+      "Step 5: Assert that the positive-case result proves add REPL commands for loading files, evaluating compile code, evaluating runtime code, running scripts, inspecting vars, and continuing input.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same CLI, fixture, formatter, or REPL tooling path for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Keep formatter output stable and predictable for both humans and LLM agents.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep formatter output stable and predictable for both humans and LLM agents.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies keep formatter output stable and predictable for both humans and LLM agents."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions.",
+    "steps": [
+      "Step 1: Add or locate a focused fixture or program that exercises keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions.",
+      "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
+      "Step 3: Assert that the observed result verifies keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "tooling",
+    "description": "Add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant CLI, fixture, formatter, or REPL tooling path for the positive case.",
+      "Step 4: Capture the produced command output or generated artifact for the positive case.",
+      "Step 5: Assert that the positive-case result proves add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture for the same behavior.",
+      "Step 7: Execute the same CLI, fixture, formatter, or REPL tooling path for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  }
+]
