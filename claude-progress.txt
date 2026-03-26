@@ -261,3 +261,78 @@ Key architectural decisions made during this session
   across compile, macro, and runtime phases
 - valueEq() is structural (recursive for List/Map, id-based for Ast,
   module+name-based for FunctionRef/ScriptRef)
+
+═══════════════════════════════════════════════════════════════
+Session 6 (2026-03-27) — Canonical Env model (Task 5)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 5 (index 4): "Represent compile, macro, and runtime
+  lexical scopes with one canonical Env model instead of phase-specific
+  objects." per goal.txt §6.3.
+- Built src/env/types.ts: Full Env type system with EnvFrame (frameType,
+  name?, values/Map, callables/Map, modules/Map), Env (frames stack,
+  currentModule, caller), Phase, CallableEntry (FUNCTION/MACRO/
+  IMPORTED_FUNCTION variants), ModuleRef, AliasEntry, FrameType
+  constants (FILE/MODULE/FUNCTION/MACRO/SCRIPT/COMPILE_BLOCK/LOOP).
+  All frames and Env objects are frozen (Object.freeze) for immutability.
+- Built src/env/index.ts: 30+ pure operations:
+  * Frame stack: pushFrame, popFrame, currentFrame
+  * Value namespace: getValue, setValue, hasValue, isValueBound
+  * Callable namespace: registerFunction, registerMacro,
+    registerImportedFunction, getCallable, isCallableBound
+  * Module namespace: registerModule, registerAlias, getModuleEntry,
+    resolveModule (recursive alias chain), isModuleBound
+  * Require tracking: requireModule, getRequiredModules
+  * __MODULE__/__CALLER__: getModuleContext, getCallerContext,
+    setModuleContext, setCallerContext
+  * Scope helpers: enterModule, leaveModule, enterFunction, enterMacro,
+    enterScript, enterLoop, enterCompileBlock, leaveCompileBlock
+  * Break/continue guard: isInsideLoop, getEnclosingLoop
+  * Introspection: frameTypes, frameDepth, isEnvFrozen
+- Built src/env/index.test.ts: 83 tests covering all operations,
+  immutability guarantees (every mutating op returns new frozen Env,
+  original unchanged), cross-namespace integration, value shadowing,
+  alias chain resolution, and TypeScript exhaustiveness guards.
+- Updated feature_list.json: marked task index 4 as passing.
+
+Bugs fixed during development:
+  * TypeScript type error in requireModule/__required storage: used
+    as unknown cast for Set<string> stored in Map<ModuleRef|AliasEntry>
+  * resolveModule was returning alias name instead of resolved absolute
+    name: fixed by making it recursively call itself when following alias
+    chains
+  * Test bug: alias name "G" starts with uppercase → treated as absolute
+    module name in resolveModule → changed to lowercase "g"
+  * Test bug: getEnclosingLoop test had innermost/outermost loop names
+    swapped → fixed order of enterLoop calls
+  * Test bug: leaveModule test asserted no MODULE frames remain after pop,
+    but outer MODULE frame remains → fixed assertion to check correct depth
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (273 tests, 0 lint errors, 0 format errors)
+- npm run build -> passed (TypeScript compiles cleanly)
+- Task 5 (index 4) marked as passing in feature_list.json
+
+Completion status
+- 5/200 tasks passing (tasks 1-5: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model)
+
+Current worktree notes
+- Clean git state after commit e27dcc2
+- No uncommitted changes
+- Next task to implement: Task 6 (index 5): "Provide phase-aware context
+  objects so compile and runtime entrypoints differ only by phase,
+  capabilities, and handlers."
+
+Key architectural decisions made during this session
+- Env is an immutable stack of frozen frames; every mutating operation
+  returns a NEW Env (structural sharing via spread)
+- Three namespaces per frame: values (temp/args/attr/var), callables
+  (function/macro/imported function), modules (module defs + aliases)
+- Alias resolution uses recursive calls to follow alias chains
+- ModuleRef carries node + name + loc for __MODULE__/__CALLER__ tracking
+- Required modules stored under __required key in modules Map (cast via
+  unknown to bypass TypeScript's union type restriction)
+- Phase is NOT stored in Env — phase belongs in EvalCtx so the same Env
+  can be used across phases (compile vs runtime vs macro)
