@@ -78,7 +78,7 @@
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
       "Step 3: Assert that the observed result verifies provide phase-aware context objects so compile and runtime entrypoints differ only by phase, capabilities, and handlers."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "core_model",
@@ -88,7 +88,7 @@
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
       "Step 3: Assert that the observed result verifies validate compile-block and script-block node sets against their allowed positions before evaluation begins."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "core_model",

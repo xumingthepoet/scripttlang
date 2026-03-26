@@ -336,3 +336,143 @@ Key architectural decisions made during this session
   unknown to bypass TypeScript's union type restriction)
 - Phase is NOT stored in Env — phase belongs in EvalCtx so the same Env
   can be used across phases (compile vs runtime vs macro)
+
+═══════════════════════════════════════════════════════════════
+Session 7 (2026-03-27) — Phase-aware EvalCtx (Task 6)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 6 (index 5): "Provide phase-aware context objects so compile
+  and runtime entrypoints differ only by phase, capabilities, and handlers."
+  per goal.txt §6.4 and §22.
+- Built src/eval/types.ts: EvalSignal discriminated union (break/continue/
+  return/end), EvalCapabilities (COMPILE/MACRO/RUNTIME frozen sets),
+  EvalHandlers interface (evalCode/lookupCallable/resolveModule), EvalCtx
+  with phase/capabilities/handlers/env fields
+- Built src/eval/index.ts: single evaluate() core shared by all phases;
+  dispatch on QAST node kind; capability checking per phase; last-value
+  semantics for compile blocks; three entrypoint factories (makeCompileCtx/
+  makeMacroCtx/makeRuntimeCtx); makeNoopHandlers test helper; added PHASE
+  export to src/env/index.ts
+- Built src/eval/index.test.ts: 54 tests covering all aspects:
+  * EvalCtx construction (three phases differ only by phase/capabilities/handlers)
+  * Capability differences between compile/macro/runtime phases
+  * Capability enforcement (runtime nodes blocked at compile; compile directives
+    blocked at runtime)
+  * compile_block eval (last-value semantics, signal propagation)
+  * code node (delegates to handlers.evalCode)
+  * if/while/for_each (looping behavior, break/continue handling)
+  * break/continue/return/end signals (EvalSignal discriminated union)
+  * module/script/function/macro registration
+  * alias/require/use directive evaluation
+  * file node as entry point
+  * unknown node kind fallback
+- Fixed: eval renamed to evaluate (eval is restricted in strict mode)
+- Fixed: PHASE not exported from env/index.ts
+- Fixed: isSignal not locally imported in index.ts
+- Fixed: COMPILE_CAPABILITIES missing "return" node kind
+- Fixed: break outside loop test (wrapped in while loop)
+- Fixed: module eval (removed void on evalSeq result)
+- Fixed: tracing handlers (exposed calls array via extended EvalHandlers)
+- Fixed: multiple unused imports (emptyEnv, pushFrame, vString, FRAME_TYPE, vAst)
+- Fixed: multiple unused eslint-disable comments (replaced with proper code)
+
+Verification
+- npm run check -> 327 tests, 0 lint errors, 0 format errors (6 test files)
+
+Completion status
+- 6/200 tasks passing (tasks 1-6: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx)
+
+Next task to implement: Task 7 (index 6): "Validate compile-block and script-block
+node sets against their allowed positions before evaluation begins."
+
+Current worktree notes
+- Clean git state after commit 252c94f
+- No uncommitted changes
+
+Bugs fixed during development
+  * eval name collision with JS restricted identifier -> renamed to evaluate
+  * PHASE not in env/index.ts exports -> added to imports and exports
+  * isSignal not imported in index.ts -> added local import from ./types.js
+  * COMPILE_CAPABILITIES missing "return" -> added to capability set
+  * break test without loop frame -> wrapped break in while loop
+  * module eval discarding evalSeq result with void -> evalSeq now used
+  * makeTracingHandlers not exposing calls array -> added calls property to handler
+  * unused imports (emptyEnv, pushFrame, vString) -> removed
+  * eslint-disable no-param-reassign unused -> replaced with void patterns
+
+Key architectural decisions
+- EvalSignal is a discriminated union, NOT thrown exceptions — signals propagate
+  as return values through evalSeq, enabling deterministic testable control flow
+- Capabilities are frozen Sets — no mutation possible at runtime
+- EvalCtx is deeply frozen via Object.freeze on all three factories
+- Phase is stored in EvalCtx, NOT in Env — same Env can cross phases
+- evaluate() is the single semantic kernel — all phase differences flow from
+  ctx.phase, ctx.capabilities, ctx.handlers only
+
+═══════════════════════════════════════════════════════════════
+Session 8 (2026-03-27) — QAST structural validation (Task 7)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 7 (index 6): "Validate compile-block and script-block node
+  sets against their allowed positions before evaluation begins."
+- Built src/validate/types.ts: ValidationError type with message, nodeId, kind,
+  and source location (line, col, offset).
+- Built src/validate/index.ts: validateQast() recursive QAST validator with four
+  allowed sets:
+    * COMPILE_BLOCK_ITEMS (§9.3): temp, code, if, while, for_each, break,
+      continue, group, compile_block, module
+    * SCRIPT_ITEMS (§9.4): temp, text, code, if, while, for_each, break,
+      continue, input, call, goto, return, end, group
+    * MODULE_CHILDREN (§9.2): module, alias, import, require, use, attr,
+      var, function, macro, script, compile_block
+    * FILE_TOP_ITEMS (union of §9.1+§9.2): all module children + compile
+      block items (needed because file top IS a compile block per §10.1)
+- Built src/validate/index.test.ts: 50 tests covering positive cases (all
+  allowed node placements), negative cases (all disallowed placements), error
+  shape verification, and deeply nested structures.
+
+Key design decisions and bug fixes during development:
+  * FILE case in walk() uses FILE_TOP_ITEMS (not COMPILE_BLOCK_ITEMS) because
+    the file-level compile block wraps file-top items (a superset that includes
+    module declarations), not just compile block items
+  * MODULE added to COMPILE_BLOCK_ITEMS so nested modules inside compile blocks
+    are allowed (module is a file-top item, and file top is a compile block)
+  * COMPILE_BLOCK added to COMPILE_BLOCK_ITEMS so explicit <compile_block>
+    elements inside module bodies are allowed
+  * FILE case calls validateFileTopItems() then walks (not just forEach child)
+    so nested violations inside file-level items are caught
+  * locOf() uses optional chaining for offsets (test fixtures don't have it)
+  * Test fixtures use hand-crafted QAST nodes (not parseXml/lowerFile) to
+    avoid lowerFile's own validation (which is a different concern)
+  * The test for "TEXT in while body" was corrected: while body is compile
+    block items (TEMP/CODE), not TEXT (which would be a runtime concern)
+
+Verification
+- 2026-03-27: npm run check -> 377 tests, 0 lint errors, 0 format errors
+- Task 7 marked as passing in feature_list.json
+
+Completion status
+- 7/200 tasks passing (tasks 1-7: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation)
+
+Current worktree notes
+- Clean git state after commit 252c94f
+- No uncommitted changes (besides feature_list.json update in progress)
+
+Next task to implement: Task 8 (index 7): "Represent macro-level quote and
+unquote forms as QAST nodes and support splicing in list contexts."
+
+Key architectural decisions made during this session
+- Four separate allowed-sets (not one union) for precise error messages that
+  tell the user exactly which container they're in violation of
+- ValidationError carries the nodeId so callers can highlight the offending
+  node in IDE/diagnostics output
+- locOf uses optional chaining for offsets — test fixtures use simplified
+  META without offsets; production spans from lowerFile always have offsets
+- FILE_TOP_ITEMS is a union of MODULE_CHILDREN + compile block items because
+  file top IS a compile block per §10.1 but also accepts module-level decls
