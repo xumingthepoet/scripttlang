@@ -159,3 +159,51 @@ Key architectural decisions made during this session
   deterministic sequential IDs starting at 0
 - Runtime-only elements (text, input, call, goto, return, end) are blocked
   at file top, not at module top — they belong inside script blocks
+
+═══════════════════════════════════════════════════════════════
+Session 4 (2026-03-27) — Canonical QAST shape verification (Task 3)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 3 (Represent every syntax node with a canonical QAST shape
+  of head, attrs, children, and meta) with full test coverage.
+- Added 33 new tests in src/qast/lower.test.ts covering all 26 QAST node kinds.
+- Each node kind tested for: id (number), kind (string), head (symbol),
+  attrs (frozen ReadonlyMap), children (frozen immutable array), meta (with
+  offsets/start/end span views).
+- Structural walk tests verify canonical shape across complex nested trees.
+- Integration test verifies head === kind for every node in a mixed tree.
+- Immutability tests verify Object.isFrozen on both attrs and children.
+- Span structure tests verify all three span views (offsets, start, end) exist.
+- Fixed lower.ts makeNode() to freeze both attrs Map and children array
+  (previously children was not frozen, attrs was not frozen).
+- Fixed inline QCompileBlock children array to also be frozen.
+- Fixed test bugs discovered during development:
+  * QVar test placed <var> at file top (not allowed) — moved inside <module>
+  * Script-level node tests (QText, QInput, QCall, etc.) used wrong depth
+    (script node is at depth 3, content at depth 4) — added correct [0] index
+  * QBreak/QContinue tests needed while wrapper + script + module layers
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (107 tests, 0 lint errors, 0 format errors)
+- npm run build -> passed (TypeScript compiles cleanly)
+- Task 3 marked as passing in feature_list.json
+
+Completion status
+- 3/200 tasks passing (task 1: XML CST parser; task 2: CST→QAST lowering;
+  task 3: canonical QAST shape)
+
+Current worktree notes
+- Clean git state after commit 55b9f0b
+- No uncommitted changes
+- Next task to implement: Task 4 (Represent the canonical Value union as
+  Null, Bool, Int, Float, String, List, Map, FunctionRef, ScriptRef, Ast)
+
+Key architectural decisions made during this session
+- Frozen (Object.freeze) both attrs Map and children array in makeNode() to
+  guarantee immutability of all QAST nodes — aligns with the immutability rule
+- Children are copied into a new array before freezing: Object.freeze([...children])
+  so the original mutable array can still be used during lowering
+- The attrs map is double-frozen (Map object + Map.entries) to prevent mutation
+- All 26 node kinds are covered with both individual kind-specific tests and
+  tree-walk tests that catch regressions in any node kind automatically
