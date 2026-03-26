@@ -18,13 +18,13 @@ ls -la
 rg --files .
 
 # 3. Read the real project specification
-sed -n '1,240p' docs/goal.txt
+cat docs/goal.txt
 
 # 4. Read the durable task list
-sed -n '1,120p' feature_list.json
+cat feature_list.json | head -50
 
 # 5. Read handoff notes from previous sessions
-sed -n '1,240p' claude-progress.txt
+cat claude-progress.txt
 
 # 6. Inspect current git state
 git status --short
@@ -34,7 +34,7 @@ git log --oneline -20
 git diff --stat
 
 # 8. Count remaining tasks
-rg -o '"passes": false' feature_list.json | wc -l
+cat feature_list.json | grep '"passes": false' | wc -l
 ```
 
 Understanding `docs/goal.txt` is critical. It defines what must be built.
