@@ -627,3 +627,59 @@ Key architectural decisions made during this session
   (aliases, modules, functions, macros, scripts) for use by subsequent passes.
 - module definitions are registered in the MODULE frame (pushed by enterModule),
   not the FILE root frame. This is consistent with module scope semantics.
+
+═══════════════════════════════════════════════════════════════
+Session 11 (2026-03-27) — Multiple top-level module declarations (Task 10)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 10 (index 9): "Support multiple top-level module declarations
+  in one source file while preserving source-order compile visibility."
+- Added 5 eval tests in src/eval/index.test.ts covering:
+  * Two top-level modules evaluated in source order (frame stack: [FILE, MODULE-Alpha, MODULE-Beta])
+  * Each module gets its own MODULE frame pushed during evaluation
+  * Three modules all register correctly (frame stack: [FILE, M1, M2, M3])
+  * Modules with nested items (functions/scripts) register correctly
+  * Source-order visibility: alias before module is visible in file frame
+- Added 8 pipeline tests in src/pipeline/pipeline.test.ts covering:
+  * parsedAst children structure (both modules appear as compile-block children)
+  * compileEnv frame registration for 2-3 modules (frames[1..N] for each module)
+  * Nested scripts/functions inside each module
+  * Alias before module source-order visibility
+  * Temp scoping (file-top temp doesn't leak into module bodies)
+  * Normalized AST preserves both modules
+  * No diagnostics for valid multi-module source
+- Updated feature_list.json: marked Task 10 (index 9) as passing
+
+Key bug fixed during development:
+  * Test assertion error: modules registered in MODULE frames (not root frame).
+    After evaluating N modules, frame stack is [FILE, MODULE_1, ..., MODULE_N].
+    Correct frame indices are frames[1] through frames[N], not frames[0].
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (504 tests, 0 lint errors, 0 format errors)
+- Task 10 marked as passing in feature_list.json
+
+Completion status
+- 10/200 tasks passing (tasks 1-10: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations)
+
+Current worktree notes
+- Clean git state after commit 7a391ca
+- No uncommitted changes
+- Next task to implement: Task 11 (index 10): "Make file-top attrs visible to
+  following top-level items and following modules in the same file."
+
+Key architectural decisions made during this session
+- Module registrations are stored in MODULE frames (pushed by enterModule),
+  not the root FILE frame. This matches the semantics of module scope:
+  each module has its own scope for its body, and the module definition
+  lives in that scope's modules map.
+- After evaluating N modules, ctx.env.frames = [FILE-frame, MODULE-A-frame,
+  MODULE-B-frame, ...] with module definitions in each respective MODULE frame.
+- Aliases at file top live in the FILE frame (frames[0]) because they are
+  file-level directives, not module-specific.
+- File-top temps are scoped to the file-level compile block and do NOT
+  automatically enter module body scopes (goal.txt §7.4).
