@@ -1013,11 +1013,21 @@
   },
   {
     "category": "evaluator",
-    "description": "Allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path.",
+    "description": "Extract the first callable name from code-like strings for callable-aware evaluation without executing the callable body yet.",
     "steps": [
-      "Step 1: Add or locate a focused fixture or program that exercises allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path.",
-      "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
-      "Step 3: Assert that the observed result verifies allow function invocation from code blocks, macro code, input transforms, and REPL snippets through one callable path."
+      "Step 1: Add or locate a focused fixture or code snippet that exercises extractFirstCallableName over code-like strings with plain calls, whitespace, nested expressions, and no-call cases.",
+      "Step 2: Execute the narrowest evaluator-adjacent test or helper path that only inspects callable-name extraction results.",
+      "Step 3: Assert that the observed result verifies callable-name extraction chooses the first callable when present and returns no match when absent."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Execute registered script and function bodies from code blocks, macro code, input transforms, and REPL snippets through one shared callable path.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or code snippet that exercises makeCallableAwareHandlers executing registered script and function bodies from code-like evaluation paths.",
+      "Step 2: Execute the relevant shared evaluator and callable-aware execution pipeline and inspect the resulting value or signal-handling result.",
+      "Step 3: Assert that the observed result verifies callable-aware evaluation returns the callable body result through one shared execution path across the supported code-entry contexts."
     ],
     "passes": false
   },
