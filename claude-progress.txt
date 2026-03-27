@@ -1483,3 +1483,54 @@ Key architectural decisions
   normalize pass and do not appear in the IR.
 - VAst values (quoted ASTs) are distinguishable from runtime values, so quoted
   code is never auto-run — per goal.txt §20.6.
+
+═══════════════════════════════════════════════════════════════
+Session 25 (2026-03-27) — Task 25: Reject unquote outside quote
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 25: reject unquote when it appears outside quote during
+  the QAST lowering pass.
+- Added `insideQuote: boolean` parameter to `lowerBody()` and `lowerElement()`
+  in src/qast/lower.ts. Quote element passes `true` when lowering its children.
+  Unquote element throws `CompileError` when `insideQuote` is false.
+- Removed `unquote` from `FILE_TOP_ALLOWED` set so it fails with the
+  appropriate "not allowed at file top" error early.
+- Updated existing tests that expected unquote at file top to now expect rejection:
+  * lower.test.ts: "rejects <unquote> at file top level (outside quote)"
+  * lower.test.ts: "unquote stores code expression as code attr" → now tests
+    unquote INSIDE quote (the valid case)
+  * lower.test.ts: "unquote has canonical shape" → now tests unquote inside quote
+  * pipeline.test.ts: "source with <unquote> at file top produces compile error"
+  * normalize/index.test.ts: "unquote node is removed from normalized AST" → now
+    tests unquote INSIDE quote (the valid case)
+- Added 3 new rejection tests:
+  * "rejects unquote inside a function body (outside quote)"
+  * "rejects unquote inside a module body (outside quote)"
+  (These are in addition to the file-top test already added)
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (741 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 25 marked as passing in feature_list.json
+
+Completion status
+- 25/200 tasks passing (tasks 1-25)
+
+Current worktree notes
+- Commit f6b087d: this session (Task 25: reject unquote outside quote)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 26 (index 25): "Insert a single-node or subtree
+  unquote result into the quoted AST child list in source order."
+
+Key architectural decisions
+- Rejection happens in the lower pass (CST → QAST), not in validation.
+  This keeps the check at parse/lower time, which is the most direct place.
+- The `insideQuote` flag is threaded through all recursive `lowerBody` calls,
+  ensuring unquote is rejected in any compile-block context outside quote.
+- `FILE_TOP_ALLOWED` no longer includes `unquote`, so unquote at file top
+  fails at the FILE_TOP_ALLOWED check before even reaching lowerElement.
+  The more specific "only valid inside quote" error would come from
+  lowerElement, but for file-top, the FILE_TOP_ALLOWED error is appropriate.
+
