@@ -3163,3 +3163,43 @@ Files changed this session
 - feature_list.json: Task 57 marked as passing
 
 Commit: 31bce97 - Implement Task 57: restrict attr visibility to file/module scopes
+
+Session 3 (2026-03-27, late night)
+========================================
+
+What was accomplished
+- Implemented Task 58: keep compile temps out of runtime state and save payloads
+  even when the same evaluator core executes them
+
+Key changes:
+- src/env/types.ts: Added `phase: Phase` field to Env interface. Added
+  `compileTemps: ReadonlyMap<string, Value>` and `compileTempsStack:
+  readonly (ReadonlyMap<string, Value>)[]` to Env for phase-aware temp
+  storage with correct lexical scoping for nested COMPILE_BLOCKs.
+- src/env/index.ts: setTemp routes by phase (COMPILE/MACRO → compileTemps,
+  RUNTIME → frame.temps). getValue searches compileTemps and stack in
+  compile/macro phase, skips them in runtime. enterCompileBlock/leaveCompileBlock
+  implement push/save and pop/restore for compileTempsStack. envForPhase
+  helper discards compileTemps when switching to RUNTIME.
+- src/eval/index.ts: evaluate() syncs env.phase with ctx.phase at entry,
+  ensuring correct phase routing even when same evaluator core reused across phases.
+- Updated existing tests (3 failures) to check compileTemps instead of frame.temps.
+- New tests: 8 in eval/index.test.ts + 10 in env/index.test.ts for Task 58.
+
+Verification
+- 2026-03-27: npm run check -> passed (1365 tests, 0 lint errors, 0 format errors)
+- npm run build -> clean
+
+Completion status
+- 59/202 tasks passing (task 58: keep compile temps out of runtime state)
+
+Files changed this session
+- src/env/types.ts: phase field, compileTemps, compileTempsStack in Env
+- src/env/index.ts: setTemp phase routing, getValue stack search, enter/leave
+- src/env/index.test.ts: 10 new Task 58 tests
+- src/eval/index.ts: phase sync at evaluate() entry, envForPhase usage
+- src/eval/index.test.ts: 8 new Task 58 tests
+- src/pipeline/pipeline.test.ts: 2 tests updated to check compileTemps
+- feature_list.json: Task 58 marked as passing
+
+Commit: 1455d4a - Implement Task 58: keep compile temps out of runtime state
