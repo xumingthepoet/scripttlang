@@ -640,7 +640,9 @@ describe("eval — script", () => {
     const script = node(QAST_KIND.SCRIPT, { name: "start" }, [textNode]);
 
     const { value } = evaluate(script, ctx);
-    expect(value).toBe(vNull());
+    // Per goal.txt §22.3: TEXT nodes return their content as a value.
+    // An empty TEXT node (no `text` attr, no children) returns "".
+    expect(value).toBe(vString(""));
     // Text node was evaluated (no throw = capability allowed)
     expect((handlers as { calls?: string[] }).calls ?? []).toEqual([]);
   });

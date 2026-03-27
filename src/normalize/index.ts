@@ -258,22 +258,37 @@ function normalizeNode(node: QAst): QAst {
       return node;
     }
 
-    // ── text — normalize code interpolations in children ──────────────────────
-    case QAST_KIND.TEXT: {
-      const normChildren = normalizeTextChildren(node.children);
-      return makeNode(
-        node.id,
-        node.kind,
-        node.kind,
-        node.attrs,
-        normChildren,
-        node.meta,
-      );
+    // ── Input (body is a transform code string stored in `transform` attr) ─────
+    case QAST_KIND.INPUT: {
+      const rawTransform = node.attrs.get("transform" as Symbol) as
+        | string
+        | undefined;
+      if (rawTransform !== undefined) {
+        const normTransform = normalizeCodeSurface(rawTransform);
+        if (normTransform !== rawTransform) {
+          const newAttrs = freezeAttrs(
+            new Map(node.attrs).set("transform" as Symbol, normTransform),
+          );
+          return makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            newAttrs,
+            node.children,
+            node.meta,
+          );
+        }
+      }
+      // No change needed — pass through.
+      return node;
     }
 
-    // ── Input (body is compile block) ─────────────────────────────────────
-    case QAST_KIND.INPUT: {
-      const normChildren = normalizeChildren(node.children);
+    // ── text — normalize `text` attr and interpolation children ───────────────────
+    case QAST_KIND.TEXT: {
+      // Per goal.txt §14.3: text may have a `text` attr (literal content) or
+      // CODE children (interpolations).  The `text` attr passes through unchanged
+      // (it is already a literal, not a code expression).
+      const normChildren = normalizeTextChildren(node.children);
       return makeNode(
         node.id,
         node.kind,

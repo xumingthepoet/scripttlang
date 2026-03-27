@@ -995,3 +995,283 @@ describe("normalize: code-surface normalization preserves other AST properties",
     expect((codeNode.meta.origin as OriginMacro).macroName).toBe("my_macro");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Input body transform — CodeChunk leaf (goal.txt §15)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: input body transforms are CodeChunk leaves", () => {
+  function getInputTransform(norm: QAst): string | undefined {
+    // Walk: file → compile_block → module → script → input
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const inputNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.INPUT,
+    )!;
+    return inputNode?.attrs.get("transform") as string | undefined;
+  }
+
+  it("input body text is stored as transform attr (CodeChunk leaf)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n.to_int()</input></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const norm = normalizeQast(qast);
+    expect(getInputTransform(norm)).toBe("n.to_int()");
+  });
+
+  it("input with no body: no transform attr", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">"/></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const norm = normalizeQast(qast);
+    expect(getInputTransform(norm)).toBeUndefined();
+  });
+
+  it("input body transform attr is normalized (LT→<)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n LT 10</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getInputTransform(norm)).toBe("n < 10");
+  });
+
+  it("input body transform attr is normalized (LTE→<=)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n LTE 10</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getInputTransform(norm)).toBe("n <= 10");
+  });
+
+  it("input body transform attr is normalized (AND→&&)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="name" prompt=">">name AND name.to_upper()</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getInputTransform(norm)).toBe("name && name.to_upper()");
+  });
+
+  it("input body transform without surface symbols passes through unchanged", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="x" prompt=">">x.trim().to_int()</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getInputTransform(norm)).toBe("x.trim().to_int()");
+  });
+
+  it("input node is preserved through normalization", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="x" prompt=">">x</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(countNodes(norm, "input")).toBe(1);
+  });
+
+  it("input node has no children (transform stored in attr, not as QAST children)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n + 1</input></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const inputNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.INPUT,
+    )!;
+    // Transform is stored as an attr, not as children
+    expect(inputNode.children.length).toBe(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Text interpolation — CodeChunk leaf (goal.txt §14.3, §19.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: text interpolation is a CodeChunk leaf", () => {
+  function getTextChildren(norm: QAst): QAst[] {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    return [...textNode.children];
+  }
+
+  it("text with no interpolation: stored as text attr, no children", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hello world</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    expect(textNode.children.length).toBe(0);
+    expect(textNode.attrs.get("text")).toBe("hello world");
+  });
+
+  it("text with ${x} interpolation: creates QTEXT + QCODE children", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>Hello \${name}!</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    // Three segments: literal "Hello ", code "name", literal "!"
+    expect(children.length).toBe(3);
+    expect(children[0]!.kind).toBe(QAST_KIND.TEXT); // "Hello "
+    expect(children[0]!.attrs.get("text")).toBe("Hello ");
+    expect(children[1]!.kind).toBe(QAST_KIND.CODE); // "name"
+    expect(children[1]!.attrs.get("text")).toBe("name");
+    expect(children[2]!.kind).toBe(QAST_KIND.TEXT); // "!"
+    expect(children[2]!.attrs.get("text")).toBe("!");
+  });
+
+  it("text with multiple interpolations: creates alternating QTEXT + QCODE", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${a} + \${b} = \${a + b}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    // 5 segments: code "a", " + ", code "b", " = ", code "a + b"
+    expect(children.length).toBe(5);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE); // "a"
+    expect(children[1]!.kind).toBe(QAST_KIND.TEXT); // " + "
+    expect(children[2]!.kind).toBe(QAST_KIND.CODE); // "b"
+    expect(children[3]!.kind).toBe(QAST_KIND.TEXT); // " = "
+    expect(children[4]!.kind).toBe(QAST_KIND.CODE); // "a + b"
+  });
+
+  it("interpolation expression with LT is normalized to <", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${x LT y}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children.length).toBe(1);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("x < y");
+  });
+
+  it("interpolation expression with LTE is normalized to <=", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${count LTE max}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children[0]!.attrs.get("text")).toBe("count <= max");
+  });
+
+  it("interpolation expression with AND is normalized to &&", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${a AND b}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children[0]!.attrs.get("text")).toBe("a && b");
+  });
+
+  it("text interpolation handles nested parens in expressions", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${foo(bar(x), baz(y))}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children.length).toBe(1);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("foo(bar(x), baz(y))");
+  });
+
+  it("text interpolation handles object literal in expression", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${map({a: 1, b: 2})}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children.length).toBe(1);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("map({a: 1, b: 2})");
+  });
+
+  it("text node with interpolation is preserved through normalization", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>Hello \${name}!</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(countNodes(norm, "text")).toBe(3); // parent TEXT + 2 child TEXT from segments
+  });
+
+  it("text interpolation without surface symbols passes through unchanged", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${x.trim().to_upper()}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    expect(children[0]!.attrs.get("text")).toBe("x.trim().to_upper()");
+  });
+
+  it("empty text node: no children, no text attr", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text></text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    expect(textNode.children.length).toBe(0);
+    expect(textNode.attrs.get("text")).toBeUndefined();
+  });
+
+  it("text with only interpolation (no literal text): starts with ${}", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${name}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    // Single CODE child (no leading literal text before ${...})
+    expect(children.length).toBe(1);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("name");
+  });
+
+  it("text with only interpolation (no literal text): ends with ${}", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\${greeting}!</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const children = getTextChildren(norm);
+    // Two children: code "greeting" and literal "!"
+    expect(children.length).toBe(2);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[1]!.kind).toBe(QAST_KIND.TEXT);
+    expect(children[1]!.attrs.get("text")).toBe("!");
+  });
+});

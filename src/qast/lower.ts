@@ -280,20 +280,39 @@ function lowerElement(el: XmlElement): QAst {
       return makeNode(qkind, qkind, attrs, [], span);
     }
     case QAST_KIND.TEXT: {
-      // Text node: the literal text content is stored as element body (already
-      // extracted as attrs.text above), not as XmlText children.  Interpolation
-      // children (<code> elements inside <text>) would be handled here, but that
-      // is future work.  For now, no interpolation children are emitted.
-      // NOTE: we intentionally do NOT call lowerBody() here, because lowerBody
-      // creates TEXT QAST nodes from XmlText children (which would be the raw
-      // text content, not interpolation).  The raw text is already captured
-      // separately; XmlText children of a <text> element are not nested TEXT nodes.
-      return makeNode(qkind, qkind, attrs, [], span);
+      // Per goal.txt §14.3 and §19.6: text content may contain `${...}`
+      // interpolation expressions.
+      const bodyText = extractTextContent(el);
+      if (bodyText === undefined || bodyText.length === 0) {
+        return makeNode(qkind, qkind, attrs, [], span);
+      }
+      const segments = parseTextSegments(bodyText);
+      // If there are no interpolations, store the literal text as an attr
+      // on the text node (no children needed).  If there are interpolations,
+      // create mixed QTEXT (literal) + QCODE (expression) children.
+      const hasInterpolation = segments.some((s) => s._tag === "code");
+      if (!hasInterpolation) {
+        // Pure literal text — store as `text` attr, no children.
+        const finalAttrs: Record<Symbol, AttrValue> = { ...attrs };
+        finalAttrs["text" as Symbol] = bodyText;
+        return makeNode(qkind, qkind, finalAttrs, [], span);
+      }
+      // Has interpolations — build mixed QTEXT + QCODE children.
+      const children = lowerTextSegments(segments, span);
+      return makeNode(qkind, qkind, attrs, children, span);
     }
     case QAST_KIND.INPUT: {
-      // Input: body is a compile block (result transformation)
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      // Per goal.txt §15: input body is a result transformation.
+      // Extract body content as a `transform` attr (CodeChunk leaf), matching
+      // how <code> bodies are stored.  The evaluator executes this transform
+      // code with the raw input bound to the `bind` variable.
+      const transformText = extractTextContent(el);
+      const finalAttrs: Record<Symbol, AttrValue> = { ...attrs };
+      if (transformText !== undefined) {
+        finalAttrs["transform" as Symbol] = transformText;
+      }
+      // Children are NOT lowered to QAST — the transform is the code string.
+      return makeNode(qkind, qkind, finalAttrs, [], span);
     }
     case QAST_KIND.CALL: {
       // Call: arguments become children
@@ -312,6 +331,115 @@ function lowerElement(el: XmlElement): QAst {
       throw errAt(span, `internal: unhandled QAST kind for tag <${el.tag}>`);
     }
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Text interpolation parsing (goal.txt §14.3, §19.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A segment of text content: either a literal string or a code expression.
+ * Per goal.txt §19.6, `${...}` expressions inside `<text>` are CodeChunk leaves.
+ */
+interface TextSegment {
+  readonly _tag: "literal" | "code";
+  readonly value: string;
+}
+
+/**
+ * Parse a text element's body content into segments.
+ * Literal text parts are returned as-is; `${...}` expressions are returned
+ * as code segments (the code string inside the braces).
+ *
+ * Examples:
+ *   `"hello"`           → [{_tag:"literal", value:"hello"}]
+ *   `"hello ${x}"`      → [{_tag:"literal", value:"hello "}, {_tag:"code", value:"x"}]
+ *   `"${a} + ${b}"`     → [{_tag:"code", value:"a"}, {_tag:"literal", value:" + "}, {_tag:"code", value:"b"}]
+ */
+function parseTextSegments(bodyText: string): readonly TextSegment[] {
+  const segments: TextSegment[] = [];
+  let i = 0;
+  while (i < bodyText.length) {
+    const dollar = bodyText.indexOf("${", i);
+    if (dollar === -1) {
+      // No more interpolations — rest is a literal.
+      segments.push({ _tag: "literal", value: bodyText.slice(i) });
+      break;
+    }
+    // Text before `${` is a literal.
+    if (dollar > i) {
+      segments.push({ _tag: "literal", value: bodyText.slice(i, dollar) });
+    }
+    // Parse `${...}` — find the matching closing `}`.
+    // Track () and [] depth so we don't stop at a `}` inside a nested call/object.
+    let j = dollar + 2;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let foundClosing = false;
+    while (j < bodyText.length) {
+      const ch = bodyText[j]!;
+      if (ch === "(") parenDepth++;
+      else if (ch === ")") parenDepth--;
+      else if (ch === "[") bracketDepth++;
+      else if (ch === "]") bracketDepth--;
+      else if (ch === "}" && parenDepth === 0 && bracketDepth === 0) {
+        // Found the matching `}` — extract the code expression.
+        foundClosing = true;
+        const codeExpr = bodyText.slice(dollar + 2, j);
+        segments.push({ _tag: "code", value: codeExpr });
+        j++;
+        break;
+      }
+      j++;
+    }
+    if (!foundClosing) {
+      // Unclosed `${` — treat the rest as a literal.
+      segments.push({ _tag: "literal", value: bodyText.slice(dollar) });
+      break;
+    }
+    i = j;
+  }
+  return Object.freeze(segments);
+}
+
+/**
+ * Lower text segments into QAST children:
+ *   - literal → QTEXT node
+ *   - code    → QCODE node with the expression as `text` attr
+ */
+function lowerTextSegments(
+  segments: readonly TextSegment[],
+  defaultSpan: SourceSpan,
+): readonly QAst[] {
+  const children: QAst[] = [];
+  for (const seg of segments) {
+    if (seg._tag === "literal") {
+      children.push(
+        makeNode(QAST_KIND.TEXT, QAST_KIND.TEXT, {}, [], defaultSpan),
+      );
+      // Annotate the literal text via a special attr on the TEXT node.
+      // We use "text" attr to carry the literal string so the evaluator can
+      // concatenate it.  The normalize pass leaves it unchanged.
+      children[children.length - 1] = makeNode(
+        QAST_KIND.TEXT,
+        QAST_KIND.TEXT,
+        { text: seg.value } as Record<Symbol, AttrValue>,
+        [],
+        defaultSpan,
+      );
+    } else {
+      children.push(
+        makeNode(
+          QAST_KIND.CODE,
+          QAST_KIND.CODE,
+          { text: seg.value } as Record<Symbol, AttrValue>,
+          [],
+          defaultSpan,
+        ),
+      );
+    }
+  }
+  return children;
 }
 
 /** Extract text content from an element's body (for <code> bodies, etc.).

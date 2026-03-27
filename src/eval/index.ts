@@ -67,7 +67,7 @@ import {
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
-import { vNull } from "../value/types.js";
+import { vNull, vString } from "../value/types.js";
 
 import type { EvalCtx, EvalSignal, EvalHandlers } from "./types.js";
 import { isSignal } from "./types.js";
@@ -452,10 +452,32 @@ export function evaluate(
     return { value: { type: "end" }, ctx };
   }
 
-  // ── text output (runtime only) ────────────────────────────────────────────
+  // ── text output (runtime only) — supports interpolation via mixed QTEXT+QCODE children ─
   if (isText(node)) {
     requireCapability(ctx, node.kind);
-    return evalSeq(node.children, ctx);
+    // Per goal.txt §14.3 and §19.6: text content may be a literal in the `text`
+    // attr (simple case, no interpolations) or mixed QTEXT+QCODE children
+    // (interpolation case).  Handle both forms.
+    if (node.children.length === 0) {
+      // Simple literal text — use the `text` attr directly.
+      const literal = (node.attrs.get("text") as string | undefined) ?? "";
+      return { value: vString(literal), ctx };
+    }
+    // Has interpolation children: evaluate CODE children and concatenate with
+    // literal TEXT children.
+    let result = "";
+    for (const child of node.children) {
+      if (isCode(child)) {
+        const code = (child.attrs.get("text") as string | undefined) ?? "";
+        const codeVal = ctx.handlers.evalCode(code, ctx.env);
+        result += String(codeVal ?? "");
+      } else {
+        // Literal text segment — use the `text` attr value.
+        const literal = (child.attrs.get("text") as string | undefined) ?? "";
+        result += literal;
+      }
+    }
+    return { value: vString(result), ctx };
   }
 
   // ── input (runtime only) ───────────────────────────────────────────────
