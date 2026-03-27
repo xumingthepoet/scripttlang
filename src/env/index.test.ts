@@ -30,6 +30,7 @@ import {
   CALLABLE_VARIANT,
   emptyEnv,
   FRAME_TYPE,
+  PHASE,
   getValue,
   isModuleBound,
   isCallableBound,
@@ -72,6 +73,7 @@ import {
   frameTypes,
   frameDepth,
   isEnvFrozen,
+  envForPhase,
 } from "./index.js";
 import type { EnvFrame, ModuleRef } from "./types.js";
 
@@ -346,7 +348,7 @@ describe("value namespace — vars map", () => {
   });
 
   it("setValue (→ setTemp) does NOT set in vars map", () => {
-    // setValue delegates to setTemp: binding is in temps, not vars
+    // setValue delegates to setTemp: in COMPILE phase, binding goes to compileTemps
     const env0 = emptyEnv();
     const env1 = setValue(env0, "x", 1 as Value);
     // The binding IS found via getValue (temps are searched first)
@@ -354,7 +356,9 @@ describe("value namespace — vars map", () => {
     // But it is NOT in the vars map directly
     const frame = env1.frames[0]!;
     expect(frame.vars.has("x")).toBe(false);
-    expect(frame.temps.has("x")).toBe(true);
+    // In COMPILE phase, temps go into compileTemps (isolated from runtime)
+    expect(env1.compileTemps.has("x")).toBe(true);
+    expect(frame.temps.has("x")).toBe(false);
   });
 });
 
@@ -1684,5 +1688,97 @@ describe("Task 52 — value name resolution order", () => {
       // This test just verifies temp shadowing works correctly.
       expect(getValue(env, "shared")).toBe("from_temp");
     });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 58 — compile temps out of runtime state (env model)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 58 — compile temps out of runtime state", () => {
+  it("emptyEnv defaults to COMPILE phase", () => {
+    const env = emptyEnv();
+    expect(env.phase).toBe(PHASE.COMPILE);
+  });
+
+  it("emptyEnv accepts explicit phase parameter", () => {
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const runtimeEnv = emptyEnv(PHASE.RUNTIME);
+    expect(compileEnv.phase).toBe(PHASE.COMPILE);
+    expect(runtimeEnv.phase).toBe(PHASE.RUNTIME);
+  });
+
+  it("setTemp in COMPILE phase puts temp in compileTemps (not frame.temps)", () => {
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = setTemp(env, "x", 1 as Value);
+    expect(env2.compileTemps.has("x")).toBe(true);
+    expect(env2.frames[0]!.temps.has("x")).toBe(false);
+  });
+
+  it("setTemp in RUNTIME phase puts temp in frame.temps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setTemp(env, "x", 1 as Value);
+    expect(env2.frames[0]!.temps.has("x")).toBe(true);
+    expect(env2.compileTemps.has("x")).toBe(false);
+  });
+
+  it("getValue in COMPILE phase finds temps in compileTemps", () => {
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = setTemp(env, "compile_x", "hello" as Value);
+    expect(getValue(env2, "compile_x")).toBe("hello");
+  });
+
+  it("getValue in RUNTIME phase does NOT find compileTemps (Task 58 guarantee)", () => {
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const afterCompile = setTemp(compileEnv, "secret", "hidden" as Value);
+    expect(getValue(afterCompile, "secret")).toBe("hidden"); // visible in compile
+
+    const runtimeEnv = envForPhase(afterCompile, PHASE.RUNTIME);
+    expect(getValue(runtimeEnv, "secret")).toBeUndefined(); // NOT visible at runtime
+  });
+
+  it("envForPhase to RUNTIME clears compileTemps", () => {
+    const compileEnv = setTemp(emptyEnv(PHASE.COMPILE), "x", 1 as Value);
+    const runtimeEnv = envForPhase(compileEnv, PHASE.RUNTIME);
+    expect(runtimeEnv.compileTemps.has("x")).toBe(false);
+    expect(runtimeEnv.phase).toBe(PHASE.RUNTIME);
+  });
+
+  it("envForPhase is no-op when phase is already correct", () => {
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const same = envForPhase(compileEnv, PHASE.COMPILE);
+    expect(same).toBe(compileEnv); // same reference
+  });
+
+  it("nested COMPILE_BLOCK: inner compile temps do not leak to outer scope", () => {
+    // Outer compile block
+    const env0 = emptyEnv(PHASE.COMPILE);
+    const env1 = enterCompileBlock(env0);
+    const env2 = setTemp(env1, "outer_cache", "outer_val" as Value);
+    expect(getValue(env2, "outer_cache")).toBe("outer_val");
+
+    // Inner compile block
+    const env3 = enterCompileBlock(env2);
+    const env4 = setTemp(env3, "inner_cache", "inner_val" as Value);
+    expect(getValue(env4, "inner_cache")).toBe("inner_val");
+    expect(getValue(env4, "outer_cache")).toBe("outer_val"); // outer still visible
+
+    // Exit inner block — inner_cache is gone, outer_cache remains
+    const env5 = leaveCompileBlock(env4);
+    expect(getValue(env5, "inner_cache")).toBeUndefined();
+    expect(getValue(env5, "outer_cache")).toBe("outer_val");
+
+    // Exit outer block — all compile temps gone
+    const env6 = leaveCompileBlock(env5);
+    expect(getValue(env6, "outer_cache")).toBeUndefined();
+  });
+
+  it("isEnvFrozen returns true for env with compileTemps and savedCompileTemps", () => {
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = enterCompileBlock(env);
+    const env3 = setTemp(env2, "x", 1 as Value);
+    expect(isEnvFrozen(env3)).toBe(true);
+    const env4 = leaveCompileBlock(env3);
+    expect(isEnvFrozen(env4)).toBe(true);
   });
 });

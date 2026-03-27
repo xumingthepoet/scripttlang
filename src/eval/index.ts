@@ -71,6 +71,7 @@ import {
   enterLoop,
   isInsideLoop,
   enterCompileBlock,
+  envForPhase,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -134,6 +135,14 @@ export function evaluate(
   node: QAst,
   ctx: EvalCtx,
 ): { value: Value | EvalSignal; ctx: EvalCtx } {
+  // ── Sync env phase with ctx phase ──────────────────────────────────────────
+  // Per goal.txt §6.4 and Task 58: compile temps must stay out of runtime state.
+  // When the same evaluator core is reused across phases (e.g. REPL), the env's
+  // phase must track ctx.phase so that setTemp/getValue route correctly.
+  // envForPhase is a no-op when the phase is already correct.
+  const env = envForPhase(ctx.env, ctx.phase);
+  ctx = { ...ctx, env };
+
   // ── File / root ─────────────────────────────────────────────────────────
   if (node.kind === QAST_KIND.FILE) {
     // Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.

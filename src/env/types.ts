@@ -210,14 +210,35 @@ export interface EnvFrame {
 /**
  * The canonical lexical environment.
  *
+ * Per goal.txt §6.3, there must be exactly ONE canonical Env type shared by
+ * compile, macro, and runtime phases.
+ *
  * Env is an immutable stack of lexical frames.  The top frame is the current
  * scope; lookups cascade through the frame chain from innermost to outermost.
+ *
+ * The `phase` field tracks which evaluation phase is currently active.  This
+ * allows the same Env to be safely reused across phases: compile temps are
+ * stored in `compileTemps` and filtered out of value lookups during runtime
+ * phase, keeping compile state out of runtime state per goal.txt §6.4.
  *
  * Every mutating operation (push, set, register) returns a NEW Env rather
  * than mutating the receiver, guaranteeing no shared mutable state across
  * phases or concurrent evaluations.
  */
 export interface Env {
+  /**
+   * The current evaluation phase (compile | macro | runtime).
+   *
+   * This field is the key to keeping compile temps out of runtime state:
+   * - In compile/macro phase: new temps go into `compileTemps`; getValue reads both
+   * - In runtime phase: getValue skips `compileTemps`; only runtime temps are visible
+   *
+   * When the evaluator switches from compile/macro to runtime, it should either
+   * use a fresh Env (compile pipeline) or create a runtime-only Env via
+   * `envForPhase(phase)` that filters out compileTemps.
+   */
+  readonly phase: Phase;
+
   /**
    * The stack of lexical frames, innermost last.
    * The last element is the current (innermost) scope.
@@ -236,6 +257,40 @@ export interface Env {
    * Used to populate __CALLER__ for __using__ macros.
    */
   readonly caller: ModuleRef | null;
+
+  /**
+   * Compile/macro-phase temps stored separately from runtime temps.
+   *
+   * Rationale (goal.txt §6.4, §10.3, §22.3):
+   * - Compile temps belong to the compile frame and do NOT enter runtime state.
+   * - Module-body compile temps persist here (not in frame.temps) so they are
+   *   excluded from runtime value lookups.
+   * - The same evaluator core is used for both phases; compile temps are isolated
+   *   here and filtered in getValue when phase is "runtime".
+   *
+   * In runtime phase: this map is skipped by getValue.
+   * In compile/macro phase: new temps go here via setTemp.
+   *
+   * Type: Map<name, Value> mirroring frame.temps structure.
+   */
+  readonly compileTemps: ReadonlyMap<string, Value>;
+
+  /**
+   * Stack of outer compileTemps for lexical scoping of compile blocks.
+   *
+   * Each entry in the array represents the compileTemps that was active before the
+   * corresponding COMPILE_BLOCK was entered (innermost block = last entry).
+   * This is the "saved outer compileTemps" stack:
+   *   compileTempsStack[0] = compileTemps before entering the 1st COMPILE_BLOCK
+   *   compileTempsStack[n-1] = compileTemps before entering the nth COMPILE_BLOCK
+   *
+   * When entering a COMPILE_BLOCK: push current compileTemps onto stack, reset to empty.
+   * When leaving a COMPILE_BLOCK: pop stack and restore.
+   *
+   * Per goal.txt §10.1 and §10.3: compile temps are block-scoped; exiting
+   * a compile block discards that block's temps and restores the outer state.
+   */
+  readonly compileTempsStack: readonly ReadonlyMap<string, Value>[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -268,11 +323,14 @@ export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** An empty Env with a single empty file-level frame. */
-export function emptyEnv(): Env {
+export function emptyEnv(phase: Phase = PHASE.COMPILE): Env {
   const root = makeFrame(FRAME_TYPE.FILE);
   return Object.freeze({
+    phase,
     frames: Object.freeze([root]),
     currentModule: null,
     caller: null,
+    compileTemps: Object.freeze(new Map<string, Value>()),
+    compileTempsStack: Object.freeze([]),
   });
 }

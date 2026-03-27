@@ -36,9 +36,12 @@ import {
   emptyEnv,
   pushFrame,
   setValue,
+  setTemp,
   getModuleEntry,
   getRequiredModules,
   getUsedModules,
+  getValue,
+  envForPhase,
 } from "../env/index.js";
 import {
   vNull,
@@ -1824,8 +1827,9 @@ describe("eval — two-phase callable registration (Task 55)", () => {
     // The function is registered in the module frame (Phase 2).
     const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
     expect(moduleFrame.locals.has("later_fn")).toBe(true);
-    // The temp is also registered (Phase 3 — compile-time items).
-    expect(moduleFrame.temps.has("x")).toBe(true);
+    // The temp is also registered: in COMPILE phase it goes to compileTemps
+    // (isolated from runtime; part of Task 58 — compile temps stay out of runtime).
+    expect(finalCtx.env.compileTemps.has("x")).toBe(true);
   });
 
   // ── Nested module: outer module's callables are registered before inner ─────
@@ -3215,5 +3219,124 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     // QCode nodes are the canonical CodeChunk leaf form
     const codeNode = node(QAST_KIND.CODE, { text: "x" });
     expect(codeNode.kind).toBe("code");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 58 — compile temps out of runtime state
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 58 — compile temps out of runtime state", () => {
+  it("setTemp in COMPILE phase puts temp in compileTemps (not frame.temps)", () => {
+    // In COMPILE phase, compile temps go into compileTemps for runtime isolation.
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = setTemp(env, "compile_val", vString("test"));
+    expect(env2.compileTemps.has("compile_val")).toBe(true);
+    expect(env2.compileTemps.get("compile_val")).toBe("test");
+    // The frame's temps map is NOT used for compile-phase temps.
+    expect(env2.frames[0]!.temps.has("compile_val")).toBe(false);
+  });
+
+  it("setTemp in RUNTIME phase puts temp in frame.temps (not compileTemps)", () => {
+    // In RUNTIME phase, runtime temps go into frame.temps.
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setTemp(env, "runtime_val", vInt(42));
+    expect(env2.frames[0]!.temps.get("runtime_val")).toBe(42);
+    // compileTemps is empty / unused in RUNTIME phase.
+    expect(env2.compileTemps.has("runtime_val")).toBe(false);
+  });
+
+  it("getValue in COMPILE phase finds temps in compileTemps", () => {
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = setTemp(env, "x", vInt(99));
+    expect(env2.phase).toBe(PHASE.COMPILE);
+    expect(getValue(env2, "x")).toBe(99);
+  });
+
+  it("getValue in RUNTIME phase does NOT find temps in compileTemps (Task 58 guarantee)", () => {
+    // Simulate compile evaluation that set a compile temp.
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const afterCompile = setTemp(
+      compileEnv,
+      "compile_secret",
+      vString("hidden"),
+    );
+    expect(getValue(afterCompile, "compile_secret")).toBe("hidden"); // visible in compile
+
+    // Now switch to runtime phase.
+    const runtimeEnv = envForPhase(afterCompile, PHASE.RUNTIME);
+    expect(runtimeEnv.phase).toBe(PHASE.RUNTIME);
+    // compileTemps was cleared when switching to runtime.
+    expect(runtimeEnv.compileTemps.has("compile_secret")).toBe(false);
+    // The compile temp is NOT visible at runtime.
+    expect(getValue(runtimeEnv, "compile_secret")).toBeUndefined();
+  });
+
+  it("envForPhase to RUNTIME clears compileTemps", () => {
+    const compileEnv = setTemp(emptyEnv(PHASE.COMPILE), "x", vInt(1));
+    expect(compileEnv.compileTemps.has("x")).toBe(true);
+
+    const runtimeEnv = envForPhase(compileEnv, PHASE.RUNTIME);
+    expect(runtimeEnv.compileTemps.has("x")).toBe(false);
+    // Phase was updated.
+    expect(runtimeEnv.phase).toBe(PHASE.RUNTIME);
+  });
+
+  it("envForPhase to RUNTIME then back to COMPILE preserves nothing", () => {
+    const compileEnv = setTemp(emptyEnv(PHASE.COMPILE), "y", vInt(2));
+    const runtimeEnv = envForPhase(compileEnv, PHASE.RUNTIME);
+    const backToCompile = envForPhase(runtimeEnv, PHASE.COMPILE);
+    // compileTemps is a fresh empty map when switching back.
+    expect(backToCompile.compileTemps.has("y")).toBe(false);
+    expect(backToCompile.phase).toBe(PHASE.COMPILE);
+  });
+
+  it("evaluate syncs env.phase with ctx.phase on entry", () => {
+    // Create a compile env but a runtime ctx.
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const runtimeCtx = makeRuntimeCtx(compileEnv, makeNoopHandlers());
+    expect(runtimeCtx.env.phase).toBe(PHASE.COMPILE); // env is still compile
+    expect(runtimeCtx.phase).toBe(PHASE.RUNTIME); // ctx is runtime
+
+    // evaluate() syncs env.phase to ctx.phase at entry.
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, []);
+    const { ctx: resultCtx } = evaluate(block, runtimeCtx);
+    expect(resultCtx.env.phase).toBe(PHASE.RUNTIME);
+  });
+
+  it("compile temp from evalSeq is not visible when same evaluator switches to runtime", () => {
+    // Scenario: same evaluator core runs compile then runtime (REPL pattern).
+    // Step 1: compile evaluation sets a compile temp.
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const compileCtx = makeCompileCtx(compileEnv, makeNoopHandlers());
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEMP, { name: "secret" }),
+    ]);
+    const { ctx: afterCompile } = evaluate(compileBlock, compileCtx);
+    expect(afterCompile.env.compileTemps.has("secret")).toBe(true);
+
+    // Step 2: runtime evaluation uses same evaluator core with the same env.
+    const runtimeCtx = makeRuntimeCtx(afterCompile.env, makeNoopHandlers());
+    // evaluate() syncs env.phase to RUNTIME, clearing compileTemps.
+    const runtimeBlock = node(QAST_KIND.COMPILE_BLOCK, {}, []);
+    const { ctx: afterRuntime } = evaluate(runtimeBlock, runtimeCtx);
+    // The compile temp is gone.
+    expect(afterRuntime.env.compileTemps.has("secret")).toBe(false);
+    expect(getValue(afterRuntime.env, "secret")).toBeUndefined();
+  });
+
+  it("runtime temp created during runtime is visible in runtime", () => {
+    // Runtime phase: setTemp goes to frame.temps, visible during runtime.
+    const runtimeEnv = emptyEnv(PHASE.RUNTIME);
+    const runtimeCtx = makeRuntimeCtx(runtimeEnv, makeNoopHandlers());
+    const runtimeBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEMP, { name: "player_health" }),
+    ]);
+    const { ctx: afterRuntime } = evaluate(runtimeBlock, runtimeCtx);
+    // Runtime temp is in frame.temps (visible at runtime).
+    const topFrame =
+      afterRuntime.env.frames[afterRuntime.env.frames.length - 1]!;
+    expect(topFrame.temps.has("player_health")).toBe(true);
+    expect(getValue(afterRuntime.env, "player_health")).not.toBeUndefined();
   });
 });

@@ -728,13 +728,16 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
         attrs: Map<string, unknown>;
         locals: Map<string, unknown>;
       }[];
+      compileTemps: ReadonlyMap<string, unknown>;
     };
     // Frames: [FILE, MODULE-M]
     expect(env.frames.length).toBe(2);
     const moduleFrame = env.frames[1]!;
     expect(moduleFrame.frameType).toBe("module");
     expect(moduleFrame.attrs.has("val")).toBe(true);
-    expect(moduleFrame.temps.has("local_tmp")).toBe(true);
+    // In COMPILE phase, temps go into compileTemps (isolated from runtime;
+    // part of Task 58 — compile temps stay out of runtime state).
+    expect(env.compileTemps.has("local_tmp")).toBe(true);
     expect(moduleFrame.locals.has("helper")).toBe(true);
     expect(moduleFrame.locals.has("main")).toBe(true);
   });

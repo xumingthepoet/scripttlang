@@ -19,6 +19,7 @@ import type {
   EnvFrame,
   FrameType,
   ModuleRef,
+  Phase,
 } from "./types.js";
 import {
   CALLABLE_VARIANT,
@@ -92,6 +93,8 @@ function isAttrScope(frameType: FrameType): boolean {
  * frame outward, applying the required resolution order per goal.txt §12.2:
  *
  *   1. temps  (innermost frame → outermost frame)
+ *      - In COMPILE/MACRO phase: also searches compileTemps (per-frame + env.compileTemps)
+ *      - In RUNTIME phase: compileTemps are SKIPPED (compile state stays out of runtime)
  *   2. args   (innermost frame → outermost frame)
  *   3. attrs  (innermost FILE/MODULE frame → outermost; not searched in
  *              SCRIPT/FUNCTION/MACRO/LOOP/COMPILE_BLOCK frames)
@@ -103,8 +106,8 @@ function isAttrScope(frameType: FrameType): boolean {
  * and an attr shadows a var — even across frame boundaries.
  * vars are only looked up from the current module (or FILE if no module is set).
  *
- * Per goal.txt §11.4 and §11.5: attr is restricted to file/module scopes.
- * getValue enforces this by skipping attrs in non-FILE/MODULE frames.
+ * Per goal.txt §6.4, §10.3, and Task 58: compile temps (stored in compileTemps)
+ * are filtered out of runtime lookups, keeping compile state out of runtime state.
  */
 export function getValue(env: Env, name: string): Value | undefined {
   // Phase 1: search temps in all frames, innermost → outermost
@@ -112,6 +115,23 @@ export function getValue(env: Env, name: string): Value | undefined {
     const frame = env.frames[i]!;
     if (frame.temps.has(name)) {
       return frame.temps.get(name);
+    }
+  }
+
+  // Phase 1b: search compileTemps (compile/macro phase only).
+  // In RUNTIME phase, compileTemps are skipped — this is the key isolation
+  // mechanism that keeps compile state out of runtime state (Task 58).
+  // Also search compileTempsStack for temps from outer COMPILE_BLOCK scopes.
+  if (env.phase !== PHASE.RUNTIME) {
+    if (env.compileTemps.has(name)) {
+      return env.compileTemps.get(name);
+    }
+    // Search outer compile block scopes (stack is innermost last).
+    for (let i = env.compileTempsStack.length - 1; i >= 0; i--) {
+      const outer = env.compileTempsStack[i]!;
+      if (outer.has(name)) {
+        return outer.get(name);
+      }
     }
   }
 
@@ -157,10 +177,28 @@ export function getValue(env: Env, name: string): Value | undefined {
 }
 
 /**
- * Set a temp binding (block-local variable) in the CURRENT (innermost) frame.
- * This creates a new Env; the previous frame is preserved unchanged.
+ * Set a temp binding (block-local variable).
+ *
+ * Phase-aware routing per goal.txt §6.4, §10.3, and Task 58:
+ * - In COMPILE or MACRO phase: temp goes into `env.compileTemps`.
+ *   These are compile-phase temps, not visible during runtime.
+ * - In RUNTIME phase: temp goes into the current frame's temps map.
+ *   These are runtime temps, visible during execution and subject to save.
+ *
+ * This is the core mechanism that keeps compile temps out of runtime state
+ * when the same evaluator core executes both phases.
  */
 export function setTemp(env: Env, name: string, value: Value): Env {
+  if (env.phase === PHASE.COMPILE || env.phase === PHASE.MACRO) {
+    // Compile/macro phase: isolate in compileTemps.
+    const newCompileTemps = new Map(env.compileTemps);
+    newCompileTemps.set(name, value);
+    return Object.freeze({
+      ...env,
+      compileTemps: Object.freeze(newCompileTemps),
+    });
+  }
+  // Runtime phase: store in current frame (runtime temp).
   const top = currentFrame(env);
   const newTemps = new Map(top.temps);
   newTemps.set(name, value);
@@ -754,16 +792,72 @@ export function enterLoop(env: Env, name?: string): Env {
 
 /**
  * Return a NEW Env representing entering a compile block scope.
+ *
+ * Per goal.txt §10.1, §10.3, and Task 58:
+ * - enterCompileBlock pushes a COMPILE_BLOCK frame AND saves the current compileTemps
+ *   on the compileTempsStack, resetting compileTemps to a fresh empty map.
+ * - This gives each COMPILE_BLOCK its own temp namespace, preventing inner
+ *   compile temps from leaking to outer scopes (correct lexical scoping).
+ * - When the block exits (leaveCompileBlock), the saved compileTemps are
+ *   restored, achieving "compile temps are discarded on scope exit" semantics.
  */
 export function enterCompileBlock(env: Env): Env {
-  return pushFrame(env, FRAME_TYPE.COMPILE_BLOCK);
+  const newFrame = pushFrame(env, FRAME_TYPE.COMPILE_BLOCK);
+  // Push current compileTemps onto the stack (save for later restoration).
+  const newStack = Object.freeze([...env.compileTempsStack, env.compileTemps]);
+  return Object.freeze({
+    ...newFrame,
+    compileTempsStack: newStack,
+    compileTemps: Object.freeze(new Map<string, Value>()),
+  });
 }
 
 /**
- * Return a NEW Env representing exiting a compile block scope.
+ * Return a NEW Env representing exiting the current compile block scope.
+ *
+ * Restores the saved compileTemps (discards this COMPILE_BLOCK's temps).
+ * Per goal.txt §10.1, §10.3: compile temps are block-scoped; exiting a
+ * compile block discards that block's temps and restores the outer state.
  */
 export function leaveCompileBlock(env: Env): Env {
-  return popFrame(env);
+  // Pop the saved compileTemps from the stack.
+  const stack = env.compileTempsStack;
+  const restored =
+    stack.length > 0 ? stack[stack.length - 1]! : new Map<string, Value>();
+  const newStack = Object.freeze(stack.slice(0, -1));
+  return Object.freeze({
+    ...popFrame(env),
+    compileTempsStack: newStack,
+    compileTemps: restored,
+  });
+}
+
+/**
+ * Return a NEW Env with a different phase, clearing compileTemps when
+ * switching from compile/macro to runtime.
+ *
+ * Per goal.txt §6.4 and Task 58: compile temps must stay out of runtime state
+ * even when the same evaluator core executes both phases.  Switching the phase
+ * to RUNTIME discards the compileTemps map so that getValue only sees runtime
+ * temps from this point forward.
+ *
+ * This is used when the same Env must transition from compile to runtime
+ * (e.g. in REPL scenarios where the session env is reused across phases).
+ * In the normal compile pipeline, a fresh Env is created per phase, so this
+ * function is only needed for session-based reuse.
+ */
+export function envForPhase(env: Env, phase: Phase): Env {
+  if (env.phase === phase) return env;
+  return Object.freeze({
+    ...env,
+    phase,
+    // Discard compileTemps when entering runtime — they must not leak into
+    // runtime state.  This is the core guarantee of Task 58.
+    compileTemps:
+      phase === PHASE.RUNTIME
+        ? Object.freeze(new Map<string, Value>())
+        : env.compileTemps,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -843,6 +937,11 @@ export function isModuleBound(env: Env, name: string): boolean {
 export function isEnvFrozen(env: Env): boolean {
   if (!Object.isFrozen(env)) return false;
   if (!Object.isFrozen(env.frames)) return false;
+  if (!Object.isFrozen(env.compileTemps)) return false;
+  if (!Object.isFrozen(env.compileTempsStack)) return false;
+  for (const ct of env.compileTempsStack) {
+    if (!Object.isFrozen(ct)) return false;
+  }
   for (const frame of env.frames) {
     if (!Object.isFrozen(frame)) return false;
     if (!Object.isFrozen(frame.temps)) return false;
