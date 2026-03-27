@@ -3480,3 +3480,43 @@ Files changed:
 - feature_list.json: Task 67 marked as true
 
 Commit: 30015e2
+
+Session (2026-03-28, continued 3)
+================================================
+
+Task 68 completed: Require immediate resolution for use targets and direct macro
+invocation targets during expansion.
+
+Implementation:
+- src/eval/index.ts: Added resolveModule() call to use directive handler.
+  Per goal.txt §17.4 and Task 68: use M now attempts immediate resolution
+  via resolveModule() during expansion. This distinguishes use targets from
+  forward references (QFRef/QScriptRef, Task 67) which defer resolution to
+  validation. If resolveModule returns undefined, the failure is recorded
+  silently (no throw) for downstream diagnostics.
+
+Key distinction from Task 67:
+  - QFRef: NO resolveModule call → forward reference (deferred resolution)
+  - use: resolveModule called immediately → immediate resolution attempt
+
+Tests added (7 new tests in src/eval/index.test.ts):
+1. use calls resolveModule for immediate resolution
+2. use does NOT throw on resolution failure (silent, for diagnostics)
+3. use without module attr skips resolution (early return)
+4. use records module in env even on failed resolution
+5. QFRef does NOT call resolveModule (forward reference)
+6. QFRef succeeds even when resolveModule returns undefined
+7. QFRef and use have opposite resolution strategies (comparison test)
+
+Verification:
+- npm run check: 1514 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 68/202 tasks passing (task 68: immediate resolution)
+
+Files changed:
+- src/eval/index.ts: +5 lines (resolveModule call in use handler)
+- src/eval/index.test.ts: +~207 lines (7 new tests)
+- feature_list.json: Task 68 marked as true
+
+Commit: dfa6ac4
