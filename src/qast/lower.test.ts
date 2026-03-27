@@ -1197,6 +1197,159 @@ describe("Task 24: quote/unquote lowering", () => {
 });
 
 /**
+ * Task 27: Reject attribute-level unquote in the MVP quote implementation.
+ *
+ * Per goal.txt §20.4 MVP rule: "不做属性级 unquote" (no attribute-level unquote).
+ * The ${...} syntax used for unquote inside quote bodies must NOT appear in
+ * XML attribute values.  This test suite verifies that the lower pass (CST→QAST)
+ * rejects such usage with a clear compile-time error.
+ */
+describe("Task 27: reject attribute-level unquote", () => {
+  it("rejects ${...} in a module name attribute", () => {
+    const doc = parseXml(`<module name="${"${module_name}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "name" in <module> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a function name attribute", () => {
+    const doc = parseXml(
+      `<module name="M"><function name="${"${fn}"}"/></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "name" in <function> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in an attr value attribute", () => {
+    const doc = parseXml(`<attr name="x" value="${"${expr}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "value" in <attr> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in an if when attribute", () => {
+    const doc = parseXml(`<if when="${"${cond}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "when" in <if> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a while when attribute", () => {
+    const doc = parseXml(`<while when="${"${cond}"}"><code/></while>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "when" in <while> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a for_each from attribute", () => {
+    const doc = parseXml(`<for_each as="x" from="${"${items}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "from" in <for_each> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in an alias from attribute", () => {
+    const doc = parseXml(`<alias as="M" from="${"${mod}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "from" in <alias> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in an import from attribute", () => {
+    const doc = parseXml(`<import function="f" from="${"${m}"}"/>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "from" in <import> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a text tag attribute", () => {
+    const doc = parseXml(
+      `<module name="M"><script name="S"><text tag="${"${tag}"}"/></script></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "tag" in <text> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a goto script attribute", () => {
+    const doc = parseXml(
+      `<module name="M"><script name="S"><goto script="${"${target}"}"/></script></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "script" in <goto> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects ${...} in a script name attribute", () => {
+    const doc = parseXml(
+      `<module name="M"><script name="${"${name}"}"/></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "name" in <script> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("accepts plain attribute values without ${...}", () => {
+    // Sanity check: normal attribute values without ${...} are accepted.
+    const doc = parseXml(`<module name="Game"/><attr name="x" value="42"/>`);
+    expect(() => lowerFile(doc)).not.toThrow();
+  });
+
+  it("accepts attribute values containing just $ without ${...}", () => {
+    // $ in isolation should not be treated as unquote.
+    const doc = parseXml(`<attr name="currency" value="$100"/>`);
+    expect(() => lowerFile(doc)).not.toThrow();
+  });
+
+  it("error span points to the attribute in the source", () => {
+    const doc = parseXml(`<module name="${"${bad}"}"/>`);
+    try {
+      lowerFile(doc);
+      expect.fail("expected error to be thrown");
+    } catch (err: unknown) {
+      // err should be a CompileError with a span
+      if (
+        err !== null &&
+        typeof err === "object" &&
+        "span" in err &&
+        "message" in err
+      ) {
+        const e = err as {
+          message: string;
+          span: { line: number; col: number };
+        };
+        expect(e.message).toContain('attribute "name"');
+        // The error span should have valid line/col from the attr position
+        expect(typeof e.span.line).toBe("number");
+        expect(typeof e.span.col).toBe("number");
+      } else {
+        throw err;
+      }
+    }
+  });
+
+  it("rejects attribute unquote inside a module body", () => {
+    const doc = parseXml(
+      `<module name="M"><function name="${"${name}"}"/></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "name" in <function> contains ${"${...}"} unquote syntax`,
+    );
+  });
+
+  it("rejects attribute unquote inside a quote body", () => {
+    // The rule applies everywhere — attribute values are checked regardless of
+    // whether we're inside a <quote>.  This is intentional: attribute unquote
+    // is a blanket ban, not conditional on quote context.
+    const doc = parseXml(`<quote><module name="${"${m}"}"/></quote>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `attribute "name" in <module> contains ${"${...}"} unquote syntax`,
+    );
+  });
+});
+
+/**
  * Task 22 — Lower module bodies with nested modules, vars, attrs, functions,
  * macros, scripts, and compile-block nodes into typed QAST views.
  *

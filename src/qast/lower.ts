@@ -152,6 +152,40 @@ function lowerTextNode(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Attribute-level unquote rejection
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Whether an attribute value contains ${...} unquote/interpolation syntax. */
+function hasUnquoteSyntax(value: string): boolean {
+  // Look for ${ followed by } — the basic unquote/interpolation marker.
+  // We don't need to be clever about nesting here; any ${} in an attr value
+  // is attribute-level unquote and is rejected by the MVP.
+  return value.includes("${");
+}
+
+/**
+ * Reject attribute-level unquote in an element's attributes.
+ *
+ * Per goal.txt §20.4 MVP rule: "不做属性级 unquote" (no attribute-level
+ * unquote).  The ${...} syntax used for unquote in quote bodies must NOT
+ * appear in XML attribute values.  This check fires during the CST→QAST
+ * lower pass, so any such usage produces a clear compile-time error.
+ */
+function rejectAttributeUnquote(
+  attrs: readonly { name: string; value: string; span: SourceSpan }[],
+  elementTag: string,
+): void {
+  for (const attr of attrs) {
+    if (hasUnquoteSyntax(attr.value)) {
+      throw errAt(
+        attr.span,
+        `attribute "${attr.name}" in <${elementTag}> contains \${...} unquote syntax, which is not supported in attribute values; move the expression into a child element or use a compile-time code evaluation`,
+      );
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Per-element lowering
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -251,6 +285,11 @@ function lowerElement(
   for (const attr of el.attrs) {
     attrs[attr.name as Symbol] = attr.value;
   }
+
+  // Per goal.txt §20.4 MVP rule: "不做属性级 unquote" (no attribute-level
+  // unquote).  Reject any attribute value that contains ${...} interpolation
+  // syntax, which would imply using unquote inside an attribute.
+  rejectAttributeUnquote(el.attrs, el.tag);
 
   // For code element: preserve body text as the `text` attr
   if (el.tag === "code" && el.children.length > 0) {
