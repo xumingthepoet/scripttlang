@@ -714,7 +714,7 @@ function cloneWithFreshIds(
  *   - List values become synthetic QCODE nodes with Rhai list literal syntax.
  *   - Map values become synthetic QCODE nodes with Rhai map literal syntax.
  */
-function escapeToAst(
+export function escapeToAst(
   value: Value,
   meta: {
     span: {
@@ -727,18 +727,18 @@ function escapeToAst(
   startId: number,
 ): QAst[] {
   if (value === null) {
-    return [makeEscapeNode(startId, "null", meta)];
+    return [_makeEscapeNode(startId, "null", meta)];
   }
   if (typeof value === "boolean") {
-    return [makeEscapeNode(startId, String(value), meta)];
+    return [_makeEscapeNode(startId, String(value), meta)];
   }
   if (typeof value === "number") {
-    return [makeEscapeNode(startId, String(value), meta)];
+    return [_makeEscapeNode(startId, String(value), meta)];
   }
   if (typeof value === "string") {
     // Escape string as a double-quoted string literal.
     const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    return [makeEscapeNode(startId, `"${escaped}"`, meta)];
+    return [_makeEscapeNode(startId, `"${escaped}"`, meta)];
   }
 
   // Container/reference types: encode as Rhai literal syntax in a code node.
@@ -751,7 +751,7 @@ function escapeToAst(
         // nodes[0] is a QCODE node; extract its text attr
         return (nodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
       });
-      return [makeEscapeNode(startId, `[${items.join(", ")}]`, meta)];
+      return [_makeEscapeNode(startId, `[${items.join(", ")}]`, meta)];
     }
     if (obj.type === "map") {
       const mp = value as { keys: readonly Value[]; values: readonly Value[] };
@@ -765,15 +765,15 @@ function escapeToAst(
           (valNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
         entries.push(`${keyText}: ${valText}`);
       }
-      return [makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta)];
+      return [_makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta)];
     }
     if (obj.type === "function_ref") {
       const fn = value as { module: string; name: string };
-      return [makeEscapeNode(startId, `#${fn.module}.${fn.name}`, meta)];
+      return [_makeEscapeNode(startId, `#${fn.module}.${fn.name}`, meta)];
     }
     if (obj.type === "script_ref") {
       const sr = value as { module: string; name: string };
-      return [makeEscapeNode(startId, `@${sr.module}.${sr.name}`, meta)];
+      return [_makeEscapeNode(startId, `@${sr.module}.${sr.name}`, meta)];
     }
   }
 
@@ -788,11 +788,11 @@ function escapeToAst(
   }
 
   // Fallback: null
-  return [makeEscapeNode(startId, "null", meta)];
+  return [_makeEscapeNode(startId, "null", meta)];
 }
 
 /** Create a synthetic QCODE node for an escaped value. */
-function makeEscapeNode(
+function _makeEscapeNode(
   id: number,
   text: string,
   meta: {

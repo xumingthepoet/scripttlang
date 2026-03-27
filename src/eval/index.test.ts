@@ -32,10 +32,21 @@ import { describe, expect, it } from "vitest";
 import { QAST_KIND } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { emptyEnv, pushFrame, setValue } from "../env/index.js";
-import { vNull, vBool, vString, vList } from "../value/types.js";
+import {
+  vNull,
+  vBool,
+  vInt,
+  vFloat,
+  vString,
+  vList,
+  vMap,
+  vFunctionRef,
+  vScriptRef,
+} from "../value/types.js";
 import { isAst } from "../value/types.js";
 import {
   evaluate,
+  escapeToAst,
   makeCompileCtx,
   makeMacroCtx,
   makeRuntimeCtx,
@@ -1369,5 +1380,266 @@ describe("eval — quote", () => {
     expect(ast.children[0]!.kind).toBe(QAST_KIND.TEXT);
     expect(ast.children[1]!.kind).toBe(QAST_KIND.CODE);
     expect(ast.children[1]!.attrs.get("text") as string).toBe("42");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 28: escapeToAst — escape primitive values into AST literal nodes
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A minimal SourceSpan-like meta for escapeToAst calls in tests.
+ * escapeToAst accesses meta.span, meta.sourceFile, and origin.
+ */
+const ESCAPE_META = Object.freeze({
+  span: Object.freeze({
+    start: Object.freeze({ line: 1 as const, col: 1 as const }),
+    end: Object.freeze({ line: 1 as const, col: 10 as const }),
+    offsets: Object.freeze({ start: 0 as const, end: 10 as const }),
+  }),
+  sourceFile: "test.sl" as string | undefined,
+});
+
+/** Extract the text attribute from a QCODE node produced by escapeToAst. */
+function escapeText(v: unknown): string | undefined {
+  if (v !== null && typeof v === "object" && "attrs" in v) {
+    return (v as { attrs: Map<string, unknown> }).attrs.get("text") as
+      | string
+      | undefined;
+  }
+  return undefined;
+}
+
+describe("Task 28: escapeToAst — primitive values to AST literal nodes", () => {
+  // ── null ────────────────────────────────────────────────────────────────
+  it("escapes null to QCODE node with text='null'", () => {
+    const result = escapeToAst(vNull(), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("null");
+  });
+
+  // ── booleans ─────────────────────────────────────────────────────────────
+  it("escapes true to QCODE node with text='true'", () => {
+    const result = escapeToAst(vBool(true), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("true");
+  });
+
+  it("escapes false to QCODE node with text='false'", () => {
+    const result = escapeToAst(vBool(false), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("false");
+  });
+
+  // ── integers ─────────────────────────────────────────────────────────────
+  it("escapes a positive integer to QCODE node with its decimal text", () => {
+    const result = escapeToAst(vInt(42), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("42");
+  });
+
+  it("escapes zero to QCODE node with text='0'", () => {
+    const result = escapeToAst(vInt(0), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("0");
+  });
+
+  it("escapes a negative integer to QCODE node with '-' prefix", () => {
+    const result = escapeToAst(vInt(-7), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("-7");
+  });
+
+  // ── floats ──────────────────────────────────────────────────────────────
+  it("escapes a float to QCODE node with its decimal text", () => {
+    const result = escapeToAst(vFloat(3.14), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("3.14");
+  });
+
+  it("escapes a negative float", () => {
+    const result = escapeToAst(vFloat(-0.5), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("-0.5");
+  });
+
+  // ── strings ──────────────────────────────────────────────────────────────
+  it("escapes a plain string as a double-quoted Rhai literal", () => {
+    const result = escapeToAst(vString("hello"), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('"hello"');
+  });
+
+  it("escapes an empty string as empty double-quotes", () => {
+    const result = escapeToAst(vString(""), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('""');
+  });
+
+  it("escapes a string containing a double-quote by backslash-escaping it", () => {
+    const result = escapeToAst(vString('say "hi"'), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    // "say \"hi\"" → escaped: backslash doubled, quote escaped → "say \\"hi\\""
+    expect(escapeText(result[0])).toBe('"say \\"hi\\""');
+  });
+
+  it("escapes a string containing a backslash by doubling it", () => {
+    const result = escapeToAst(vString("path\\to\\file"), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('"path\\\\to\\\\file"');
+  });
+
+  it("escapes a string containing both backslash and double-quote", () => {
+    const result = escapeToAst(vString('say \\"hi\\"'), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    // \\ → \\\\, " → \"
+    expect(escapeText(result[0])).toBe('"say \\\\\\"hi\\\\\\""');
+  });
+
+  // ── lists ────────────────────────────────────────────────────────────────
+  it("escapes an empty list to QCODE with '[]'", () => {
+    const result = escapeToAst(vList([]), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("[]");
+  });
+
+  it("escapes a list of integers to QCODE with Rhai list syntax", () => {
+    const result = escapeToAst(
+      vList([vInt(1), vInt(2), vInt(3)]),
+      ESCAPE_META,
+      0,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("[1, 2, 3]");
+  });
+
+  it("escapes a list of mixed types recursively", () => {
+    const result = escapeToAst(
+      vList([vInt(1), vString("two"), vBool(true)]),
+      ESCAPE_META,
+      0,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('[1, "two", true]');
+  });
+
+  it("escapes a nested list", () => {
+    const result = escapeToAst(
+      vList([vList([vInt(1), vInt(2)]), vInt(3)]),
+      ESCAPE_META,
+      0,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("[[1, 2], 3]");
+  });
+
+  // ── maps ─────────────────────────────────────────────────────────────────
+  it("escapes an empty map to QCODE with '#{}'", () => {
+    const result = escapeToAst(vMap([]), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("#{}");
+  });
+
+  it("escapes a single-entry map to QCODE with Rhai map syntax", () => {
+    const result = escapeToAst(
+      vMap([[vString("name"), vString("Alice")]]),
+      ESCAPE_META,
+      0,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('#{"name": "Alice"}');
+  });
+
+  it("escapes a multi-entry map", () => {
+    const result = escapeToAst(
+      vMap([
+        [vString("a"), vInt(1)],
+        [vString("b"), vInt(2)],
+      ]),
+      ESCAPE_META,
+      0,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe('#{"a": 1, "b": 2}');
+  });
+
+  // ── function_ref ──────────────────────────────────────────────────────────
+  it("escapes a function_ref to QCODE with #module.name syntax", () => {
+    const result = escapeToAst(vFunctionRef("Game", "greet"), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("#Game.greet");
+  });
+
+  // ── script_ref ──────────────────────────────────────────────────────────
+  it("escapes a script_ref to QCODE with @module.name syntax", () => {
+    const result = escapeToAst(vScriptRef("Game", "start"), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(escapeText(result[0])).toBe("@Game.start");
+  });
+
+  // ── VAst (QAST node) ────────────────────────────────────────────────────
+  it("escapes a VAst (QAST node) by returning it unchanged", () => {
+    const qastNode = node(QAST_KIND.TEXT, { tag: "greeting" }, []);
+    const result = escapeToAst(qastNode, ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toBe(qastNode);
+    expect(isAst(result[0])).toBe(true);
+  });
+
+  // ── meta/origin propagation ──────────────────────────────────────────────
+  it("escaped QCODE node has compiler origin", () => {
+    const result = escapeToAst(vInt(42), ESCAPE_META, 0);
+    expect(result[0]!.meta.origin).toEqual(
+      expect.objectContaining({ _tag: "compiler", reason: "escape" }),
+    );
+  });
+
+  it("escaped QCODE node preserves span from meta", () => {
+    const result = escapeToAst(vString("hello"), ESCAPE_META, 0);
+    expect(result[0]!.meta.span.start.line).toBe(1);
+    expect(result[0]!.meta.span.start.col).toBe(1);
+    expect(result[0]!.meta.span.offsets.start).toBe(0);
+    expect(result[0]!.meta.span.offsets.end).toBe(10);
+  });
+
+  it("escaped QCODE node preserves sourceFile from meta", () => {
+    const result = escapeToAst(vInt(42), ESCAPE_META, 0);
+    expect(result[0]!.meta.sourceFile).toBe("test.sl");
+  });
+
+  // ── ID allocation ───────────────────────────────────────────────────────
+  it("escaped node uses the provided startId", () => {
+    const result = escapeToAst(vInt(99), ESCAPE_META, 42);
+    expect(result[0]!.id).toBe(42);
+  });
+
+  it("escaped list uses startId for the outer node and 0 for inner items", () => {
+    // When escaping a list, inner items use id=0 (from recursive calls).
+    // Only the outermost node uses startId.
+    const result = escapeToAst(vList([vInt(1), vInt(2)]), ESCAPE_META, 5);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.id).toBe(5);
   });
 });
