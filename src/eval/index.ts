@@ -753,7 +753,7 @@ export function evaluate(
   if (isBreak(node)) {
     requireCapability(ctx, node.kind);
     if (!isInsideLoop(ctx.env)) {
-      throw new Error("[eval] break outside of loop");
+      throw new Error(`[${ctx.phase}] break outside of loop`);
     }
     const label = node.attrs.get("label") as string | undefined;
     return { value: { type: "break", label }, ctx };
@@ -763,7 +763,7 @@ export function evaluate(
   if (isContinue(node)) {
     requireCapability(ctx, node.kind);
     if (!isInsideLoop(ctx.env)) {
-      throw new Error("[eval] continue outside of loop");
+      throw new Error(`[${ctx.phase}] continue outside of loop`);
     }
     const label = node.attrs.get("label") as string | undefined;
     return { value: { type: "continue", label }, ctx };

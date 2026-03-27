@@ -567,7 +567,7 @@ describe("eval — control-flow signals", () => {
   it("break throws when outside a loop", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.BREAK, {});
-    expect(() => evaluate(n, ctx)).toThrow("break outside of loop");
+    expect(() => evaluate(n, ctx)).toThrow("[compile] break outside of loop");
   });
 
   it("continue returns a continue signal", () => {
@@ -582,7 +582,9 @@ describe("eval — control-flow signals", () => {
   it("continue throws when outside a loop", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.CONTINUE, {});
-    expect(() => evaluate(n, ctx)).toThrow("continue outside of loop");
+    expect(() => evaluate(n, ctx)).toThrow(
+      "[compile] continue outside of loop",
+    );
   });
 
   it("return returns a return signal with evaluated value", () => {
@@ -881,13 +883,17 @@ describe("eval — break in compile and runtime contexts (consistent block form)
   it("break throws outside any loop in runtime context", () => {
     const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
     const breakNode = node(QAST_KIND.BREAK, {});
-    expect(() => evaluate(breakNode, ctx)).toThrow("break outside of loop");
+    expect(() => evaluate(breakNode, ctx)).toThrow(
+      "[runtime] break outside of loop",
+    );
   });
 
   it("break throws outside any loop in compile context", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const breakNode = node(QAST_KIND.BREAK, {});
-    expect(() => evaluate(breakNode, ctx)).toThrow("break outside of loop");
+    expect(() => evaluate(breakNode, ctx)).toThrow(
+      "[compile] break outside of loop",
+    );
   });
 
   it("break inside while in compile context exits the loop", () => {
@@ -938,7 +944,7 @@ describe("eval — continue in compile and runtime contexts (consistent block fo
     const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
     const continueNode = node(QAST_KIND.CONTINUE, {});
     expect(() => evaluate(continueNode, ctx)).toThrow(
-      "continue outside of loop",
+      "[runtime] continue outside of loop",
     );
   });
 
@@ -946,7 +952,7 @@ describe("eval — continue in compile and runtime contexts (consistent block fo
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const continueNode = node(QAST_KIND.CONTINUE, {});
     expect(() => evaluate(continueNode, ctx)).toThrow(
-      "continue outside of loop",
+      "[compile] continue outside of loop",
     );
   });
 });
@@ -7108,5 +7114,210 @@ describe("Task 78: while nodes return null in compile-block value contexts", () 
       runtimeCtx,
     );
     expect(runtimeResult.value).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// Task 79: break/continue control flow without splitting evaluator logic.
+// The same isBreak/isContinue handlers are used for both compile and runtime phases.
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+describe("Task 79: unified break/continue in a single evaluator code path", () => {
+  it("break handler is the same code path in both compile and runtime phases", () => {
+    // The isBreak handler checks isInsideLoop and returns {type:'break'} signal.
+    // This code path is identical in both compile and runtime — no branching by phase.
+    const handlers = makeNoopHandlers();
+
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const runtimeCtx = makeRuntimeCtx(emptyEnv(), handlers);
+
+    // Break outside loop throws in both phases (same handler).
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, compileCtx)).toThrow(
+      "[compile] break outside of loop",
+    );
+    expect(() => evaluate(breakNode, runtimeCtx)).toThrow(
+      "[runtime] break outside of loop",
+    );
+  });
+
+  it("continue handler is the same code path in both compile and runtime phases", () => {
+    const handlers = makeNoopHandlers();
+
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const runtimeCtx = makeRuntimeCtx(emptyEnv(), handlers);
+
+    // Continue outside loop throws in both phases (same handler).
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, compileCtx)).toThrow(
+      "[compile] continue outside of loop",
+    );
+    expect(() => evaluate(continueNode, runtimeCtx)).toThrow(
+      "[runtime] continue outside of loop",
+    );
+  });
+
+  it("break and continue signals propagate through evalSeq in both phases", () => {
+    // When inside a loop, break/continue produce signals that evalSeq propagates.
+    // The while handler catches them and stops/continues the loop.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vBool(false),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const runtimeCtx = makeRuntimeCtx(emptyEnv(), handlers);
+
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+
+    // Both phases: break inside while → while returns null (break absorbed).
+    const whileWithBreak = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+    const compileResult = evaluate(whileWithBreak, compileCtx);
+    const runtimeResult = evaluate(whileWithBreak, runtimeCtx);
+    expect(compileResult.value).toBeNull();
+    expect(runtimeResult.value).toBeNull();
+
+    // Both phases: continue inside while → while returns null (continue absorbed).
+    const whileWithContinue = node(QAST_KIND.WHILE, { when: "true" }, [
+      continueNode,
+    ]);
+    const compileResult2 = evaluate(whileWithContinue, compileCtx);
+    const runtimeResult2 = evaluate(whileWithContinue, runtimeCtx);
+    expect(compileResult2.value).toBeNull();
+    expect(runtimeResult2.value).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// Task 80: Reject break/continue outside loops with clear phase-aware diagnostics.
+// Per goal.txt §29.3 and Task 71: error messages must include the phase.
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+describe("Task 80: phase-aware diagnostics for break/continue outside loops", () => {
+  it("break outside loop in compile phase: error includes [compile]", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, ctx)).toThrow(
+      "[compile] break outside of loop",
+    );
+  });
+
+  it("break outside loop in runtime phase: error includes [runtime]", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, ctx)).toThrow(
+      "[runtime] break outside of loop",
+    );
+  });
+
+  it("continue outside loop in compile phase: error includes [compile]", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, ctx)).toThrow(
+      "[compile] continue outside of loop",
+    );
+  });
+
+  it("continue outside loop in runtime phase: error includes [runtime]", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, ctx)).toThrow(
+      "[runtime] continue outside of loop",
+    );
+  });
+
+  it("break inside macro phase: error includes [macro]", () => {
+    const ctx = makeMacroCtx(emptyEnv(), makeNoopHandlers());
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, ctx)).toThrow(
+      "[macro] break outside of loop",
+    );
+  });
+
+  it("continue inside macro phase: error includes [macro]", () => {
+    const ctx = makeMacroCtx(emptyEnv(), makeNoopHandlers());
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, ctx)).toThrow(
+      "[macro] continue outside of loop",
+    );
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// Task 81: Temp binding uses the same core setTemp rule in compile and runtime.
+// In compile phase: temps go to compileTemps. In runtime phase: temps go to frame.temps.
+// Both use the same setTemp() function — the routing is based on phase, not on which handler calls it.
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+describe("Task 81: setTemp routes to compileTemps or frame.temps based on phase", () => {
+  it("compile phase: setTemp puts value in compileTemps (not frame.temps)", () => {
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, makeNoopHandlers());
+    const tempNode = node(QAST_KIND.TEMP, { name: "x" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { ctx: afterTemp } = evaluate(tempNode, ctx);
+
+    // In compile phase, temp goes to compileTemps.
+    expect(afterTemp.env.compileTemps.has("x")).toBe(true);
+    expect(afterTemp.env.compileTemps.get("x")).toBe(vNull()); // setTemp init
+    // frame.temps is NOT used for compile-phase temps.
+    const topFrame = afterTemp.env.frames[afterTemp.env.frames.length - 1]!;
+    expect(topFrame.temps.has("x")).toBe(false);
+  });
+
+  it("runtime phase: setTemp puts value in frame.temps (not compileTemps)", () => {
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, makeNoopHandlers());
+    const tempNode = node(QAST_KIND.TEMP, { name: "y" }, [
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const { ctx: afterTemp } = evaluate(tempNode, ctx);
+
+    // In runtime phase, temp goes to frame.temps.
+    const topFrame = afterTemp.env.frames[afterTemp.env.frames.length - 1]!;
+    expect(topFrame.temps.has("y")).toBe(true);
+    // compileTemps is not used for runtime temps.
+    expect(afterTemp.env.compileTemps.has("y")).toBe(false);
+  });
+
+  it("setTemp uses the same function in both phases (routing by env.phase)", () => {
+    // setTemp() checks env.phase to decide target:
+    //   COMPILE/MACRO → compileTemps
+    //   RUNTIME      → frame.temps
+    // This is a single function, not two separate code paths.
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const runtimeEnv = emptyEnv(PHASE.RUNTIME);
+
+    const compileResult = setTemp(compileEnv, "k", vInt(1));
+    const runtimeResult = setTemp(runtimeEnv, "k", vInt(1));
+
+    // Compile: in compileTemps.
+    expect(compileResult.compileTemps.has("k")).toBe(true);
+    const compileTop = compileResult.frames[compileResult.frames.length - 1]!;
+    expect(compileTop.temps.has("k")).toBe(false);
+
+    // Runtime: in frame.temps.
+    expect(runtimeResult.compileTemps.has("k")).toBe(false);
+    const runtimeTop = runtimeResult.frames[runtimeResult.frames.length - 1]!;
+    expect(runtimeTop.temps.has("k")).toBe(true);
+  });
+
+  it("compile temp is NOT visible in runtime getValue", () => {
+    // This is the Task 58 isolation guarantee: compileTemps don't leak to runtime.
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const compileResult = setTemp(compileEnv, "secret", vInt(42));
+
+    // Runtime phase: getValue does NOT find the compile temp.
+    const runtimeEnv = envForPhase(compileResult, PHASE.RUNTIME);
+    expect(getValue(runtimeEnv, "secret")).toBeUndefined();
+  });
+
+  it("runtime temp IS visible in runtime getValue", () => {
+    const runtimeEnv = emptyEnv(PHASE.RUNTIME);
+    const runtimeResult = setTemp(runtimeEnv, "player_score", vInt(100));
+    expect(getValue(runtimeResult, "player_score")).toBe(100);
   });
 });

@@ -972,7 +972,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies implement break and continue control flow for loops without splitting compile and runtime evaluator logic."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -982,7 +982,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies reject break and continue when they appear outside loops with clear phase-aware diagnostics."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -999,7 +999,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
