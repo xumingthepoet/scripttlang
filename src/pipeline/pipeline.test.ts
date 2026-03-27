@@ -1665,3 +1665,167 @@ describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", ()
     expect(textInstrs[2]?.text).toBe("   ");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 33: Preserve the text tag attribute as raw string metadata without
+// compiler interpretation (goal.txt §14.2).
+//
+// "tag 是原样字符串" — tag is a raw string, not interpreted by the compiler.
+// The compiler must NOT:
+//   - Parse tag as code
+//   - Apply code-surface normalization (LT→<, LTE→<=, AND→&&) to tag
+//   - Trim, drop, or validate tag values
+// The host interprets tag; the compiler merely preserves it as metadata.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 33: Preserve the text tag attribute as raw string metadata", () => {
+  function findTextNode(root: QAst): QAst | null {
+    if (root.kind === QAST_KIND.TEXT) return root;
+    for (const child of root.children) {
+      const found = findTextNode(child);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findIrText(
+    ir: readonly {
+      kind: string;
+      text?: string;
+      tag?: string | null;
+    }[],
+  ) {
+    return ir.find((i) => i.kind === "text") as
+      | { kind: "text"; text: string; tag: string | null }
+      | undefined;
+  }
+
+  it("literal text with tag: tag preserved in parsedAst, normalizedAst, and IrText", () => {
+    const src = `<module name="M"><script name="s1"><text tag="autosave">Hello world</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    // parsedAst: tag present on QAST TEXT node
+    const parsedText = findTextNode(result.parsedAst as QAst);
+    expect(parsedText).not.toBeNull();
+    expect(parsedText!.kind).toBe(QAST_KIND.TEXT);
+    expect(parsedText!.attrs.get("tag" as const)).toBe("autosave");
+    expect(parsedText!.attrs.get("text" as const)).toBe("Hello world");
+
+    // normalizedAst: tag preserved (pure literal → no split)
+    const normText = findTextNode(result.normalizedAst as QAst);
+    expect(normText).not.toBeNull();
+    expect(normText!.kind).toBe(QAST_KIND.TEXT);
+    expect(normText!.attrs.get("tag" as const)).toBe("autosave");
+    expect(normText!.attrs.get("text" as const)).toBe("Hello world");
+
+    // IrText: tag reaches the instruction
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr).toBeDefined();
+    expect(textInstr!.text).toBe("Hello world");
+    expect(textInstr!.tag).toBe("autosave");
+  });
+
+  it("interpolated text with tag: tag preserved in parsedAst, normalizedAst, and IrText", () => {
+    const src = `<module name="M"><script name="s1"><text tag="choice">Select: \${n}</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    // parsedAst: tag present on QAST TEXT node
+    const parsedText = findTextNode(result.parsedAst as QAst);
+    expect(parsedText).not.toBeNull();
+    expect(parsedText!.kind).toBe(QAST_KIND.TEXT);
+    expect(parsedText!.attrs.get("tag" as const)).toBe("choice");
+    expect(parsedText!.attrs.get("text" as const)).toBe("Select: ${n}");
+
+    // normalizedAst: tag preserved on parent; text attr cleared after split
+    const normText = findTextNode(result.normalizedAst as QAst);
+    expect(normText).not.toBeNull();
+    expect(normText!.kind).toBe(QAST_KIND.TEXT);
+    expect(normText!.attrs.get("tag" as const)).toBe("choice");
+    expect(normText!.attrs.get("text" as const)).toBe(""); // cleared after split
+
+    // IrText: tag reaches the instruction
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr).toBeDefined();
+    expect(textInstr!.text).toBe("Select: ");
+    expect(textInstr!.tag).toBe("choice");
+  });
+
+  it("tag is not subject to code-surface normalization (LTE → <=, LT → <, AND → &&)", () => {
+    // tag values that happen to look like keywords must be preserved as-is.
+    // The compiler does not interpret tag; it is raw string metadata for the host.
+    const src = `<module name="M"><script name="s1"><text tag="LTE">Warning</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    const parsedText = findTextNode(result.parsedAst as QAst);
+    expect(parsedText!.attrs.get("tag" as const)).toBe("LTE");
+
+    const normText = findTextNode(result.normalizedAst as QAst);
+    expect(normText!.attrs.get("tag" as const)).toBe("LTE"); // not normalized to <=
+
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBe("LTE");
+  });
+
+  it("tag with LT-like value is preserved exactly (not normalized to <)", () => {
+    const src = `<module name="M"><script name="s1"><text tag="LT">Alert</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBe("LT"); // not normalized to <
+  });
+
+  it("tag with AND-like value is preserved exactly (not normalized to &&)", () => {
+    const src = `<module name="M"><script name="s1"><text tag="AND">Note</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBe("AND"); // not normalized to &&
+  });
+
+  it("empty tag is preserved (tag='')", () => {
+    const src = `<module name="M"><script name="s1"><text tag="">Hello</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBe("");
+  });
+
+  it("no tag attribute: tag is null in IrText (not an empty string)", () => {
+    const src = `<module name="M"><script name="s1"><text>Hello</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBeNull(); // absent → null
+  });
+
+  it("text with tag and interpolation: tag is on parent TEXT, not on split children", () => {
+    const src = `<module name="M"><script name="s1"><text tag="autosave">\${x} + \${y}</text></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    // Tag is on the parent TEXT node (not on individual literal/code children)
+    const normText = findTextNode(result.normalizedAst as QAst);
+    expect(normText!.attrs.get("tag" as const)).toBe("autosave");
+    // Children are QTEXT (literal) and QCODE (interpolation) nodes
+    expect(normText!.children.length).toBeGreaterThan(0);
+    // No child has a tag attribute (tag belongs to the parent TEXT node)
+    for (const child of normText!.children) {
+      expect(child.attrs.get("tag" as const)).toBeUndefined();
+    }
+
+    // IrText instruction carries the tag
+    const textInstr = findIrText(result.ir[0]!.instructions);
+    expect(textInstr!.tag).toBe("autosave");
+  });
+});

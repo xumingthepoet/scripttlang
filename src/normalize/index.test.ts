@@ -965,6 +965,64 @@ describe("normalize: code-surface normalization in text interpolation children",
     expect(textNode.kind).toBe(QAST_KIND.TEXT);
     expect(Object.isFrozen(textNode.attrs)).toBe(true);
     expect(textNode.meta.span).toBeDefined();
+    // tag attribute is preserved as raw string metadata (goal.txt §14.2)
+    expect(textNode.attrs.get("tag" as const)).toBe("greeting");
+    expect(textNode.attrs.get("text" as const)).toBe("hello");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 33: Preserve the text tag attribute as raw string metadata without
+// compiler interpretation (goal.txt §14.2).
+//
+// "tag 是原样字符串" — tag is a raw string, not interpreted by the compiler.
+// The compiler does not apply code-surface normalization to tag values.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: tag attribute is preserved as raw string metadata", () => {
+  it("tag on pure-literal text node is preserved through normalization", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text tag="autosave">Save point</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const textNode = (norm.children[0]!.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!
+      .children.find((c) => c.kind === QAST_KIND.SCRIPT)!
+      .children.find((c) => c.kind === QAST_KIND.TEXT) as QAst)!;
+    expect(textNode.attrs.get("tag" as const)).toBe("autosave");
+    expect(textNode.attrs.get("text" as const)).toBe("Save point");
+  });
+
+  it("tag on interpolated text node is preserved on the parent after splitting", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text tag="choice">Option \${n}</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const textNode = (norm.children[0]!.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!
+      .children.find((c) => c.kind === QAST_KIND.SCRIPT)!
+      .children.find((c) => c.kind === QAST_KIND.TEXT) as QAst)!;
+    // Parent keeps the tag; text attr is cleared after split
+    expect(textNode.attrs.get("tag" as const)).toBe("choice");
+    expect(textNode.attrs.get("text" as const)).toBe("");
+    // Children are the split literal/code nodes
+    expect(textNode.children.length).toBeGreaterThan(0);
+  });
+
+  it("tag is not subject to code-surface normalization (LTE kept as LTE, not <=)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text tag="LTE">Low throughput</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const textNode = (norm.children[0]!.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!
+      .children.find((c) => c.kind === QAST_KIND.SCRIPT)!
+      .children.find((c) => c.kind === QAST_KIND.TEXT) as QAst)!;
+    // tag is raw string metadata — code-surface normalization does NOT apply
+    expect(textNode.attrs.get("tag" as const)).toBe("LTE");
   });
 });
 
