@@ -1330,3 +1330,50 @@ Key architectural decisions made during this session
   COMPILE_BLOCK child on the QFile, with all source items as its children
   in exact source order
 
+
+═══════════════════════════════════════════════════════════════
+Session 22 (2026-03-27) — Task 22: module body lowering
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 22: Lower module bodies with nested modules, vars, attrs,
+  functions, macros, scripts, and compile-block nodes into typed QAST views.
+- The core implementation (lowerFile/lowerBody/lowerElement) already correctly
+  handled module bodies — the task was validated with 11 new focused tests.
+- Added tests covering:
+  1. Module body with all declaration types (attr, var, temp, function, macro, script)
+  2. Nested modules at multiple levels
+  3. Compile-block nodes (if/while/for_each) inside modules
+  4. Group wrapping multiple items
+  5. Directive nodes (alias/import/require/use) in module scope
+  6. Script bodies with all runtime node types
+  7. Idempotency (same source → same structure)
+  8. Deep nesting with canonical shape verification
+  9. Whitespace-only text filtering in module bodies
+  10. Source order preservation across children
+  11. Multiple sibling modules each with own body correctly lowered
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (684 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 22 marked as passing in feature_list.json
+
+Completion status
+- 22/200 tasks passing (tasks 1-22)
+
+Current worktree notes
+- Commit 4d8d9c5: this session (Task 22: module body lowering)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 23 (index 22): "Lower script bodies with all
+  runtime node types (text, input, call, goto, return, end, if, while,
+  for_each, break, continue, group) into typed QAST views"
+
+Key architectural decisions
+- Module body lowering is a natural extension of the existing lowerBody()
+  function, which already handles all element types recursively
+- Whitespace-only text nodes inside module bodies are correctly filtered out
+  by lowerBody() — the same logic used for file-top level
+- Module bodies can contain any allowed compile-block node plus module-level
+  declarations (attr, var, temp, function, macro, script, alias, import,
+  require, use)
