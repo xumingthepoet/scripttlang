@@ -4165,3 +4165,22 @@ Completion status: 97/203 tasks passing (task 96 completed)
 Verification:
 - npm run check: 1663 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 7)
+================================================
+
+Implemented Task 97: "Reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads."
+
+The rejection mechanism is: setRuntimePersistableTemp silently ignores non-save-safe values. Added four eval-level tests:
+
+1. function_ref rejected from runtimePersistableTemps (silently ignored)
+2. script_ref rejected from runtimePersistableTemps (silently ignored)
+3. VAst rejected from runtimePersistableTemps (silently ignored)
+4. isSaveSafeValue correctly classifies all value types
+
+Tests: 1667 passing (up from 1663)
+Completion status: 98/203 tasks passing (task 97 completed)
+
+Verification:
+- npm run check: 1667 tests, 0 lint errors, 0 format errors
+- npm run build: clean
