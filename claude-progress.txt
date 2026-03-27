@@ -2666,3 +2666,52 @@ Key architectural decisions
   SCRIPT children (attrs inside scripts are invalid per goal.txt §9.3).
 - GROUP nodes preserve child order: normalized GROUP has normalized children, IR
   lowering emits GROUP children directly into instruction stream (no reordering).
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 48 (2026-03-27) — Task 48: normalize pass strips forward-declared symbol references
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 48 (index 47): "Normalize expanded AST so alias, import, require,
+  use, inline attrs, compile attrs, and forward-declared symbols are removed or
+  resolved by the normalize pass."
+- Added SKIP cases for QAST_KIND.FREF and QAST_KIND.SCRIPT_REF in normalizeNode().
+  These compile-time AST-value nodes (produced by the evaluator's escape operator)
+  are stripped from the normalized AST per goal.txt §24.
+- Added special CALL/GOTO handling: extracts fref/script_ref from children and
+  promotes the first one to the script attribute before stripping the child node.
+  This ensures the IR can find the target even when macro expansion produces
+  call/goto nodes with fref children from unquote.
+- Added 10 tests in normalize/index.test.ts covering standalone stripping, call/goto
+  promotion, mixed children preservation, and group nesting.
+- Added 8 tests in pipeline/pipeline.test.ts covering the same behavior through
+  the full pipeline, plus verification that mode=inline/compile attrs are stripped
+  and mode=persist attrs remain.
+
+Verification recorded this session
+- 2026-03-27: npm run check -> 1231 tests (1213 existing + 18 new), 0 lint errors, 0 format errors
+- Task 48 marked as passing in feature_list.json
+
+Completion status
+- 48/200 tasks passing (task 48: normalize expanded AST strips forward-declared symbols)
+
+Current worktree notes
+- Commit af46188: Implement Task 48: normalize pass strips forward-declared symbol references
+- Clean git state after this commit
+- No uncommitted changes
+- Next task to implement: Task 49 (index 48) — "Retain persist attrs as module metadata
+  in normalized AST and downstream IR metadata"
+
+Key architectural decisions
+- fref (QFRef: #m.f) and script_ref (QScriptRef: @m.s) are QAST-only node kinds
+  representing compile-time function/script references. They are NOT valid XML tags.
+  They are produced by the evaluator's escape operator during macro expansion.
+- The normalize pass strips these nodes so only IR-ready core nodes remain.
+- CALL/GOTO special handling: when a macro produces call/goto with fref children
+  (from unquote of function/script references), the normalize pass extracts the first
+  reference's name and sets it as the script attribute before stripping the child.
+  This preserves the call/goto target even when the macro author used unquote.
+- collectPersistAttrs() runs AFTER normalization, so fref/script_ref nodes have
+  already been stripped by the time it runs — they won't be accidentally collected.
+- The normalize module docstring was updated to list fref/script_ref in the
+  "what is removed" section alongside alias/import/require/use.
