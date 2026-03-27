@@ -1212,16 +1212,9 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("source with <quote> inside function body compiles without errors", () => {
-    const result = compileSource(
-      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
-    );
-    expect(
-      result.diagnostics.filter((d) => d.severity === "error"),
-    ).toHaveLength(0);
-  });
-
   it("source with <quote> inside macro body compiles without errors", () => {
+    // QUOTE is valid in macro bodies (macro body is a compile block per COMPILE_BLOCK_ITEMS).
+    // FUNCTION bodies are restricted to only CODE children (goal.txt §8.3).
     const result = compileSource(
       `<module name="M"><macro name="m"><quote><code>1</code></quote></macro></module>`,
     );

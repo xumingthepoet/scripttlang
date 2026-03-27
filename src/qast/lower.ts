@@ -310,10 +310,40 @@ function lowerElement(
     }
     case QAST_KIND.MODULE:
     case QAST_KIND.SCRIPT:
-    case QAST_KIND.FUNCTION:
     case QAST_KIND.MACRO: {
       // Declarative containers: body becomes compile block items
       const items = lowerBody(el.children, sourceFile, insideQuote);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+    }
+    case QAST_KIND.FUNCTION: {
+      // Per goal.txt §8.3: function body must be a direct CodeChunk leaf.
+      // Inline code text (non-whitespace text directly inside <function>) is
+      // converted to a single CODE child. Element children are lowered normally
+      // (validation in validate/index.ts will reject disallowed children).
+      // Whitespace-only text (from multi-line XML formatting) is ignored.
+      const inlineCode = extractTextContent(el);
+      const hasNonWhitespace =
+        inlineCode !== undefined && !/^\s*$/.test(inlineCode);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
+      // If there is non-whitespace inline text, prepend a CODE node as the body.
+      if (hasNonWhitespace) {
+        const codeNode = makeNode(
+          QAST_KIND.CODE,
+          QAST_KIND.CODE,
+          { text: inlineCode } as Record<Symbol, AttrValue>,
+          [],
+          span,
+          sourceFile,
+        );
+        return makeNode(
+          QAST_KIND.FUNCTION,
+          QAST_KIND.FUNCTION,
+          attrs,
+          [codeNode, ...items],
+          span,
+          sourceFile,
+        );
+      }
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.ATTR:

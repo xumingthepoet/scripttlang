@@ -324,8 +324,19 @@ function walk(node: QAst, errors: ValidationError[]): void {
       break;
     }
 
-    // ── Function / macro: body must be compile block items ───────────────
-    case QAST_KIND.FUNCTION:
+    // ── Function: body must be direct CodeChunk leaves only (goal.txt §8.3) ───
+    // Per goal.txt §8.3: "function body 必须直接是一个 CodeChunk" and
+    // "不允许在 function 下再放 temp / if / while / group / code 等子节点".
+    // Only a single CODE child is permitted (inline code text → CODE node).
+    case QAST_KIND.FUNCTION: {
+      validateFunctionItems(node, errors);
+      for (const child of node.children) {
+        walk(child, errors);
+      }
+      break;
+    }
+
+    // ── Macro: body is a compile block ─────────────────────────────────────
     case QAST_KIND.MACRO: {
       validateCompileBlockItems(node, errors);
       for (const child of node.children) {
@@ -413,6 +424,28 @@ function validateCompileBlockItems(
       errors.push(
         disallowedChildInList(child, COMPILE_BLOCK_ITEMS, container.kind),
       );
+    }
+  }
+}
+
+/** Validate that a function body contains only a CODE child (direct CodeChunk).
+ *
+ *  Per goal.txt §8.3:
+ *    "function body 必须直接是一个 CodeChunk"
+ *    "不允许在 function 下再放 temp / if / while / group / code 等子节点"
+ *
+ *  A function body is either:
+ *    (a) inline code text → converted to a single CODE child by lower.ts
+ *    (b) nothing (empty function body) → no children, also valid */
+const FUNCTION_ITEMS = new Set<string>([QAST_KIND.CODE]);
+
+function validateFunctionItems(
+  container: QAst,
+  errors: ValidationError[],
+): void {
+  for (const child of container.children) {
+    if (!FUNCTION_ITEMS.has(child.kind)) {
+      errors.push(disallowedChildInList(child, FUNCTION_ITEMS, container.kind));
     }
   }
 }

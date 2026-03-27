@@ -188,14 +188,11 @@ describe("validateQast — positive cases", () => {
     expect(errors).toHaveLength(0);
   });
 
-  it("returns no errors for a function with compile block items in body", () => {
+  it("returns no errors for a function with a CODE body child (direct CodeChunk)", () => {
     const fn = node(
       QAST_KIND.FUNCTION,
       { name: "double" },
-      [
-        node(QAST_KIND.TEMP, { name: "x" }),
-        node(QAST_KIND.CODE, { text: "x * 2" }),
-      ],
+      [node(QAST_KIND.CODE, { text: "x * 2" })],
       0,
     );
     const errors = validateQast(fn);
@@ -527,7 +524,7 @@ describe("validateQast — negative cases", () => {
     expect(errors[0].kind).toBe(QAST_KIND.GOTO);
   });
 
-  it("accepts compile block items in function body", () => {
+  it("rejects temp inside function body (only CODE allowed per goal.txt §8.3)", () => {
     const fn = node(
       QAST_KIND.FUNCTION,
       { name: "add" },
@@ -538,7 +535,56 @@ describe("validateQast — negative cases", () => {
       0,
     );
     const errors = validateQast(fn);
-    expect(errors).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.TEMP);
+  });
+
+  it("rejects if inside function body (only CODE allowed per goal.txt §8.3)", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.IF, { when: "true" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.IF);
+  });
+
+  it("rejects while inside function body (only CODE allowed per goal.txt §8.3)", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.WHILE, { when: "true" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.WHILE);
+  });
+
+  it("rejects group inside function body (only CODE allowed per goal.txt §8.3)", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.GROUP, {}, [], 1)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.GROUP);
+  });
+
+  it("rejects quote inside function body (only CODE allowed per goal.txt §8.3)", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.QUOTE, {}, [], 1)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.QUOTE);
   });
 
   // ── Multiple errors ────────────────────────────────────────────────────
@@ -852,17 +898,6 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
   it("accepts <unquote> inside a module body", () => {
     const m = mod("M", [node(QAST_KIND.UNQUOTE, { code: "42" }, [], 1)], 0);
     const errors = validateQast(m);
-    expect(errors).toHaveLength(0);
-  });
-
-  it("accepts <quote> inside a function body", () => {
-    const fn = node(
-      QAST_KIND.FUNCTION,
-      { name: "f" },
-      [node(QAST_KIND.QUOTE, {}, [], 1)],
-      0,
-    );
-    const errors = validateQast(fn);
     expect(errors).toHaveLength(0);
   });
 
