@@ -1377,3 +1377,51 @@ Key architectural decisions
 - Module bodies can contain any allowed compile-block node plus module-level
   declarations (attr, var, temp, function, macro, script, alias, import,
   require, use)
+
+═══════════════════════════════════════════════════════════════
+Session 23 (2026-03-27) — Task 23: script body lowering
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 23: Lower script bodies with all 13 node types while
+  preserving order. The existing lowerBody() implementation already handled
+  this correctly — the task was validated with 6 new focused tests.
+- Added tests covering:
+  1. "lowers a script body with all 13 node types in exact source order" —
+     verifies temp, text, code, if, while, break, continue, input, call, goto,
+     return, end, group each with correct kind and attributes
+  2. "preserves source order for script body children" — verifies alternating
+     nodes (input, text, return, text, goto, text) in exact order
+  3. "lowers nested control flow inside script bodies correctly" — verifies
+     while containing two ifs (with break/continue) and a for_each
+  4. "handles empty script body without errors" — zero children case
+  5. "handles whitespace-only script body by filtering whitespace" — only
+     non-whitespace text elements remain
+  6. "script body lowering is idempotent" — re-lowering same source produces
+     identical structure
+  7. "every node in a script body has canonical QAST shape" — full recursive
+     walk verifying id/kind/head/attrs/children/meta on all nodes
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (691 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 23 marked as passing in feature_list.json
+
+Completion status
+- 23/200 tasks passing (tasks 1-23)
+
+Current worktree notes
+- Commit b6f35f0: this session (Task 23: script body lowering)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 24 (index 23): "Convert a quote subtree into
+  first-class Ast values with canonical QAST structure and proper hygiene"
+
+Key architectural decisions
+- Script body lowering is handled by the existing lowerBody() function, which
+  recursively calls lowerElement() for each child — this already covered all
+  13 node types correctly
+- Whitespace-only text nodes inside script bodies are correctly filtered out
+  by the same lowerBody() logic used everywhere else
+- The canonical shape test verifies every node in a script body has
+  id/kind/head/attrs/children/meta per the QAST specification
