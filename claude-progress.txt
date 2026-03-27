@@ -1690,3 +1690,60 @@ Key architectural decisions
   signal it's private, consistent with JS convention.
 - All Value types are covered: primitives (null, bool, number, string), containers
   (list, map), references (function_ref, script_ref), and VAst (QAST node).
+
+═══════════════════════════════════════════════════════════════════════
+Session 29 (2026-03-27) — Tasks 29/30: Dedicated QFRef and QScriptRef AST forms
+═══════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Tasks 29 and 30 together (they are the same feature split across
+  two tasks in feature_list.json).
+- Task 29: Distinguish Ast values from executable script/function references
+  so quoted code is never auto-run.
+- Task 30: Preserve function refs like #m.foo and script refs like @m.s1
+  as dedicated AST and Value forms.
+- Added two new QAST node kinds to src/qast/types.ts:
+  * QAST_KIND.FREF ("fref") — literal function reference AST node
+  * QAST_KIND.SCRIPT_REF ("script_ref") — literal script reference AST node
+- Added QFRef and QScriptRef interface definitions with `name` attribute
+  (module-qualified string, e.g. "Game.greet")
+- Added isFRef() and isScriptRef() type guards
+- Added makeQFRef() and makeQScriptRef() constructor helpers
+- Updated escapeToAst() in src/eval/index.ts to emit QFRef for VFunctionRef
+  values and QScriptRef for VScriptRef values — replacing the previous QCODE
+  form (#m.foo / @m.s1 as code text)
+- Key insight: these dedicated AST forms make it clear that function/script
+  references inside quotes are inert data (never executable), distinguishing
+  them from QCode nodes (Rhai code text evaluated by evalCode)
+- Added 12 new tests in src/eval/index.test.ts:
+  * Unquote of function_ref → QFRef (dedicated form, not QCODE)
+  * Unquote of script_ref → QScriptRef (dedicated form, not QCODE)
+  * QFRef kind='fref' and name attr verification
+  * QScriptRef kind='script_ref' and name attr verification
+  * QFRef/QScriptRef not QCODE (dedicated form verification)
+  * Compiler origin propagation
+  * Source span preservation
+  * Empty children
+  * Correct ID assignment
+- Updated 2 existing tests (previously expected QCODE, now expect dedicated form)
+
+Verification recorded in this session
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run check -> passed (805 tests, 0 lint errors, 0 format errors)
+- Tasks 29 and 30 marked as passing in feature_list.json
+
+Completion status
+- 30/200 tasks passing (tasks 1-30)
+
+Current worktree notes
+- Commit 957a4f1: Tasks 29/30: dedicated QFRef and QScriptRef AST node forms
+- Clean git state after commit
+- Next task to implement: Task 31 (index 30)
+
+Key architectural decisions
+- QFRef and QScriptRef use `name` attribute (not `text`) to carry the
+  module-qualified name — this is a deliberate distinction from QCode
+  (which uses `text` for Rhai code strings)
+- The name format is "module.function" / "module.script" (no leading # or @)
+  — the prefix is implied by the node kind, not part of the stored name
+- Both nodes carry compiler origin and are frozen/immutable like all QAST nodes
