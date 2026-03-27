@@ -3905,3 +3905,43 @@ Files changed:
 Verification:
 - npm run check: 1632 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 14)
+================================================
+
+Implemented Task 86: executeScript — the ONE runtime wrapper for pc-compatible
+script execution.
+
+Key insight: The evaluator already had all the pc-compatible node handlers
+(text, input, call, goto, return, end) implemented via evalSeq. Task 86
+required creating executeScript() as the unified runtime entry point that:
+1. Takes compileEnv (with registered scripts)
+2. Looks up the target script by name
+3. Sets up RUNTIME phase context with RUNTIME_CAPABILITIES
+4. Calls evalSeq(bodyChildren, runtimeCtx) for pc-compatible sequential execution
+5. Returns { value, ctx } to the host
+
+Per goal.txt §25.3: "pc始终指向下一条待执行指令" — evalSeq provides this
+by iterating nodes in sequence, committing side effects, then advancing.
+
+Tests added (9 total):
+- Empty body → null
+- TEXT → vString
+- Sequential statements → last value (pc advances)
+- CALL to nested script → nested value
+- RETURN → signal with value
+- END → end signal
+- GOTO → end signal
+- INPUT → evaluates children
+- Unknown script → throws
+
+Completion status: 87/203 tasks passing (task 86 completed)
+
+Files changed:
+- src/eval/index.ts: +67 lines (executeScript function)
+- src/eval/index.test.ts: +236 lines (9 tests)
+- feature_list.json: Task 86 marked as true
+
+Verification:
+- npm run check: 1641 tests, 0 lint errors, 0 format errors
+- npm run build: clean
