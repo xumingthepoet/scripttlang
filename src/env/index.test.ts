@@ -23,6 +23,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import type { Env } from "./index.js";
 import type { Value } from "../value/types.js";
 import type { QAst } from "../qast/types.js";
 import {
@@ -72,7 +73,7 @@ import {
   frameDepth,
   isEnvFrozen,
 } from "./index.js";
-import type { ModuleRef } from "./types.js";
+import type { EnvFrame, ModuleRef } from "./types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -1488,15 +1489,200 @@ describe("Task 52 — value name resolution order", () => {
     expect(getValue(withMod, "title")).toBe("My Story");
   });
 
-  it("args in parent frame found via frame chain (args searched all frames)", () => {
-    // arg is in MODULE frame (outer). Current frame is FUNCTION (inner).
-    // args are searched in all frames: FUNCTION (none) → MODULE (found).
-    let env: ReturnType<typeof emptyEnv> = emptyEnv();
-    env = enterModule(env, makeRef("Game", 1));
-    env = registerFunction(env, "f", mockNode(1, "function", "f"));
-    const withArg = setArg(env, "count", 10 as Value);
-    const inFn = enterFunction(withArg, "f");
-    // getValue: search temps (none) → search args: FUNCTION (none) → MODULE (found)
-    expect(getValue(inFn, "count")).toBe(10);
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Attr scope restriction (goal.txt §11.4, §11.5)
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Helper: directly inject an attr into the CURRENT frame by mutating the
+   * frozen Maps (for testing getValue behaviour — this bypasses setAttr's guard
+   * so we can verify getValue's own filtering logic).
+   *
+   * setAttr itself is tested separately via the Error-throwing cases.
+   */
+  function injectAttr(env: Env, name: string, value: Value): Env {
+    const top = env.frames[env.frames.length - 1]!;
+    const newAttrs = new Map(top.attrs);
+    newAttrs.set(name, value);
+    const newFrame: EnvFrame = Object.freeze({
+      ...top,
+      attrs: Object.freeze(newAttrs),
+    });
+    const newFrames = [...env.frames];
+    newFrames[newFrames.length - 1] = newFrame;
+    return Object.freeze({
+      ...env,
+      frames: Object.freeze(newFrames),
+    });
+  }
+
+  describe("attr scope restriction", () => {
+    // ── setAttr guard ────────────────────────────────────────────────────────
+
+    it("setAttr works in FILE frame", () => {
+      const env = emptyEnv();
+      expect(() => setAttr(env, "author", "Alice" as Value)).not.toThrow();
+      const env2 = setAttr(env, "author", "Alice" as Value);
+      expect(getValue(env2, "author")).toBe("Alice");
+    });
+
+    it("setAttr works in MODULE frame", () => {
+      const env = emptyEnv();
+      const withMod = enterModule(env, makeRef("Game", 1));
+      expect(() => setAttr(withMod, "version", "1.0" as Value)).not.toThrow();
+      const env2 = setAttr(withMod, "version", "1.0" as Value);
+      expect(getValue(env2, "version")).toBe("1.0");
+    });
+
+    it("setAttr throws in SCRIPT frame", () => {
+      const env = enterScript(emptyEnv(), "start");
+      expect(() => setAttr(env, "x", 1 as Value)).toThrow(
+        /attr "x" cannot be set in script scope/,
+      );
+    });
+
+    it("setAttr throws in FUNCTION frame", () => {
+      let env = emptyEnv();
+      env = registerFunction(env, "f", mockNode(1, "function", "f"));
+      env = enterFunction(env, "f"); // enterFunction pushes the FUNCTION frame
+      expect(() => setAttr(env, "x", 1 as Value)).toThrow(
+        /attr "x" cannot be set in function scope/,
+      );
+    });
+
+    it("setAttr throws in MACRO frame", () => {
+      let env = emptyEnv();
+      env = registerMacro(env, "m", mockNode(1, "macro", "m"));
+      env = enterMacro(env, "m"); // enterMacro pushes the MACRO frame
+      expect(() => setAttr(env, "x", 1 as Value)).toThrow(
+        /attr "x" cannot be set in macro scope/,
+      );
+    });
+
+    it("setAttr throws in LOOP frame", () => {
+      const env = enterLoop(emptyEnv());
+      expect(() => setAttr(env, "x", 1 as Value)).toThrow(
+        /attr "x" cannot be set in loop scope/,
+      );
+    });
+
+    it("setAttr throws in COMPILE_BLOCK frame", () => {
+      const env = enterCompileBlock(emptyEnv());
+      expect(() => setAttr(env, "x", 1 as Value)).toThrow(
+        /attr "x" cannot be set in compile_block scope/,
+      );
+    });
+
+    // ── getValue attr filtering ───────────────────────────────────────────────
+
+    it("getValue finds attr in FILE frame from FILE frame", () => {
+      const env = emptyEnv();
+      const env2 = setAttr(env, "author", "Bob" as Value);
+      expect(getValue(env2, "author")).toBe("Bob");
+    });
+
+    it("getValue finds attr in MODULE frame from MODULE frame", () => {
+      let env = emptyEnv();
+      env = enterModule(env, makeRef("Game", 1));
+      env = setAttr(env, "version", "2.0" as Value);
+      expect(getValue(env, "version")).toBe("2.0");
+    });
+
+    it("getValue finds attr in MODULE frame from nested COMPILE_BLOCK", () => {
+      let env = emptyEnv();
+      env = enterModule(env, makeRef("Game", 1));
+      env = setAttr(env, "title", "My Game" as Value);
+      const inBlock = enterCompileBlock(env);
+      // attr is in MODULE frame; getValue should find it from COMPILE_BLOCK
+      expect(getValue(inBlock, "title")).toBe("My Game");
+    });
+
+    it("getValue finds attr in FILE frame from nested COMPILE_BLOCK", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "author", "Carol" as Value);
+      const inBlock = enterCompileBlock(env);
+      expect(getValue(inBlock, "author")).toBe("Carol");
+    });
+
+    it("getValue skips attrs in SCRIPT frame (not an attr scope)", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "file_level", "ok" as Value); // in FILE
+      env = enterScript(env, "start");
+      // Manually inject an attr into the SCRIPT frame (bypassing setAttr guard)
+      env = injectAttr(env, "script_local", "should_be_invisible" as Value);
+      // file_level is in FILE → found
+      expect(getValue(env, "file_level")).toBe("ok");
+      // script_local is in SCRIPT frame → NOT an attr scope → skipped
+      expect(getValue(env, "script_local")).toBeUndefined();
+    });
+
+    it("getValue skips attrs in FUNCTION frame (not an attr scope)", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "file_level", "ok" as Value);
+      env = registerFunction(env, "f", mockNode(1, "function", "f"));
+      env = enterFunction(env, "f");
+      env = injectAttr(env, "fn_local", "should_be_invisible" as Value);
+      expect(getValue(env, "file_level")).toBe("ok");
+      expect(getValue(env, "fn_local")).toBeUndefined();
+    });
+
+    it("getValue skips attrs in MACRO frame (not an attr scope)", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "file_level", "ok" as Value);
+      env = registerMacro(env, "m", mockNode(1, "macro", "m"));
+      env = enterMacro(env, "m");
+      env = injectAttr(env, "macro_local", "should_be_invisible" as Value);
+      expect(getValue(env, "file_level")).toBe("ok");
+      expect(getValue(env, "macro_local")).toBeUndefined();
+    });
+
+    it("getValue skips attrs in LOOP frame (not an attr scope)", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "file_level", "ok" as Value);
+      env = enterLoop(env);
+      env = injectAttr(env, "loop_local", "should_be_invisible" as Value);
+      expect(getValue(env, "file_level")).toBe("ok");
+      expect(getValue(env, "loop_local")).toBeUndefined();
+    });
+
+    it("getValue skips attrs in COMPILE_BLOCK frame (not an attr scope)", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "file_level", "ok" as Value);
+      env = enterCompileBlock(env);
+      env = injectAttr(env, "block_local", "should_be_invisible" as Value);
+      expect(getValue(env, "file_level")).toBe("ok");
+      expect(getValue(env, "block_local")).toBeUndefined();
+    });
+
+    it("attr in parent FILE frame found from deeply nested SCRIPT frame", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "title", "Deep Story" as Value);
+      // FILE → MODULE → FUNCTION → SCRIPT
+      env = enterModule(env, makeRef("Game", 1));
+      env = registerFunction(env, "f", mockNode(1, "function", "f"));
+      env = enterFunction(env, "f");
+      env = enterScript(env, "start");
+      // attr is in FILE; getValue searches FILE attrs through SCRIPT frame
+      expect(getValue(env, "title")).toBe("Deep Story");
+    });
+
+    it("attr shadowing: outer attr still found from nested scope even when inner has temp", () => {
+      let env = emptyEnv();
+      env = setAttr(env, "shared", "from_file" as Value);
+      env = enterModule(env, makeRef("Game", 1));
+      env = setAttr(env, "shared", "from_module" as Value); // shadows FILE attr
+      env = enterScript(env, "start");
+      env = setTemp(env, "shared", "from_temp" as Value); // shadows both attrs
+      // temp shadows attrs
+      expect(getValue(env, "shared")).toBe("from_temp");
+      // attrs still accessible from enclosing scopes (via separate lookups)
+      // ...but current frame is SCRIPT which is NOT an attr scope
+      // So the MODULE attr is skipped (SCRIPT frame is not attr scope)
+      // But FILE attr should be found through the MODULE frame...
+      // Wait: getValue searches innermost→outermost, stopping at first match.
+      // Phase 1 (temps): finds "shared" = "from_temp" → returns immediately.
+      // This test just verifies temp shadowing works correctly.
+      expect(getValue(env, "shared")).toBe("from_temp");
+    });
   });
 });

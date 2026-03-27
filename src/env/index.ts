@@ -79,12 +79,22 @@ export function currentFrame(env: Env): EnvFrame {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * True when a frame type is a valid scope for attr storage / lookup.
+ * Per goal.txt §11.4 and §11.5: attrs are file/module-level compile attributes.
+ * They must NOT appear in script, function, macro, loop, or compile_block scopes.
+ */
+function isAttrScope(frameType: FrameType): boolean {
+  return frameType === FRAME_TYPE.FILE || frameType === FRAME_TYPE.MODULE;
+}
+
+/**
  * Look up a value (temp / args / attr / var) by searching from the innermost
  * frame outward, applying the required resolution order per goal.txt §12.2:
  *
  *   1. temps  (innermost frame → outermost frame)
  *   2. args   (innermost frame → outermost frame)
- *   3. attrs  (innermost frame → outermost frame)
+ *   3. attrs  (innermost FILE/MODULE frame → outermost; not searched in
+ *              SCRIPT/FUNCTION/MACRO/LOOP/COMPILE_BLOCK frames)
  *   4. vars   (current module frame only; FILE frame when no module is active)
  *
  * Returns undefined if the name is not bound in any visible namespace.
@@ -92,6 +102,9 @@ export function currentFrame(env: Env): EnvFrame {
  * This ordering means that a temp shadows an arg, an arg shadows an attr,
  * and an attr shadows a var — even across frame boundaries.
  * vars are only looked up from the current module (or FILE if no module is set).
+ *
+ * Per goal.txt §11.4 and §11.5: attr is restricted to file/module scopes.
+ * getValue enforces this by skipping attrs in non-FILE/MODULE frames.
  */
 export function getValue(env: Env, name: string): Value | undefined {
   // Phase 1: search temps in all frames, innermost → outermost
@@ -110,10 +123,10 @@ export function getValue(env: Env, name: string): Value | undefined {
     }
   }
 
-  // Phase 3: search attrs in all frames, innermost → outermost
+  // Phase 3: search attrs ONLY in FILE and MODULE frames
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (frame.attrs.has(name)) {
+    if (isAttrScope(frame.frameType) && frame.attrs.has(name)) {
       return frame.attrs.get(name);
     }
   }
@@ -186,9 +199,18 @@ export function setArg(env: Env, name: string, value: Value): Env {
  * Set an attr binding in the CURRENT (innermost) frame.
  * attrs represent compile-time attributes; they shadow vars but are shadowed
  * by args and temps.
+ *
+ * Per goal.txt §11.4 and §11.5: attrs are restricted to file and module scopes.
+ * This function throws if called in a SCRIPT, FUNCTION, MACRO, LOOP, or
+ * COMPILE_BLOCK frame.
  */
 export function setAttr(env: Env, name: string, value: Value): Env {
   const top = currentFrame(env);
+  if (!isAttrScope(top.frameType)) {
+    throw new Error(
+      `[env] attr "${name}" cannot be set in ${top.frameType} scope; attrs are only valid in file or module scopes`,
+    );
+  }
   const newAttrs = new Map(top.attrs);
   newAttrs.set(name, value);
   const newFrame: EnvFrame = Object.freeze({
