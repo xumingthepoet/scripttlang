@@ -874,3 +874,82 @@ Current worktree notes
 - All uncommitted changes from previous session have been fixed and verified
 - Next task to implement: Task 14 (index 13): "QAST structural validation
   rejects runtime-only nodes at file top level"
+
+═══════════════════════════════════════════════════════════════
+Session 15 (2026-03-27) — Complete Task 14: file-top runtime-only node rejection
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Completed Task 14 (index 13): "QAST structural validation rejects runtime-only
+  nodes at file top level" (goal.txt §7.1, §9.1).
+- The core validation logic was already in place: FILE_TOP_ITEMS (the union of
+  §9.2 module children and §9.3 compile-block items) already excludes runtime-only
+  nodes (text, input, call, goto, return, end).
+- Fixed a latent bug causing duplicate validation errors: the FILE case in walk()
+  called validateFileTopItems() AND then called walk(topItems), which triggered
+  the COMPILE_BLOCK case that called validateCompileBlockItems() on the SAME
+  children → 2× error count. Fix: replace walk(topItems) with recurseChild()
+  helper that manually recurses into container children without triggering
+  COMPILE_BLOCK validation.
+- Fixed another latent bug: pipeline/index.ts catch blocks used
+  err instanceof Error ? err : new Error(String(err)) wrapping. When lowerFile
+  throws a plain { message, span } object, String(err) = "[object Object]"
+  and diagFromError returned message: "[object Object]". Fix: pass raw err
+  directly to diagFromError, which already handles plain { span } objects.
+
+Changes made
+- src/validate/index.ts:
+  - FILE case: replaced walk(topItems) with for-of recurseChild() loop
+  - Added recurseChild(child, errors) helper: manually recurses into container
+    children (MODULE, SCRIPT, FUNCTION, MACRO, IF, WHILE, FOR_EACH, INPUT)
+    without triggering COMPILE_BLOCK case. Leaf nodes hit default: break.
+- src/pipeline/index.ts:
+  - All 5 diagFromError call sites: replaced wrapping pattern with direct
+    diagFromError(err, "error") call.
+- src/validate/index.test.ts: Added 11 new tests (new describe block at end):
+  - Negative: text/input/call/goto/return/end at file top → 1 error each
+  - Negative: multiple file-top violations → correct error count
+  - Negative: error includes source location
+  - Positive: module at file top compiles cleanly
+  - Positive: temp at file top compiles cleanly
+  - Positive: attr at file top compiles cleanly
+- src/pipeline/pipeline.test.ts: Added 10 new pipeline tests at end of file:
+  - Each runtime-only node (text/input/call/goto/return/end) at file top →
+    ≥1 error diagnostic with appropriate message
+  - Multiple runtime-only nodes → ≥1 error (lowerFile stop-on-first is OK)
+  - Error includes line number
+  - Same nodes inside script inside module → 0 errors (positive control)
+- feature_list.json: Marked Task 14 as passing
+
+Verification recorded in this session
+- 2026-03-27: npm run build → passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run lint → 0 errors
+- 2026-03-27: npm run format → all files use Prettier style
+- 2026-03-27: npm run test → 552 tests pass (was 545 before fixes)
+
+Completion status
+- 14/200 tasks passing (tasks 1-14: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations,
+  file-top attr visibility, file-top temp isolation, mixed module bodies,
+  file-top runtime-only node rejection)
+
+Current worktree notes
+- Clean git state after commit 460017b
+- No uncommitted changes
+- Next task to implement: Task 15 (index 14): "Implement if/while/for_each
+  with compile block bodies in the canonical evaluator core"
+
+Key architectural decisions made during this session
+- FILE case in walk() must NOT call walk(topItems) since that would double-
+  validate the file's compile block children: FILE_TOP_ITEMS check + COMPILE_BLOCK
+  case validateCompileBlockItems. Solution: recurseChild() helper that walks
+  container children directly without going through COMPILE_BLOCK dispatch.
+- Pipeline diagFromError handles both Error instances and plain { message, span }
+  objects. Wrapping plain objects in new Error(String(err)) destroys the original
+  err.message and produces "[object Object]". Pass err directly instead.
+- The lowerFile stage already rejects runtime-only nodes at file top level with
+  a clear error message. The validateQast pass adds a second line of defense.
+  Pipeline tests verify diagnostics from the lowerFile error (since lowerFile
+  throws before validation runs for the first bad node).
