@@ -384,7 +384,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies keep Rhai-derived code fragments opaque as CodeChunk leaves instead of lowering them into a second internal AST."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",

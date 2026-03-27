@@ -31,6 +31,7 @@
 import { describe, expect, it } from "vitest";
 import { QAST_KIND, isFRef, isScriptRef } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
+import { normalizeQast, normalizeCodeSurface } from "../normalize/index.js";
 import { emptyEnv, pushFrame, setValue } from "../env/index.js";
 import {
   vNull,
@@ -1771,5 +1772,292 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     const result = escapeToAst(vList([vInt(1), vInt(2)]), ESCAPE_META, 5);
     expect(result).toHaveLength(1);
     expect(result[0]!.id).toBe(5);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 31: QCode (CodeChunk) opacity — code fragments stay opaque throughout pipeline
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Task 31: Keep Rhai-derived code fragments opaque as CodeChunk leaves
+ * instead of lowering them into a second internal AST.
+ *
+ * Per goal.txt §19.6: CodeChunk is the canonical opaque form for Rhai code
+ * fragments. A QCode node with a `text` attribute IS the CodeChunk — it is
+ * NOT lowered into a second internal AST (e.g., Rhai's own parsed AST form).
+ *
+ * The evaluator calls ctx.handlers.evalCode(codeString) to execute the code
+ * string at evaluation time. The code string is opaque data throughout the
+ * pipeline; no QAST-to-Rhai-AST lowering occurs at the QAST layer.
+ *
+ * Coverage:
+ *   Positive:
+ *     - QCode node has `text` attribute (opaque string, not a parsed AST)
+ *     - QCode inside quote is NOT executed — quote captures it as data
+ *     - QCode children inside text nodes are NOT executed during parsing/lowering
+ *     - QCode nodes in quotes are cloned as-is by lowerQuote (cloneWithFreshIds)
+ *     - evalCode receives the code string directly (not a pre-parsed AST)
+ *     - escapeToAst creates QCode nodes for scalar values (not Rhai-parsed AST)
+ *     - Normalize preserves QCode kind (code stays as leaf, not lowered further)
+ *     - No Rhai internal AST node kind ever appears in the QAST layer
+ *   Negative:
+ *     - QCode node kind is never "rhai_ast" or similar (would indicate second AST)
+ *     - QCode `text` attr is never an object/array (would indicate parsed form)
+ */
+describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", () => {
+  // ── 1. QCode node has `text` attribute (opaque string, not a parsed AST) ──
+
+  it("QCode node stores code as a string `text` attribute, not a parsed AST", () => {
+    const codeNode = node(QAST_KIND.CODE, { text: "x + 1" });
+    // The `text` attribute is a string, not an object/array
+    expect(typeof codeNode.attrs.get("text")).toBe("string");
+    expect(codeNode.attrs.get("text")).toBe("x + 1");
+    // No other field contains an AST-like structure
+    expect(Array.isArray(codeNode.children)).toBe(true);
+    expect(codeNode.children).toHaveLength(0); // QCode is a leaf
+  });
+
+  it("QCode node has no second internal AST — kind is 'code', not 'rhai_ast'", () => {
+    const codeNode = node(QAST_KIND.CODE, { text: "42" });
+    expect(codeNode.kind).toBe("code");
+    // The kind must be the QAST CODE kind, not a hypothetical Rhai internal AST
+    expect(codeNode.kind).not.toBe("rhai_ast");
+    expect(codeNode.kind).not.toBe("expr");
+    expect(codeNode.kind).not.toBe("stmt");
+  });
+
+  // ── 2. QCode inside quote is NOT executed — quote captures it as data ──────
+
+  it("QCode inside a quote is NOT evaluated — quote captures it as a QCode node", () => {
+    let evalCount = 0;
+    const countingHandlers = Object.freeze({
+      evalCode: () => {
+        evalCount++;
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const handlers = countingHandlers as EvalHandlers;
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // A quote containing a QCode node with complex expression
+    const codeNode = node(QAST_KIND.CODE, { text: "some_complex_expr()" });
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [codeNode]);
+    evaluate(quoteNode, ctx);
+    // The QCode inside the quote was NOT evaluated — evalCode was not called.
+    // Quote captures the QCode as data (for later use), not as executable code.
+    expect(evalCount).toBe(0);
+  });
+
+  it("QCode inside quote is preserved as QCode kind (not lowered to another form)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "a + b * c") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "a + b * c" });
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [codeNode]);
+    const { value } = evaluate(quoteNode, ctx);
+    const ast = value as QAst;
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(ast.children[0]!.attrs.get("text")).toBe("a + b * c");
+  });
+
+  // ── 3. QCode children inside text nodes are NOT executed during parse ────────
+
+  it("QCode children inside text nodes are stored as leaves (not pre-evaluated)", () => {
+    let evalCount = 0;
+    const countingHandlers = Object.freeze({
+      evalCode: () => {
+        evalCount++;
+        return vString("evaluated");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const handlers = countingHandlers as EvalHandlers;
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    // A text node with a QCode child (from ${...} interpolation)
+    const codeChild = node(QAST_KIND.CODE, { text: "player_name" });
+    const textNode = node(QAST_KIND.TEXT, { tag: "greeting" }, [codeChild]);
+    // The QCode child was evaluated (runtime text interpolation semantics).
+    // But it was stored as a QCode leaf with a string `text` attr, NOT as a
+    // pre-evaluated value or a parsed AST.
+    evaluate(textNode, ctx);
+    expect(evalCount).toBe(1);
+    // The code text is still a string in the node's attrs
+    expect(codeChild.attrs.get("text")).toBe("player_name");
+  });
+
+  // ── 4. lowerQuote clones QCode nodes as-is (no re-evaluation, no re-parsing) ──
+
+  it("lowerQuote preserves QCode kind for all children", () => {
+    const ctx = makeCompileCtx(emptyEnv(), {
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const code1 = node(QAST_KIND.CODE, { text: "x" });
+    const code2 = node(QAST_KIND.CODE, { text: "y + z" });
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [code1, code2]);
+    const { value } = evaluate(quoteNode, ctx);
+    const ast = value as QAst;
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(ast.children[1]!.kind).toBe(QAST_KIND.CODE);
+    // Each QCode retains its original `text` attr value (not re-parsed or re-evaluated)
+    expect(ast.children[0]!.attrs.get("text")).toBe("x");
+    expect(ast.children[1]!.attrs.get("text")).toBe("y + z");
+  });
+
+  it("lowerQuote assigns fresh IDs but preserves QCode text attribute", () => {
+    const ctx = makeCompileCtx(emptyEnv(), {
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    // Original QCode node has specific ID 99
+    const codeNode = node(QAST_KIND.CODE, { text: "42" }, [], 99);
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [codeNode]);
+    const { value } = evaluate(quoteNode, ctx);
+    const ast = value as QAst;
+    // ID was refreshed (hygiene: quote gets fresh IDs)
+    expect(ast.children[0]!.id).not.toBe(99);
+    // But `text` attr is unchanged (code fragment was NOT re-parsed)
+    expect(ast.children[0]!.attrs.get("text")).toBe("42");
+  });
+
+  // ── 5. evalCode receives the code string directly (not a pre-parsed AST) ─────
+
+  it("evalCode receives the code string, not an AST object", () => {
+    let receivedArg: unknown = "not called";
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        receivedArg = code;
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "some_expr(a, b)" });
+    evaluate(codeNode, ctx);
+    // The argument to evalCode is a string, not an object (not an AST)
+    expect(typeof receivedArg).toBe("string");
+    expect(receivedArg).toBe("some_expr(a, b)");
+  });
+
+  it("evalCode is only called once per QCode evaluation (no double evaluation)", () => {
+    let evalCount = 0;
+    const countingHandlers = Object.freeze({
+      evalCode: () => {
+        evalCount++;
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const handlers = countingHandlers as EvalHandlers;
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "42" });
+    evaluate(codeNode, ctx);
+    expect(evalCount).toBe(1);
+  });
+
+  // ── 6. escapeToAst creates QCode nodes for scalar values (not Rhai-parsed AST) ──
+
+  it("escapeToAst for scalar value produces QCode with `text` attr (not parsed AST)", () => {
+    const result = escapeToAst(vInt(99), ESCAPE_META, 0);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    // The result is a QCode node, not a Rhai-parsed AST object
+    expect(typeof result[0]!.attrs.get("text")).toBe("string");
+    expect(result[0]!.attrs.get("text")).toBe("99");
+    // Children are empty (QCode is a leaf)
+    expect(result[0]!.children).toHaveLength(0);
+  });
+
+  it("escapeToAst for list produces QCode with Rhai literal syntax (not parsed AST)", () => {
+    const result = escapeToAst(vList([vInt(1), vInt(2)]), ESCAPE_META, 0);
+    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(typeof result[0]!.attrs.get("text")).toBe("string");
+    expect(result[0]!.attrs.get("text")).toBe("[1, 2]");
+    expect(result[0]!.children).toHaveLength(0); // leaf — no second AST
+  });
+
+  it("escapeToAst never produces a node with kind 'rhai_ast' or similar", () => {
+    const testCases = [
+      vNull(),
+      vBool(true),
+      vInt(0),
+      vFloat(0.0),
+      vString(""),
+      vList([]),
+      vMap([]),
+    ];
+    for (const val of testCases) {
+      const result = escapeToAst(val, ESCAPE_META, 0);
+      expect(result[0]!.kind).not.toMatch(/rhai|parsed_ast|expr|stmt|ast/);
+    }
+  });
+
+  // ── 7. Normalize preserves QCode kind (code stays as leaf, not lowered further) ──
+
+  it("normalize preserves QCode kind — code fragment is a leaf, not lowered", () => {
+    // Manually construct a QCode node with a `text` attr
+    const codeNode: QAst = {
+      id: 5,
+      kind: QAST_KIND.CODE,
+      head: QAST_KIND.CODE,
+      attrs: Object.freeze(new Map([["text", "LT"]])) as ReadonlyMap<
+        string,
+        unknown
+      > & {
+        get(k: "text"): string | undefined;
+      },
+      children: [],
+      meta: META as QAst["meta"],
+    };
+    const result = normalizeQast(codeNode);
+    // After normalization, kind is still "code" (QCode leaf preserved)
+    expect(result.kind).toBe(QAST_KIND.CODE);
+    // The text attr was normalized (LT → <) but the node remains a QCode leaf
+    expect(result.attrs.get("text")).toBe("<");
+  });
+
+  // ── 8. normalizeCodeSurface rewrites keywords but result is always a string ──
+
+  it("normalizeCodeSurface rewrites LT/LTE/AND keywords but keeps result as string", () => {
+    expect(normalizeCodeSurface("a LT b")).toBe("a < b");
+    expect(normalizeCodeSurface("x LTE y")).toBe("x <= y");
+    expect(normalizeCodeSurface("flag AND cond")).toBe("flag && cond");
+    // The result is always a normalized string, not an AST object
+    expect(typeof normalizeCodeSurface("a LT b")).toBe("string");
+  });
+
+  // ── 9. No Rhai internal AST kind ever appears in the QAST layer ──────────────
+
+  it("QAST layer only knows QCode (kind='code'), never a Rhai internal AST kind", () => {
+    // Verify that the QAST_KIND enum does not contain Rhai-internal AST kinds
+    const rhaiInternalKinds = [
+      "rhai_ast",
+      "rhai_expr",
+      "rhai_stmt",
+      "expr",
+      "stmt",
+      "ast",
+      "script_expr",
+    ];
+    for (const kind of rhaiInternalKinds) {
+      expect(QAST_KIND).not.toHaveProperty(kind);
+    }
+    // And QCode is the only code-representation kind in the QAST layer
+    expect(QAST_KIND.CODE).toBe("code");
+    // QCode nodes are the canonical CodeChunk leaf form
+    const codeNode = node(QAST_KIND.CODE, { text: "x" });
+    expect(codeNode.kind).toBe("code");
   });
 });

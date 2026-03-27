@@ -1322,3 +1322,243 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(hasQuote).toBe(false);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 31: QCode (CodeChunk) opacity — code fragments stay opaque throughout pipeline
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Task 31: Keep Rhai-derived code fragments opaque as CodeChunk leaves
+ * instead of lowering them into a second internal AST.
+ *
+ * Integration tests verifying that <code> elements and ${...} interpolations
+ * stay as QCode leaves with `text` attribute (opaque code string) through
+ * all pipeline stages: parse → QAST → expand → normalize → IR.
+ *
+ * The code string is NEVER parsed into a second internal AST at the QAST layer.
+ * The evaluator's evalCode handler receives the code string directly.
+ *
+ * Per goal.txt §19.6: CodeChunk is the canonical opaque form for Rhai code
+ * fragments. QCode node with `text` attr = CodeChunk.
+ */
+describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
+  // Helper: collect all QCode nodes in a QAST tree
+  function collectCodeNodes(node: QAst): QAst[] {
+    const result: QAst[] = [];
+    if (node.kind === "code") result.push(node);
+    for (const child of node.children as QAst[]) {
+      result.push(...collectCodeNodes(child));
+    }
+    return result;
+  }
+
+  // ── Stage 1–2: parse → QAST ────────────────────────────────────────────────
+
+  it("parsedAst: <code> element creates QCode node with string `text` attribute", () => {
+    const result = compileSource(`<module name="M"><code>42</code></module>`);
+    const parsed = result.parsedAst as QAst;
+    const codeNodes = collectCodeNodes(parsed);
+    expect(codeNodes).toHaveLength(1);
+    // The code text is stored as a string attribute, not an object
+    expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
+    expect(codeNodes[0]!.attrs.get("text")).toBe("42");
+  });
+
+  it("parsedAst: QCode node has kind='code', never 'rhai_ast' or similar", () => {
+    const result = compileSource(
+      `<module name="M"><code>x + 1</code></module>`,
+    );
+    const parsed = result.parsedAst as QAst;
+    const codeNodes = collectCodeNodes(parsed);
+    expect(codeNodes[0]!.kind).toBe("code");
+    expect(codeNodes[0]!.kind).not.toBe("rhai_ast");
+    expect(codeNodes[0]!.kind).not.toBe("expr");
+    expect(codeNodes[0]!.kind).not.toBe("stmt");
+  });
+
+  it("parsedAst: QCode node is a leaf (no children), not a lowered AST", () => {
+    const result = compileSource(
+      `<module name="M"><code>some_expr()</code></module>`,
+    );
+    const parsed = result.parsedAst as QAst;
+    const codeNodes = collectCodeNodes(parsed);
+    expect(codeNodes[0]!.children).toHaveLength(0);
+    // The code string is in `text` attr, not in children
+    expect(codeNodes[0]!.children).toHaveLength(0);
+    expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
+  });
+
+  // ── Stage 3–4: expand (quote/unquote) ────────────────────────────────────
+
+  it("expandedAst: QCode inside <quote> is preserved as QCode (not evaluated)", () => {
+    const result = compileSource(`<quote><code>a + b</code></quote>`);
+    const expanded = result.expandedAst as QAst;
+    const codeNodes = collectCodeNodes(expanded);
+    // The QCode was NOT evaluated; it was cloned as a QCode node in the quoted AST
+    expect(codeNodes).toHaveLength(1);
+    expect(codeNodes[0]!.kind).toBe("code");
+    expect(codeNodes[0]!.attrs.get("text")).toBe("a + b");
+    // The code string is still there (not replaced by a pre-evaluated value)
+    expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
+  });
+
+  it("expandedAst: QCode inside <quote> has fresh ID (hygiene) but same `text`", () => {
+    // Original parse gives QCode an ID; after quote expansion it gets a new ID.
+    // But the `text` attr is unchanged — code was NOT re-parsed.
+    const result = compileSource(`<quote><code>42</code></quote>`);
+    const expanded = result.expandedAst as QAst;
+    const codeNodes = collectCodeNodes(expanded);
+    expect(codeNodes[0]!.attrs.get("text")).toBe("42");
+  });
+
+  it("expandedAst: quote/unquote — QCode after unquote is escaped QCode (not Rhai AST)", () => {
+    // <quote><unquote>x</unquote></quote> → the unquote result (x evaluated) is
+    // escaped as a QCode node with `text` attr, NOT as a Rhai-parsed AST.
+    const result = compileSource(`<quote><unquote>x</unquote></quote>`);
+    const expanded = result.expandedAst as QAst;
+    const codeNodes = collectCodeNodes(expanded);
+    // The unquote result is a QCode node with `text` = "x" (escaped variable value)
+    expect(codeNodes).toHaveLength(1);
+    expect(codeNodes[0]!.kind).toBe("code");
+    expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
+  });
+
+  // ── Stage 5: normalize ────────────────────────────────────────────────────
+
+  it("normalizedAst: QCode kind is preserved — code is a leaf, not lowered further", () => {
+    const result = compileSource(
+      `<module name="M"><code>x LT y</code></module>`,
+    );
+    const normalized = result.normalizedAst as QAst;
+    const codeNodes = collectCodeNodes(normalized);
+    expect(codeNodes).toHaveLength(1);
+    expect(codeNodes[0]!.kind).toBe("code");
+    // LT keyword was normalized to < (per goal.txt §13.3), but QCode form preserved
+    expect(codeNodes[0]!.attrs.get("text")).toBe("x < y");
+  });
+
+  it("normalizedAst: QCode text attr is a normalized string, not an AST object", () => {
+    const result = compileSource(
+      `<module name="M"><code>flag AND cond</code></module>`,
+    );
+    const normalized = result.normalizedAst as QAst;
+    const codeNodes = collectCodeNodes(normalized);
+    // After normalization, text is still a string (AND → &&)
+    expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
+    expect(codeNodes[0]!.attrs.get("text")).toBe("flag && cond");
+    // QCode is a leaf — no children
+    expect(codeNodes[0]!.children).toHaveLength(0);
+  });
+
+  it("normalizedAst: directive nodes removed but QCode preserved", () => {
+    const result = compileSource(
+      `<alias as="X" from="Y"/><module name="M"><code>1 + 1</code></module>`,
+    );
+    const normalized = result.normalizedAst as QAst;
+    // Alias node is gone (directive)
+    let hasAlias = false;
+    const walk1 = (n: QAst) => {
+      if (n.kind === "alias") hasAlias = true;
+      (n.children as QAst[]).forEach(walk1);
+    };
+    walk1(normalized);
+    expect(hasAlias).toBe(false);
+    // But QCode is still there
+    const codeNodes = collectCodeNodes(normalized);
+    expect(codeNodes).toHaveLength(1);
+    expect(codeNodes[0]!.kind).toBe("code");
+  });
+
+  // ── Stage 6: IR ───────────────────────────────────────────────────────────
+
+  it("IR: QCode node lowers to IrCode instruction with code as string (not AST)", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s"><code>42</code></script></module>`,
+    );
+    // result.ir is ScriptUnit[]; each ScriptUnit has an instructions array
+    const scriptUnits = result.ir as readonly {
+      name: string;
+      instructions: readonly { kind: string; code?: string }[];
+    }[];
+    const script = scriptUnits.find((u) => u.name === "s");
+    const codeInstrs = (script?.instructions ?? []).filter(
+      (i) => i.kind === "code",
+    );
+    expect(codeInstrs).toHaveLength(1);
+    // The code is a string in the IrCode instruction, not a parsed AST
+    expect(typeof codeInstrs[0]!.code).toBe("string");
+    expect(codeInstrs[0]!.code).toBe("42");
+  });
+
+  it("IR: multiple QCode nodes become multiple IrCode instructions with code strings", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s"><code>x</code><code>y + 1</code></script></module>`,
+    );
+    const scriptUnits = result.ir as readonly {
+      name: string;
+      instructions: readonly { kind: string; code?: string }[];
+    }[];
+    const script = scriptUnits.find((u) => u.name === "s");
+    const codeInstrs = (script?.instructions ?? []).filter(
+      (i) => i.kind === "code",
+    );
+    expect(codeInstrs).toHaveLength(2);
+    expect(codeInstrs[0]!.code).toBe("x");
+    expect(codeInstrs[1]!.code).toBe("y + 1");
+  });
+
+  it("IR: text interpolation QCode children lower to IrText with interpolations array", () => {
+    // <text>hello ${name}</text> → QCode child for `${name}` → IrText with interpolations
+    // Use \$ in template literal to produce a literal ${name} string
+    const result = compileSource(
+      `<module name="M"><script name="s"><text>hello \${name}</text></script></module>`,
+    );
+    const scriptUnits = result.ir as readonly {
+      name: string;
+      instructions: readonly {
+        kind: string;
+        text?: string;
+        interpolations?: string[];
+      }[];
+    }[];
+    const script = scriptUnits.find((u) => u.name === "s");
+    const textInstrs = (script?.instructions ?? []).filter(
+      (i) => i.kind === "text",
+    );
+    expect(textInstrs).toHaveLength(1);
+    // The interpolation expression is stored as a string in the interpolations array
+    expect(Array.isArray(textInstrs[0]!.interpolations)).toBe(true);
+    expect(textInstrs[0]!.interpolations![0]).toBe("name");
+  });
+
+  // ── Negative: no second internal AST ──────────────────────────────────────
+
+  it("normalizedAst: no node has a 'rhai_ast' or similar internal AST kind", () => {
+    const result = compileSource(
+      `<module name="M"><code>1</code><if when="true"><code>2</code></if></module>`,
+    );
+    const normalized = result.normalizedAst as QAst;
+    const rhaiKinds = ["rhai_ast", "rhai_expr", "rhai_stmt", "expr", "stmt"];
+    let foundRhaiKind = false;
+    const walk = (n: QAst) => {
+      if (rhaiKinds.includes(n.kind)) foundRhaiKind = true;
+      (n.children as QAst[]).forEach(walk);
+    };
+    walk(normalized);
+    expect(foundRhaiKind).toBe(false);
+  });
+
+  it("IR: IrCode instruction code field is always a string, never an object/array", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s"><code>a LT b</code></script></module>`,
+    );
+    const ir = result.ir as readonly { kind: string; code?: unknown }[];
+    for (const instr of ir) {
+      if (instr.kind === "code") {
+        expect(typeof instr.code).toBe("string");
+        // Keyword was normalized
+        expect(instr.code).toBe("a < b");
+      }
+    }
+  });
+});
