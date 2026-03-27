@@ -13,6 +13,7 @@ MINIMAX_API_KEY='sk-cp-aeAJDl7VGOCjblST-3fQYvCNi7tYA2tK_2akcvDRsYaQFjgHDLswqPzf8
 MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 MINIMAX_MODEL_NAME="MiniMax-M*"
 MINIMAX_RETRY_SLEEP_SECONDS=300
+MAX_RESUME_CHAIN_SECONDS=3600
 
 child_pid=""
 interrupted=0
@@ -38,7 +39,7 @@ Behavior:
   - Read docs/prompts/coding_prompt.md each round and send it as the only prompt.
   - Run 1000 rounds by default.
   - Before each LLM call, check MiniMax-M* quota pace and wait if usage is ahead of time progress.
-  - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
+  - After a successful round, recursively resume the Claude session while total elapsed time for that round chain stays under 1 hour.
   - If a round fails, log the error and continue directly to the next round.
 EOF
 }
@@ -163,6 +164,8 @@ format_duration() {
 print_claude_round_summary() {
   local output_file="$1"
   local metadata=""
+  local cache_creation_input_tokens=0
+  local cache_read_input_tokens=0
   local result_file=""
   local context_window=0
   local context_tokens=""
@@ -180,6 +183,8 @@ print_claude_round_summary() {
       and (.session_id | length) > 0
       and (.usage.input_tokens | type) == "number"
       and (.usage.output_tokens | type) == "number"
+      and ((.usage.cache_read_input_tokens // 0) | type) == "number"
+      and ((.usage.cache_creation_input_tokens // 0) | type) == "number"
       and (.modelUsage | type) == "object"
       and (.modelUsage | length) > 0
       and ((.modelUsage | to_entries[0].value.contextWindow) | type) == "number"
@@ -187,31 +192,43 @@ print_claude_round_summary() {
       .session_id,
       (.usage.input_tokens | tostring),
       (.usage.output_tokens | tostring),
+      ((.usage.cache_read_input_tokens // 0) | tostring),
+      ((.usage.cache_creation_input_tokens // 0) | tostring),
       ((.modelUsage | to_entries[0].value.contextWindow) | tostring)
     ] | @tsv
     else empty
     end
   ' "${output_file}"
   )"; then
-    IFS=$'\t' read -r session_id input_tokens output_tokens context_window <<< "${metadata}"
+    IFS=$'\t' read -r session_id input_tokens output_tokens cache_read_input_tokens cache_creation_input_tokens context_window <<< "${metadata}"
     context_tokens=$((input_tokens + output_tokens))
     CLAUDE_OUTPUT_VALID=1
     CLAUDE_CONTEXT_TOKENS="${context_tokens}"
     CLAUDE_REMAINING_CONTEXT_TOKENS="$((context_window - context_tokens))"
     CLAUDE_SESSION_ID="${session_id}"
     jq -r '.result' "${output_file}" > "${result_file}"
-    echo "--- output (last 5 lines) ---"
-    tail -5 "${result_file}" || true
-    echo "context tokens used: ${CLAUDE_CONTEXT_TOKENS}"
+    echo "--- output ---"
+    cat "${result_file}" || true
+    echo "input tokens: ${input_tokens}"
+    echo "output tokens: ${output_tokens}"
+    echo "cache read input tokens: ${cache_read_input_tokens}"
+    echo "cache creation input tokens: ${cache_creation_input_tokens}"
+    echo "token total (input + output): ${CLAUDE_CONTEXT_TOKENS}"
+    echo "context window: ${context_window}"
     echo "remaining context tokens: ${CLAUDE_REMAINING_CONTEXT_TOKENS}"
     echo "--------------------------------"
     rm -f "${result_file}"
     return 0
   fi
 
-  echo "--- output (last 5 lines) ---"
-  tail -5 "${output_file}" || true
-  echo "context tokens used: N/A"
+  echo "--- output ---"
+  cat "${output_file}" || true
+  echo "input tokens: N/A"
+  echo "output tokens: N/A"
+  echo "cache read input tokens: N/A"
+  echo "cache creation input tokens: N/A"
+  echo "token total (input + output): N/A"
+  echo "context window: N/A"
   echo "remaining context tokens: N/A"
   echo "--------------------------------"
   rm -f "${result_file}"
@@ -379,6 +396,7 @@ wait_for_minimax_quota_window() {
 
 for ((round = 1; round <= MAX_ROUNDS; round++)); do
   resume_count=0
+  round_chain_start_seconds=0
 
   if [[ "${interrupted}" -ne 0 ]]; then
     echo "Interrupted before round ${round}, exiting."
@@ -392,13 +410,15 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
     continue
   fi
 
+  round_chain_start_seconds="$(date +%s)"
   if ! run_claude_request "${prompt}" 1; then
     echo "resume triggered: no"
     echo "Round ${round} failed; continuing to next round."
     continue
   fi
 
-  if [[ "${CLAUDE_OUTPUT_VALID}" -ne 1 ]] || [[ -z "${CLAUDE_SESSION_ID}" ]] || [[ -z "${CLAUDE_REMAINING_CONTEXT_TOKENS}" ]] || (( CLAUDE_REMAINING_CONTEXT_TOKENS <= 50000 )); then
+  round_chain_elapsed_seconds="$(( $(date +%s) - round_chain_start_seconds ))"
+  if [[ "${CLAUDE_OUTPUT_VALID}" -ne 1 ]] || [[ -z "${CLAUDE_SESSION_ID}" ]] || (( round_chain_elapsed_seconds >= MAX_RESUME_CHAIN_SECONDS )); then
     echo "resume triggered: no"
     echo "Round ${round} finished."
     continue
@@ -406,9 +426,8 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
   echo "resume triggered: yes"
   resume_session_id="${CLAUDE_SESSION_ID}"
-  resume_remaining_context_tokens="${CLAUDE_REMAINING_CONTEXT_TOKENS}"
 
-  while (( resume_remaining_context_tokens > 50000 )); do
+  while (( round_chain_elapsed_seconds < MAX_RESUME_CHAIN_SECONDS )); do
     resume_count=$((resume_count + 1))
     echo "===== Resume ${resume_count} after round ${round} ====="
 
@@ -435,7 +454,7 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
     fi
 
     resume_session_id="${CLAUDE_SESSION_ID}"
-    resume_remaining_context_tokens="${CLAUDE_REMAINING_CONTEXT_TOKENS}"
+    round_chain_elapsed_seconds="$(( $(date +%s) - round_chain_start_seconds ))"
   done
 
   echo "Round ${round} finished."

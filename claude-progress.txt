@@ -3381,3 +3381,33 @@ Files changed this session
 - src/eval/index.ts: isValueBound import + 4 collision checks
 - src/eval/index.test.ts: 15 new namespace collision tests
 - feature_list.json: Task 63 marked as passing
+
+Session (2026-03-28, continued)
+================================================
+
+Task 64 completed: args/vars/funcs as separate code-lookup namespaces
+
+Implementation:
+- src/eval/index.test.ts: Added 3 harness functions (extractBareIdentifiers,
+  validateCodeIdentifiers, makeNamespaceAwareHandlers) + 26 new tests
+- feature_list.json: Task 64 marked as passing
+
+Key behavior:
+- evalCode handler validates bare identifiers against Env's value namespace
+  (args/temps/attrs/vars) and callable namespace (functions/macros/imports)
+- Throws descriptive error if name is used in wrong namespace (e.g., calling
+  a value as a function, or referencing a function as a bare value)
+- Undeclared bare references also throw errors
+
+Verification:
+- npm run check: 1496 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 65/202 tasks passing (task 64: args/vars/funcs namespace separation)
+
+Files changed:
+- src/eval/index.test.ts: +537 lines (3 harness helpers + 26 tests)
+- feature_list.json: Task 64 marked as true
+
+Commit: 4453d1b
+
