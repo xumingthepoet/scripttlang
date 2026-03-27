@@ -3097,3 +3097,39 @@ Files changed this session
 - feature_list.json: Task 55 marked as passing
 
 Commit: 318c70d - Implement Task 55: two-phase callable registration per goal.txt
+
+What was accomplished
+- Implemented Task 56: record alias/import/require/use directives in compile env
+
+Key changes:
+- src/env/index.ts: Added recordUse(env, moduleName) and getUsedModules(env).
+  These follow the same pattern as requireModule/getRequiredModules.  Used modules
+  are stored under "__used" in the frame's modules map.
+- src/eval/index.ts: Updated use handler to call recordUse(ctx.env, moduleName).
+  Previously the use handler was a no-op (returned null without updating env).
+  The __using__ macro invocation will be handled in a future expand phase task.
+- alias, import, require were already recording in env correctly.
+  Added tests confirming later items see updated env state.
+
+New tests (18 total):
+- src/env/index.test.ts: "use tracking" describe block (5 tests for recordUse,
+  getUsedModules, immutability, frame accumulation)
+- src/eval/index.test.ts: "eval — use directive" describe block (5 tests) +
+  "eval — directives accumulate in compile env for later items" describe block
+  (8 tests covering alias+require, require+use, use accumulation, etc.)
+
+Verification
+- 2026-03-27: npm run check -> passed (1329 tests, 0 lint errors, 0 format errors)
+- Task 56 (index 56) marked as passing in feature_list.json
+
+Completion status
+- 57/202 tasks passing (task 56: record alias/import/require/use directives)
+
+Files changed this session
+- src/env/index.ts: added recordUse, getUsedModules
+- src/env/index.test.ts: 5 new tests for use tracking
+- src/eval/index.ts: use handler now calls recordUse
+- src/eval/index.test.ts: 13 new tests for use and directive accumulation
+- feature_list.json: Task 56 marked as passing
+
+Commit: 2ed102f - Implement Task 56: record alias/import/require/use directives in compile env
