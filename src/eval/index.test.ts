@@ -8250,6 +8250,122 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     }
   });
 
+  it("RETURN from called script propagates the return signal and value through CALL", async () => {
+    // Per task 92: return unwinds the current script frame and resumes the caller
+    // with the correct continuation. The "continuation" for RETURN is: the caller
+    // does NOT resume (RETURN terminates the call chain). The return value must
+    // propagate through CALL so the host can observe it.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Callee: emits text, then returns 42.
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "callee-running" }),
+      node(QAST_KIND.RETURN, { code: "42" }),
+      node(QAST_KIND.TEXT, { text: "callee-after-return" }),
+    ]);
+    const calleeScript = node(QAST_KIND.SCRIPT, { name: "callee" }, [
+      calleeBody,
+    ]);
+
+    // Caller: emits text, calls callee, emits text (should NOT run after RETURN).
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "caller-before" }),
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.TEXT, { text: "caller-after-call" }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+
+    const { ctx: afterCallee } = await evaluate(calleeScript, compileCtx);
+    const { ctx: afterCaller } = await evaluate(callerScript, afterCallee);
+
+    const { value } = await executeScript(afterCaller.env, "caller", handlers);
+
+    // RETURN propagated through CALL: the signal is { type: "return", value: 42 }.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value) && value.type === "return") {
+      expect(value.value).toBe(42);
+    } else {
+      throw new Error("Expected return signal with value 42");
+    }
+
+    // Only texts before RETURN fired — caller did NOT resume after CALL.
+    expect(events).toEqual([
+      { text: "caller-before", tag: undefined },
+      { text: "callee-running", tag: undefined },
+    ]);
+  });
+
+  it("RETURN unwinds nested CALL frames and carries the innermost return value", async () => {
+    // Three-level call chain: caller → middle → inner.
+    // Inner executes RETURN with value 99. The value must propagate through
+    // both CALL frames and be returned from executeScript(caller).
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "99") return vInt(99);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Inner: returns 99.
+    const innerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.RETURN, { code: "99" }),
+    ]);
+    const innerScript = node(QAST_KIND.SCRIPT, { name: "inner" }, [innerBody]);
+
+    // Middle: calls inner.
+    const middleBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "middle" }),
+      node(QAST_KIND.CALL, { script: "inner" }),
+      node(QAST_KIND.TEXT, { text: "middle-after-call" }),
+    ]);
+    const middleScript = node(QAST_KIND.SCRIPT, { name: "middle" }, [
+      middleBody,
+    ]);
+
+    // Caller: calls middle.
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "caller" }),
+      node(QAST_KIND.CALL, { script: "middle" }),
+      node(QAST_KIND.TEXT, { text: "caller-after-call" }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+
+    const { ctx: afterInner } = await evaluate(innerScript, compileCtx);
+    const { ctx: afterMiddle } = await evaluate(middleScript, afterInner);
+    const { ctx: afterCaller } = await evaluate(callerScript, afterMiddle);
+
+    const { value } = await executeScript(afterCaller.env, "caller", handlers);
+
+    // RETURN signal propagates through both CALL frames with value 99.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value) && value.type === "return") {
+      expect(value.value).toBe(99);
+    } else {
+      throw new Error("Expected return signal with value 99");
+    }
+  });
+
   it("END signal is propagated (goto also returns end signal)", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
