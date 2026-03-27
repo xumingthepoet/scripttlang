@@ -3279,3 +3279,75 @@ Files changed this session
 - feature_list.json: Task 60 marked as passing
 
 Commit: b2d20e9 - Implement Task 60: hygienic local identities
+
+Session 6 (2026-03-28, early morning)
+================================================
+
+What was accomplished
+- Implemented Task 61: expose read-only __MODULE__ in module definition
+  and macro expansion contexts
+
+Key changes:
+- src/env/index.ts: Added moduleRefName() helper that extracts the module
+  name string from a ModuleRef | null, returning null when no module context.
+  This is the canonical way to obtain the __MODULE__ value for injection
+  into the Rhai evaluation scope by the evalCode handler.
+- src/env/index.test.ts: 6 new tests for moduleRefName() (null ref,
+  named modules, nested names, consistency with getModuleContext,
+  file-level null, state changes).
+- src/eval/index.test.ts: 9 new Task 61 integration tests demonstrating
+  __MODULE__ exposure via a module-aware mock evalCode handler. Covers:
+  null at file level, module name inside module body, nested modules,
+  anonymous compile block, macro body, manual setModuleContext,
+  correct string value, attr value expressions, and file-level attrs.
+- feature_list.json: Task 61 marked as passing.
+
+Verification
+- npm run check → passed (1439 tests, 0 lint errors, 0 format errors)
+- npm run build → clean
+
+Completion status
+- 62/202 tasks passing (task 61: __MODULE__ exposure)
+
+Files changed this session
+- src/env/index.ts: moduleRefName() helper
+- src/env/index.test.ts: 6 new moduleRefName tests
+- src/eval/index.test.ts: 9 new Task 61 integration tests
+- feature_list.json: Task 61 marked as passing
+
+Commit: 884ae3e - Implement Task 61: expose read-only __MODULE__ in module and macro contexts
+
+Session 2 (2026-03-28, early morning)
+================================================
+
+What was accomplished
+- Implemented Task 62: expose read-only __CALLER__ in macro contexts
+
+Key changes:
+- src/env/index.ts: Added callerRefName() helper (mirrors moduleRefName for __MODULE__).
+  Returns caller module name string from ModuleRef | null, or null if no caller context.
+  Used by evalCode handler to inject __CALLER__ into Rhai evaluation scope.
+- src/env/index.test.ts: 7 new callerRefName() unit tests covering null, named caller,
+  nested names, consistency with getCallerContext, null state, state changes,
+  and explicit null reset.
+- src/eval/index.test.ts: 9 new Task 62 integration tests demonstrating __CALLER__
+  exposure via caller-aware mock evalCode handler. Covers: null outside macro context,
+  null inside module without caller, caller name from setCallerContext, correct caller
+  in module body, explicit null reset, correct string value, nested module names,
+  read-only immutability, and macro body scenario with call-site module context.
+- feature_list.json: Task 62 marked as passing.
+
+Verification
+- npm run check → passed (1455 tests, 0 lint errors, 0 format errors)
+- npm run build → clean
+
+Completion status
+- 63/202 tasks passing (task 62: __CALLER__ exposure)
+
+Files changed this session
+- src/env/index.ts: callerRefName() helper
+- src/env/index.test.ts: 7 new callerRefName tests
+- src/eval/index.test.ts: 9 new Task 62 integration tests
+- feature_list.json: Task 62 marked as passing
+
+Commit: 9dc787a - Implement Task 62: expose read-only __CALLER__ in macro contexts
