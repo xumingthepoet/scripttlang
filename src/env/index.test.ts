@@ -12,6 +12,7 @@
  *   - Callable namespace: register/get function, macro, imported function
  *   - Module namespace: register/get module, alias, resolveModule
  *   - Require tracking
+ *   - Use tracking
  *   - __MODULE__ / __CALLER__ context helpers
  *   - Scope helpers: enterModule, leaveModule, enterFunction, etc.
  *   - Break/continue guard (isInsideLoop, getEnclosingLoop)
@@ -51,6 +52,8 @@ import {
   resolveModule,
   requireModule,
   getRequiredModules,
+  recordUse,
+  getUsedModules,
   getModuleContext,
   getCallerContext,
   setModuleContext,
@@ -742,6 +745,37 @@ describe("require tracking", () => {
     const required = getRequiredModules(env2);
     expect(required.has("A")).toBe(true);
     expect(required.has("B")).toBe(true);
+  });
+});
+
+describe("use tracking", () => {
+  it("getUsedModules returns empty set initially", () => {
+    expect(getUsedModules(emptyEnv())).toHaveLength(0);
+  });
+
+  it("recordUse adds the module name to the used set", () => {
+    const env = recordUse(emptyEnv(), "MyMacros");
+    expect(getUsedModules(env)).toContain("MyMacros");
+  });
+
+  it("recordUse is idempotent (same module used twice)", () => {
+    const env = recordUse(recordUse(emptyEnv(), "MyMacros"), "MyMacros");
+    const used = getUsedModules(env);
+    expect(used.size).toBe(1);
+    expect(used.has("MyMacros")).toBe(true);
+  });
+
+  it("recordUse returns a frozen Env", () => {
+    expect(isEnvFrozen(recordUse(emptyEnv(), "M"))).toBe(true);
+  });
+
+  it("getUsedModules searches all frames", () => {
+    const env0 = recordUse(emptyEnv(), "A");
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    const env2 = recordUse(env1, "B");
+    const used = getUsedModules(env2);
+    expect(used.has("A")).toBe(true);
+    expect(used.has("B")).toBe(true);
   });
 });
 

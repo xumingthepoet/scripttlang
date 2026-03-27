@@ -27,7 +27,7 @@ import {
   makeFrame,
   PHASE,
 } from "./types.js";
-export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, PHASE };
+export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, makeFrame, PHASE };
 export type { Env } from "./types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -485,6 +485,58 @@ export function resolveModule(env: Env, name: string): string | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * Mark a module as "used" (宏模块已注入) in the current frame.
+ *
+ * This tracks which modules have been `use`d so that later items see the
+ * correct lexical state.  The set of used modules is stored on the current
+ * frame under a synthetic "__used" key in the modules map.
+ *
+ * Per goal.txt §17.5: use-injected definitions are tracked separately from
+ * locally-defined names.  Conflicts between two use injections (with no
+ * local override) are a compile error handled during validation, not here.
+ */
+export function recordUse(env: Env, moduleName: string): Env {
+  const top = currentFrame(env);
+  const newModules = new Map(top.modules);
+  const used: ReadonlySet<string> =
+    (newModules.get("__used") as unknown as ReadonlySet<string>) ??
+    new Set<string>();
+  const newUsed = new Set(used);
+  newUsed.add(moduleName);
+  newModules.set(
+    "__used",
+    Object.freeze(newUsed) as unknown as ModuleRef | AliasEntry,
+  );
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    modules: Object.freeze(newModules),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Return the set of module names that have been `use`d in the current
+ * frame (and all parent frames, innermost first).
+ */
+export function getUsedModules(env: Env): Set<string> {
+  const result = new Set<string>();
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const used = env.frames[i]!.modules.get("__used") as unknown as
+      | ReadonlySet<string>
+      | undefined;
+    if (used) {
+      for (const m of used) result.add(m);
+    }
+  }
+  return result;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

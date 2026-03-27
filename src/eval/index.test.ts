@@ -32,7 +32,14 @@ import { describe, expect, it } from "vitest";
 import { QAST_KIND, isFRef, isScriptRef } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { normalizeQast, normalizeCodeSurface } from "../normalize/index.js";
-import { emptyEnv, pushFrame, setValue } from "../env/index.js";
+import {
+  emptyEnv,
+  pushFrame,
+  setValue,
+  getModuleEntry,
+  getRequiredModules,
+  getUsedModules,
+} from "../env/index.js";
 import {
   vNull,
   vBool,
@@ -1056,6 +1063,143 @@ describe("eval — require directive", () => {
     const n = node(QAST_KIND.REQUIRE, { module: "Macros" });
     const { value } = evaluate(n, ctx);
     expect(value).toBe(vNull());
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — use directive (compile-time only)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — use directive", () => {
+  it("does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.USE, { module: "MyMacros" });
+    expect(() => evaluate(n, ctx)).not.toThrow();
+  });
+
+  it("returns null", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.USE, { module: "MyMacros" });
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
+  });
+
+  it("returns null for use without module attr", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.USE, {});
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
+  });
+
+  it("records the used module in compile env", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n = node(QAST_KIND.USE, { module: "MyMacros" });
+    const { ctx: nextCtx } = evaluate(n, ctx);
+    const used = getUsedModules(nextCtx.env);
+    expect(used.has("MyMacros")).toBe(true);
+  });
+
+  it("later items see the updated env with use recorded", () => {
+    // Simulate two sequential use directives: later one must see the first.
+    const env1 = emptyEnv();
+    const ctx1 = makeCompileCtx(env1, makeNoopHandlers());
+    const n1 = node(QAST_KIND.USE, { module: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.USE, { module: "Utils" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const used = getUsedModules(ctx3.env);
+    expect(used.has("Macros")).toBe(true);
+    expect(used.has("Utils")).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — directive env accumulation (alias, import, require, use)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — directives accumulate in compile env for later items", () => {
+  it("alias: later item sees updated env with registered alias", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const entry = getModuleEntry(ctx2.env, "G");
+    expect(entry).toBeDefined();
+    expect((entry as { from: string }).from).toBe("Game");
+  });
+
+  it("alias: second alias sees the first alias in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.ALIAS, { as: "U", from: "Utils" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const gEntry = getModuleEntry(ctx3.env, "G");
+    const uEntry = getModuleEntry(ctx3.env, "U");
+    expect((gEntry as { from: string }).from).toBe("Game");
+    expect((uEntry as { from: string }).from).toBe("Utils");
+  });
+
+  it("require: later item sees updated env with required module", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const required = getRequiredModules(ctx2.env);
+    expect(required.has("Macros")).toBe(true);
+  });
+
+  it("require: two requires accumulate in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "Utils" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const required = getRequiredModules(ctx3.env);
+    expect(required.has("Macros")).toBe(true);
+    expect(required.has("Utils")).toBe(true);
+  });
+
+  it("use: later item sees updated env with used module", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.USE, { module: "MyMacros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const used = getUsedModules(ctx2.env);
+    expect(used.has("MyMacros")).toBe(true);
+  });
+
+  it("use: two uses accumulate in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.USE, { module: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.USE, { module: "Utils" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const used = getUsedModules(ctx3.env);
+    expect(used.has("Macros")).toBe(true);
+    expect(used.has("Utils")).toBe(true);
+  });
+
+  it("alias then require: require sees alias in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "M", from: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "M" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    // Alias is still visible
+    const aliasEntry = getModuleEntry(ctx3.env, "M");
+    expect(aliasEntry).toBeDefined();
+    expect((aliasEntry as { from: string }).from).toBe("Macros");
+    // Required is also recorded
+    const required = getRequiredModules(ctx3.env);
+    expect(required.has("M")).toBe(true);
+  });
+
+  it("require then use: both accumulate in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.USE, { module: "Macros" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    expect(getRequiredModules(ctx3.env).has("Macros")).toBe(true);
+    expect(getUsedModules(ctx3.env).has("Macros")).toBe(true);
   });
 });
 

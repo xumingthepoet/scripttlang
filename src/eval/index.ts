@@ -65,6 +65,7 @@ import {
   registerAlias,
   registerImportedFunction,
   requireModule,
+  recordUse,
   enterModule,
   enterScript,
   enterLoop,
@@ -690,7 +691,12 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const moduleName = node.attrs.get("module") as string | undefined;
     if (!moduleName) return { value: vNull(), ctx };
-    return { value: vNull(), ctx };
+    // Per goal.txt §17.4: use M, opts → require M + M.__using__(opts).
+    // Record the module as "used" in the compile env so later items see the
+    // correct lexical state.  The __using__ macro invocation is handled in
+    // the expand phase, not here.
+    const newEnv = recordUse(ctx.env, moduleName);
+    return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
 
   // ── group ───────────────────────────────────────────────────────────────
