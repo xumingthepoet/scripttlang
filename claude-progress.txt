@@ -4099,3 +4099,29 @@ Completion status: 93/203 tasks passing (task 92 completed)
 Verification:
 - npm run check: 1655 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 4)
+================================================
+
+Implemented Task 93: "Execute end by terminating the whole runtime program and emitting a terminal End event."
+
+The existing END test only verified END returns { type: "end" } signal in isolation.
+
+Added two tests:
+
+1. "END terminates the whole runtime program — no further script execution after end signal"
+   - Verifies END returns { type: "end" } signal
+   - Verifies subsequent TEXT nodes do NOT run
+   - Verifies re-executing script also returns end signal (whole program terminated)
+
+2. "END in a called script terminates the whole program — caller does not resume"
+   - END in called script propagates through CALL
+   - Caller does NOT resume after callee's END
+   - Verifies end signal terminates entire call chain
+
+Tests: 1657 passing (up from 1655)
+Completion status: 94/203 tasks passing (task 93 completed)
+
+Verification:
+- npm run check: 1657 tests, 0 lint errors, 0 format errors
+- npm run build: clean
