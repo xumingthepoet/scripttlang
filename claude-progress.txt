@@ -4207,3 +4207,25 @@ Completion status: 99/203 tasks passing (task 98 completed)
 Verification:
 - npm run check: 1670 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 9)
+================================================
+
+Implemented Tasks 99 and 100 together (related value/coercion semantics).
+
+Task 99: "Evaluate list and map literals consistently across compile and runtime contexts"
+- Added test: list literal returns vList identically in compile and runtime contexts
+- Added test: map literal returns vMap identically in compile and runtime contexts
+- Same evalCode handler produces identical vList/vMap values in both phases
+
+Task 100: "Text interpolation via CodeChunk execution and Value-to-string coercion"
+- Added test: list value coerced via String() → "[object Object]"
+- Added test: map value coerced via String() → "[object Object]"
+- Added test: deterministic evaluation order for interpolation segments (a, b, c)
+
+Tests: 1675 passing (up from 1670)
+Completion status: 101/203 tasks passing (tasks 99, 100 completed)
+
+Verification:
+- npm run check: 1675 tests, 0 lint errors, 0 format errors
+- npm run build: clean
