@@ -1858,3 +1858,53 @@ Key architectural decisions
   reads literals from child QTEXT nodes when attr is empty)
 - Code expressions in interpolation children are normalized via normalizeCodeSurface
   so LT→<, LTE→≤, AND→&& replacements happen before evalCode is called
+
+═══════════════════════════════════════════════════════════════
+Session 32 (2026-03-27) — Preserve empty text and whitespace text nodes
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 32: "Preserve empty text nodes and pure-whitespace text nodes
+  as legal AST output nodes."
+- The behavior was ALREADY correct (no code changes needed) — the task was to
+  verify and lock it down with tests:
+  * <text></text> → CST XmlText "" → QAST TEXT with no `text` attr → normalized
+    unchanged → IrText with text=""
+  * <text>   </text> → QAST TEXT with text attr = "   " → normalized unchanged
+    (no interpolation → no split) → IrText with text="   "
+  * Multi-line whitespace including \n and \t also preserved
+- Added 2 tests in src/normalize/index.test.ts:
+  * "pure-whitespace text node is preserved (not trimmed) through normalization":
+    verifies <text>   </text> → text attr = "   " in normalized QAST (no children added)
+  * "multi-line whitespace text node is preserved through normalization":
+    verifies <text>\n\t  \n</text> → text attr preserved
+- Added 5 tests in src/pipeline/pipeline.test.ts (new "Task 32" describe block):
+  * "empty text node: parsedAst → normalizedAst → ir:text instruction (text=undefined)"
+  * "pure-whitespace text node: preserved through normalizedAst and ir:text instruction"
+  * "multi-line whitespace text node: preserved through pipeline"
+  * "normalizedAst: whitespace text node passes through without adding children"
+  * "multiple whitespace text nodes in a script: all preserved independently"
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (851 tests, 0 lint errors, 0 format errors)
+- 7 new tests added (2 normalize + 5 pipeline)
+- Task marked as passing in feature_list.json
+
+Completion status
+- 33/200 tasks passing (tasks 1-32 all passing)
+
+Current worktree notes
+- Commit 35eddc1: Implement Task 32: preserve empty text and whitespace text nodes
+- Clean git state after commit
+- Next task to implement: Task 33 (index 32) — "Preserve the text tag attribute
+  as raw string metadata without compiler interpretation"
+
+Key architectural decisions
+- No code changes were needed — the behavior was already correct
+- Empty text <text></text>: lower.ts TEXT case uses extractTextContent which returns
+  undefined when no children → finalAttrs has no "text" key → QAST TEXT has no attr
+- Whitespace-only <text>   </text>: extractTextContent returns "   " → set as text attr →
+  normalize TEXT case: segments.length > 0 but no interpolation → node passed through
+  unchanged with text attr preserved
+- The normalize TEXT case's "no interpolation → pass through" branch (line 488-491)
+  correctly preserves whitespace-only text without modification
