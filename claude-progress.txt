@@ -3595,3 +3595,48 @@ Files changed:
 - feature_list.json: Task 70 marked as true
 
 Commit: b3bc20d
+
+Session (2026-03-28, continued 6)
+================================================
+
+Task 71 completed: Report duplicate local definitions with namespace-aware errors rather
+than generic duplicate-name failures.
+
+Implementation:
+- src/eval/index.ts: Added duplicate detection to eval node handlers for module,
+  function, macro, and alias definitions.
+- Checks isModuleBound (module/alias) and isCallableBound (function/macro)
+  before registration, throws descriptive errors:
+    "cannot define module 'M'; a module/alias with this name already exists"
+    "cannot define function 'f'; a function/macro with this name already exists"
+    "cannot define macro 'm'; a macro/function with this name already exists"
+    "cannot register alias 'A'; a module/alias with this name already exists"
+- FILE Phase 3b updated to skip re-registration when callable already registered
+  (avoids duplicate detection firing on intentional re-evaluation)
+- Imports added: isModuleBound, isCallableBound
+
+Tests added (11 new tests in src/eval/index.test.ts):
+1. Duplicate module definition
+2. Module defined after alias (shows "alias" in error)
+3. Alias defined after module (shows "module" in error)
+4. Duplicate alias
+5. Duplicate function definition
+6. Function defined after macro (shows "macro" in error)
+7. Duplicate macro definition
+8. Macro defined after function (shows "function" in error)
+9. Value namespace collision takes precedence
+10. Distinct namespaces: module vs function coexist (no error)
+11. Distinct namespaces: function vs module coexist (reverse, no error)
+
+Verification:
+- npm run check: 1541 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 71/202 tasks passing (task 71: namespace-aware duplicate errors)
+
+Files changed:
+- src/eval/index.ts: +~50 lines (duplicate checks + Phase 3b fix)
+- src/eval/index.test.ts: +~248 lines (11 new tests)
+- feature_list.json: Task 71 marked as true
+
+Commit: 0da8abd
