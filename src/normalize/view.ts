@@ -104,6 +104,7 @@ export function isNormalizedCoreNode(node: QAst): boolean {
     isAttr(node) ||
     isVar(node) ||
     isTemp(node) ||
+    isCode(node) ||
     isIf(node) ||
     isWhile(node) ||
     isForEach(node) ||
@@ -426,4 +427,106 @@ export function getOriginTag(
   const origin = node.meta.origin;
   if (!origin) return undefined;
   return origin._tag;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 50: Normalized AST validation helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Result of validating a normalized AST.
+ * Per goal.txt §24, a normalized AST must contain only core nodes and resolved names.
+ */
+export interface NormalizedAstValidation {
+  /** true if all nodes are core nodes (no directives, no fref/script_ref, etc.) */
+  readonly allCoreNodes: boolean;
+  /** List of non-core node kinds found (empty if allCoreNodes is true) */
+  readonly nonCoreKinds: readonly string[];
+  /** All script names found in the tree (for call/goto target validation) */
+  readonly scriptNames: readonly string[];
+  /** All call/goto targets found in the tree */
+  readonly callGotoTargets: readonly string[];
+}
+
+/**
+ * Validate that a normalized AST contains only core nodes and collect script info.
+ *
+ * Per goal.txt §24:
+ *   - No attr mode="inline" or mode="compile"
+ *   - No alias/import/require/use
+ *   - No fref or script_ref
+ *   - No quote/unquote
+ *   - Only core nodes remain
+ *
+ * @param root The normalized AST to validate.
+ * @returns Validation result with core-node check and script/target collections.
+ */
+export function validateNormalizedAst(root: QAst): NormalizedAstValidation {
+  const nonCoreKinds: string[] = [];
+  const scriptNames: string[] = [];
+  const callGotoTargets: string[] = [];
+
+  function walk(node: QAst, moduleContext: string | null): void {
+    // Update module context when entering a module
+    let currentModule = moduleContext;
+    if (isModule(node)) {
+      const moduleName = node.attrs.get("name" as Symbol) as string | undefined;
+      currentModule = moduleName ?? null;
+    }
+
+    // Check if this node is a core node
+    if (!isNormalizedCoreNode(node)) {
+      nonCoreKinds.push(node.kind);
+    }
+
+    // Collect script names (module-qualified: ModuleName.ScriptName)
+    if (isScript(node)) {
+      const scriptName = node.attrs.get("name" as Symbol) as string | undefined;
+      if (scriptName !== undefined && currentModule !== null) {
+        scriptNames.push(`${currentModule}.${scriptName}`);
+      }
+    }
+
+    // Collect call/goto targets
+    if (isCall(node) || isGoto(node)) {
+      const script = node.attrs.get("script" as Symbol) as string | undefined;
+      if (script !== undefined) {
+        // Strip the @ prefix for comparison
+        const targetName = script.startsWith("@") ? script.slice(1) : script;
+        callGotoTargets.push(targetName);
+      }
+    }
+
+    // Recurse into children
+    for (const child of node.children) {
+      walk(child as QAst, currentModule);
+    }
+  }
+
+  walk(root, null);
+
+  return Object.freeze({
+    allCoreNodes: nonCoreKinds.length === 0,
+    nonCoreKinds: Object.freeze(nonCoreKinds),
+    scriptNames: Object.freeze(scriptNames),
+    callGotoTargets: Object.freeze(callGotoTargets),
+  });
+}
+
+/**
+ * Check if all call/goto targets in a normalized AST reference existing scripts.
+ *
+ * @param validation The validation result from validateNormalizedAst.
+ * @returns true if all call/goto targets match a defined script name.
+ */
+export function allTargetsResolve(
+  validation: NormalizedAstValidation,
+): boolean {
+  const scriptSet = new Set(validation.scriptNames);
+  for (const target of validation.callGotoTargets) {
+    if (!scriptSet.has(target)) {
+      return false;
+    }
+  }
+  return true;
 }

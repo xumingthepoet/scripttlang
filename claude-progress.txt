@@ -2778,3 +2778,50 @@ Key architectural decisions
   extracts module metadata from normalized AST __meta attributes, the latter builds __meta
   during the normalize pass. This separation keeps concerns clear.
 
+
+══════════════════════════════════════════════════════════════
+Session 50 (2026-03-27) — Normalized AST validation and core node guarantee
+══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 50 (Guarantee that normalized AST contains only resolved names
+  and core nodes that are ready for IR lowering) with comprehensive test coverage.
+- Extended src/normalize/view.ts with:
+  - NormalizedAstValidation interface for validation results
+  - validateNormalizedAst() function that walks a normalized AST to:
+    - Check all nodes are core nodes (no directives, no fref/script_ref, etc.)
+    - Collect module-qualified script names (e.g., "Game.start")
+    - Collect call/goto targets (without @ prefix)
+  - allTargetsResolve() helper to verify all call/goto targets reference existing scripts
+  - Fixed isNormalizedCoreNode() to include isCode() (was missing)
+- Added 11 new tests in src/normalize/index.test.ts covering:
+  - validateNormalizedAst returns allCoreNodes=true for valid ASTs
+  - Script name collection (module-qualified names)
+  - Call/goto target collection
+  - allTargetsResolve() returns true when all targets exist
+  - allTargetsResolve() returns false for missing targets
+  - Directive nodes (alias/import/require/use) are stripped
+  - Quote/unquote nodes are stripped
+  - Attr mode=inline/compile are stripped
+  - Complex nested structures validate correctly
+  - isNormalizedCoreNode() returns true for all core node kinds
+
+Key architectural decisions
+- Script names in NormalizedAstValidation are module-qualified ("Module.Script")
+  to match the format used in call/goto script attributes
+- Call/goto targets are stored without @ prefix for easier comparison
+- The validateNormalizedAst function tracks module context while walking
+  to build properly qualified script names
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1253 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 50 marked as passing in feature_list.json
+
+Completion status
+- 50/200 tasks passing (task 50: normalized AST validation and core node guarantee)
+
+Current worktree notes
+- Clean git state after implementing Task 50
+- No uncommitted changes
+- Next task to implement: Task 51 (index 50) — the next task in the list

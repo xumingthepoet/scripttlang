@@ -46,6 +46,7 @@ import {
   type OriginCompiler,
   isReturn,
 } from "../qast/types.js";
+import { compileSource } from "../pipeline/index.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -2968,5 +2969,238 @@ describe("Task 48: forward-declared symbol references are stripped", () => {
     expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
     // Core nodes remain
     expect(allKinds).toContain(QAST_KIND.TEMP);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 50: Guarantee normalized AST contains only resolved names and core nodes
+// Per goal.txt §24, the normalized AST must:
+//   - Contain only core nodes (no directives, no fref/script_ref, no quote/unquote)
+//   - All names are resolved (ready for IR lowering)
+// ─────────────────────────────────────────────────────────────────────────────
+
+import {
+  validateNormalizedAst,
+  allTargetsResolve,
+  isNormalizedCoreNode,
+} from "./view.js";
+
+describe("Task 50: normalized AST contains only core nodes and resolved names", () => {
+  it("validateNormalizedAst returns allCoreNodes=true for a simple normalized AST", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <script name="start">
+          <text>Hello</text>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(validation.allCoreNodes).toBe(true);
+    expect(validation.nonCoreKinds).toHaveLength(0);
+  });
+
+  it("validateNormalizedAst collects script names from the tree", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <script name="start">
+          <text>Start</text>
+        </script>
+        <script name="end">
+          <text>End</text>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    // Script names are module-qualified: Module.ScriptName
+    expect(validation.scriptNames).toContain("Game.start");
+    expect(validation.scriptNames).toContain("Game.end");
+    expect(validation.scriptNames.length).toBe(2);
+  });
+
+  it("validateNormalizedAst collects call/goto targets", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <script name="start">
+          <call script="@Game.next"/>
+        </script>
+        <script name="next">
+          <goto script="@Game.end"/>
+        </script>
+        <script name="end">
+          <text>End</text>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    // Call/goto targets are collected without @ prefix
+    expect(validation.callGotoTargets).toContain("Game.next");
+    expect(validation.callGotoTargets).toContain("Game.end");
+    expect(validation.callGotoTargets.length).toBe(2);
+  });
+
+  it("allTargetsResolve returns true when all call/goto targets exist", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <script name="start">
+          <call script="@Game.mid"/>
+        </script>
+        <script name="mid">
+          <goto script="@Game.end"/>
+        </script>
+        <script name="end">
+          <text>End</text>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(allTargetsResolve(validation)).toBe(true);
+  });
+
+  it("allTargetsResolve returns false when a call target does not exist", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <script name="start">
+          <call script="@Game.nonexistent"/>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    // The target Game.nonexistent is not in scriptNames
+    expect(allTargetsResolve(validation)).toBe(false);
+  });
+
+  it("normalized AST has no directive nodes (alias/import/require/use)", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <alias as="X" from="Other"/>
+        <import function="foo" from="Lib"/>
+        <require module="Macros"/>
+        <use module="StdLib"/>
+        <script name="s1"><text>hi</text></script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(validation.allCoreNodes).toBe(true);
+    expect(validation.nonCoreKinds).toHaveLength(0);
+  });
+
+  it("normalized AST has no quote/unquote nodes", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <compile_block>
+          <quote><code>42</code></quote>
+        </compile_block>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(validation.allCoreNodes).toBe(true);
+    expect(validation.nonCoreKinds).toHaveLength(0);
+  });
+
+  it("normalized AST has no mode=inline or mode=compile attrs", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <attr name="compile_val" mode="compile" value="true"/>
+        <attr name="persist_val" value="hello"/>
+        <script name="s1"><text>hi</text></script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(validation.allCoreNodes).toBe(true);
+    // Attr mode=persist is a core node
+    // Inline and compile attrs are stripped
+    expect(validation.nonCoreKinds).toHaveLength(0);
+  });
+
+  it("complex nested structure: all nodes are core nodes", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <var name="counter"/>
+        <function name="helper">
+          <temp name="x"/>
+          <code>x = 1</code>
+        </function>
+        <macro name="m">
+          <temp name="y"/>
+        </macro>
+        <script name="start">
+          <temp name="z"/>
+          <text tag="intro">Hello</text>
+          <input bind="name" prompt="Name:"/>
+          <if when="true">
+            <text>True branch</text>
+          </if>
+          <while when="false">
+            <text>Never</text>
+          </while>
+          <group>
+            <text>Grouped</text>
+          </group>
+          <call script="@Game.next"/>
+          <goto script="@Game.end"/>
+          <return code="null"/>
+          <end/>
+        </script>
+        <script name="next">
+          <text>Next</text>
+        </script>
+        <script name="end">
+          <text>End</text>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const validation = validateNormalizedAst(norm);
+    expect(validation.allCoreNodes).toBe(true);
+    expect(validation.nonCoreKinds).toHaveLength(0);
+    // Scripts and targets
+    expect(validation.scriptNames.length).toBe(3);
+    expect(validation.callGotoTargets.length).toBe(2);
+  });
+
+  it("isNormalizedCoreNode returns true for all core node kinds", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="persist_val" value="1"/>
+        <var name="v"/>
+        <function name="f"><code>1</code></function>
+        <macro name="m"><code>2</code></macro>
+        <script name="s">
+          <temp name="t"/>
+          <text>hi</text>
+          <input bind="x" prompt="?"/>
+          <code>3</code>
+          <if when="true"><text>a</text></if>
+          <while when="false"><text>b</text></while>
+          <for_each from="[]" as="i"><text>c</text></for_each>
+          <break/>
+          <continue/>
+          <group><text>d</text></group>
+          <call script="@M.s"/>
+          <goto script="@M.s"/>
+          <return/>
+          <end/>
+        </script>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+
+    // Walk all nodes and verify isNormalizedCoreNode returns true
+    function walk(node: QAst): void {
+      expect(isNormalizedCoreNode(node)).toBe(true);
+      for (const child of node.children) {
+        walk(child as QAst);
+      }
+    }
+    walk(norm);
   });
 });
