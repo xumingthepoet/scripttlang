@@ -3133,3 +3133,33 @@ Files changed this session
 - feature_list.json: Task 56 marked as passing
 
 Commit: 2ed102f - Implement Task 56: record alias/import/require/use directives in compile env
+
+Session 2 (2026-03-27, late evening)
+========================================
+
+What was accomplished
+- Implemented Task 57: restrict attr visibility to file/module scopes
+
+Key changes:
+- src/env/index.ts: Added isAttrScope() helper. setAttr() now throws on
+  non-FILE/MODULE frames. getValue() attr search phase now skips attrs in
+  SCRIPT, FUNCTION, MACRO, LOOP, COMPILE_BLOCK frames.
+- src/env/index.test.ts: 14 new tests in "attr scope restriction" describe block
+  (Task 52 — value name resolution order): setAttr guard tests, getValue attr
+  filtering tests, deep nesting tests. injectAttr() helper bypasses setAttr guard
+  for getValue testing.
+- feature_list.json: Task 57 marked as passing
+
+Verification
+- 2026-03-27: npm run check -> passed (1346 tests, 0 lint errors, 0 format errors)
+- npm run build -> clean
+
+Completion status
+- 58/202 tasks passing (task 57: restrict attr visibility to file/module scopes)
+
+Files changed this session
+- src/env/index.ts: isAttrScope helper, setAttr guard, getValue filtering
+- src/env/index.test.ts: 14 new tests for attr scope restriction
+- feature_list.json: Task 57 marked as passing
+
+Commit: 31bce97 - Implement Task 57: restrict attr visibility to file/module scopes
