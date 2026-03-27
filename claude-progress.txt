@@ -3559,3 +3559,39 @@ Files changed:
 - feature_list.json: Task 69 marked as true
 
 Commit: 72981f1
+
+Session (2026-03-28, continued 5)
+================================================
+
+Task 70 completed: Preserve lexical visibility order for alias, import, and require
+across sequential file and module compile items.
+
+Implementation:
+- No code changes needed — behavior was already implemented.
+- Each directive handler returns { value: vNull(), ctx: { ...ctx, env: newEnv } }
+  where newEnv has the directive's effect. Since ctx is immutable, subsequent
+  directives receive the updated env with all prior effects visible.
+
+Tests added (10 new tests in src/eval/index.test.ts):
+1. alias→alias: second alias sees the first
+2. require→require: both accumulate
+3. alias→require: require sees alias
+4. require→alias: alias registered alongside require
+5. require→use: both accumulate in order
+6. import→alias: alias alongside imported callables
+7. alias→import: import sees alias when resolving module name
+8. alias→require→use: three-way accumulation in order
+9. directive with missing attrs: env still advances
+10. use→require→alias: reverse order also preserves visibility
+
+Verification:
+- npm run check: 1530 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 70/202 tasks passing (task 70: lexical visibility order)
+
+Files changed:
+- src/eval/index.test.ts: +~196 lines (10 new tests)
+- feature_list.json: Task 70 marked as true
+
+Commit: b3bc20d
