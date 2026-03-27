@@ -4147,3 +4147,21 @@ Completion status: 96/203 tasks passing (tasks 94, 95 completed)
 Verification:
 - npm run check: 1660 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 6)
+================================================
+
+Implemented Task 96: "Keep runtime globals module-scoped and mutable across nested script calls and resumed sessions."
+
+Vars are declared at compile time (<var>) and stored in the FILE frame. The FILE frame persists across all script executions. Added three tests:
+
+1. "var is module-scoped" - verifies VAR decl stored in FILE frame
+2. "var persists across multiple executions" - simulates resumed sessions
+3. "var visible inside called scripts" - module scope across nested CALLs
+
+Tests: 1663 passing (up from 1660)
+Completion status: 97/203 tasks passing (task 96 completed)
+
+Verification:
+- npm run check: 1663 tests, 0 lint errors, 0 format errors
+- npm run build: clean
