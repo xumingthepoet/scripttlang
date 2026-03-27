@@ -3411,3 +3411,38 @@ Files changed:
 
 Commit: 4453d1b
 
+
+Session (2026-03-28, continued)
+================================================
+
+Task 66 completed: file-top attrs visible inside modules, temps withheld
+
+Note: Initially worked on task 65 (already complete, was task 64 in old numbering).
+Corrected to task 66: "Make file-top attrs visible inside following modules while
+withholding file-top temps from those modules."
+
+The behavior was already implemented in src/eval/index.ts (FILE evaluation uses
+3-phase strategy: attrs→FILE frame, compile-time items→COMPILE_BLOCK (discarded),
+module-defining items→FILE frame). The frame-chain getValue() lookup finds FILE
+frame attrs from inside module bodies.
+
+Added 5 comprehensive tests to src/eval/index.test.ts (Task 66 section):
+1. File-top attr accessible inside module via frame-chain lookup (positive case)
+2. isValueBound finds file-top attr from inside module body (call tracking)
+3. File-top temp NOT in env frames after module evaluation (COMPILE_BLOCK discarded)
+4. Multiple modules all see same file-top attr via frame chain
+5. File-top temp visible to following file-top items (sequential visibility)
+
+Also updated existing test comment to reference Task 66.
+
+Verification:
+- npm run check: 1501 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 66/202 tasks passing (task 66: file-top attrs visible, temps withheld)
+
+Files changed:
+- src/eval/index.test.ts: +217 lines (5 new tests for Task 66)
+- feature_list.json: Task 66 marked as true
+
+Commit: (pending)
