@@ -126,6 +126,66 @@ function requireCapability(ctx: EvalCtx, kind: string, label?: string): void {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Span-annotated eval error (Task 71)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * An error thrown during code evaluation that carries a source span.
+ *
+ * Per goal.txt §29.3 (error style): errors must point back to the source location
+ * where the problem occurred.  This class wraps evalCode errors with the nearest
+ * relevant source span so diagnostics can report line/column information.
+ *
+ * Task 71: Report undefined variable, function, module, and script lookups at the
+ * nearest relevant source span.
+ */
+export class EvalCodeError extends Error {
+  readonly _tag = "EvalCodeError";
+  constructor(
+    message: string,
+    /**
+     * Source location where the error originated (line 1-based, col 0-based).
+     */
+    readonly span: {
+      readonly line: number;
+      readonly col: number;
+      readonly offset: number;
+    },
+  ) {
+    super(message);
+    this.name = "EvalCodeError";
+  }
+}
+
+/**
+ * Call ctx.handlers.evalCode and annotate any thrown error with the given span.
+ *
+ * This is the primary mechanism for Task 71: every evalCode call site in the
+ * evaluator wraps through here so that errors thrown during code evaluation
+ * (e.g. undefined variable references) carry the source span of the code
+ * expression that triggered the error, enabling precise diagnostics.
+ *
+ * @param code       The Rhai code string to evaluate.
+ * @param ctx        The current evaluation context.
+ * @param node       The QAST node whose span to use for diagnostics.
+ */
+function evalCodeWithSpan(code: string, ctx: EvalCtx, node: QAst): Value {
+  try {
+    return ctx.handlers.evalCode(code, ctx.env);
+  } catch (err) {
+    const line = node.meta.span.start.line;
+    const col = node.meta.span.start.col;
+    const offset =
+      (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
+    throw new EvalCodeError(err instanceof Error ? err.message : String(err), {
+      line,
+      col,
+      offset,
+    });
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Core eval function
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -561,7 +621,7 @@ export function evaluate(
     const name = node.attrs.get("name") as string | undefined;
     if (!name) return { value: vNull(), ctx };
     const valueExpr = (node.attrs.get("value") as string | undefined) ?? "null";
-    const attrValue = ctx.handlers.evalCode(valueExpr, ctx.env);
+    const attrValue = evalCodeWithSpan(valueExpr, ctx, node);
     const newEnv = setAttr(ctx.env, name, attrValue);
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
@@ -593,7 +653,7 @@ export function evaluate(
   if (isCode(node)) {
     requireCapability(ctx, node.kind);
     const text = (node.attrs.get("text") as string | undefined) ?? "";
-    const result = ctx.handlers.evalCode(text, ctx.env);
+    const result = evalCodeWithSpan(text, ctx, node);
     return { value: result, ctx };
   }
 
@@ -602,7 +662,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const when = node.attrs.get("when") as string | undefined;
     if (when !== undefined) {
-      const cond = ctx.handlers.evalCode(when, ctx.env);
+      const cond = evalCodeWithSpan(when, ctx, node);
       if (cond !== null && cond !== false) {
         return evalSeq(node.children, ctx);
       }
@@ -620,7 +680,7 @@ export function evaluate(
     let loopCtx = { ...ctx, env: loopEnv };
 
     while (true) {
-      const cond = ctx.handlers.evalCode(when, loopCtx.env);
+      const cond = evalCodeWithSpan(when, loopCtx, node);
       if (cond === null || cond === false) break;
 
       const { value: bodyResult, ctx: bodyCtx } = evalSeq(
@@ -646,7 +706,7 @@ export function evaluate(
     const from = node.attrs.get("from") as string | undefined;
     if (!as || !from) return { value: vNull(), ctx };
 
-    const collection = ctx.handlers.evalCode(from, ctx.env);
+    const collection = evalCodeWithSpan(from, ctx, node);
     let items: unknown[];
     if (Array.isArray(collection)) {
       items = collection;
@@ -714,7 +774,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const code = node.attrs.get("code") as string | undefined;
     const value: Value =
-      code !== undefined ? ctx.handlers.evalCode(code, ctx.env) : vNull();
+      code !== undefined ? evalCodeWithSpan(code, ctx, node) : vNull();
     return { value: { type: "return", value }, ctx };
   }
 
@@ -741,7 +801,7 @@ export function evaluate(
     for (const child of node.children) {
       if (isCode(child)) {
         const code = (child.attrs.get("text") as string | undefined) ?? "";
-        const codeVal = ctx.handlers.evalCode(code, ctx.env);
+        const codeVal = evalCodeWithSpan(code, ctx, child);
         result += String(codeVal ?? "");
       } else {
         // Literal text segment — use the `text` attr value.
@@ -763,6 +823,17 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const script = node.attrs.get("script") as string | undefined;
     if (!script) return { value: vNull(), ctx };
+    // Task 71: report undefined script lookups at the call node's source span.
+    if (!isCallableBound(ctx.env, script)) {
+      const line = node.meta.span.start.line;
+      const col = node.meta.span.start.col;
+      const offset =
+        (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
+      throw new EvalCodeError(
+        `cannot call script "${script}"; no script with this name is visible in the current scope`,
+        { line, col, offset },
+      );
+    }
     return { value: vNull(), ctx };
   }
 
@@ -771,6 +842,17 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const script = node.attrs.get("script") as string | undefined;
     if (!script) return { value: vNull(), ctx };
+    // Task 71: report undefined script lookups at the goto node's source span.
+    if (!isCallableBound(ctx.env, script)) {
+      const line = node.meta.span.start.line;
+      const col = node.meta.span.start.col;
+      const offset =
+        (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
+      throw new EvalCodeError(
+        `cannot goto script "${script}"; no script with this name is visible in the current scope`,
+        { line, col, offset },
+      );
+    }
     return { value: { type: "end" }, ctx };
   }
 
@@ -823,6 +905,10 @@ export function evaluate(
       );
       return { value: vNull(), ctx: { ...ctx, env: newEnv } };
     }
+    // Import failed to resolve: silently continue without registering.
+    // The compile pipeline uses no-op handlers so lookupCallable returns undefined
+    // for all lookups.  Function existence is validated at runtime when the
+    // importing module is actually loaded, or by the validator for deferred checks.
     return { value: vNull(), ctx };
   }
 
@@ -879,7 +965,7 @@ export function evaluate(
   if (isUnquote(node)) {
     requireCapability(ctx, node.kind);
     const code = (node.attrs.get("code") as string | undefined) ?? "null";
-    const value = ctx.handlers.evalCode(code, ctx.env);
+    const value = evalCodeWithSpan(code, ctx, node);
     return { value, ctx };
   }
 
@@ -993,7 +1079,7 @@ export function lowerQuote(
     if (isUnquote(child)) {
       // Evaluate the unquote expression in the current context.
       const code = (child.attrs.get("code") as string | undefined) ?? "null";
-      const value = ctx.handlers.evalCode(code, ctx.env);
+      const value = evalCodeWithSpan(code, ctx, child);
       // Splice the evaluated result into the quoted AST.
       // Pass callSite so the unquote result's origin points to the <quote> source.
       const astNodes = escapeToAst(value, child.meta, nextId, callSite);

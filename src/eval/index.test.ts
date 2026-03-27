@@ -95,6 +95,7 @@ import {
   COMPILE_CAPABILITIES,
   MACRO_CAPABILITIES,
   RUNTIME_CAPABILITIES,
+  EvalCodeError,
 } from "./index.js";
 import type { EvalHandlers } from "./types.js";
 
@@ -163,6 +164,37 @@ function makeNumericTracingHandlers() {
     calls,
   }) as EvalHandlers & { calls: string[] };
   return { handlers, calls };
+}
+
+/**
+ * Make a QAst node with a custom source span (for span-annotated error tests).
+ * Per goal.txt §29.3 and Task 71: errors must point back to the source location
+ * where the problem occurred, so tests verify span information is attached.
+ */
+function nodeWithSpan(
+  kind: string,
+  attrs: Record<string, unknown> = {},
+  children: QAst[] = [],
+  span: { line: number; col: number; offset: number } = {
+    line: 1,
+    col: 1,
+    offset: 0,
+  },
+): QAst {
+  return {
+    id: 0,
+    kind: kind as QAst["kind"],
+    head: kind,
+    attrs: new Map(Object.entries(attrs)),
+    children,
+    meta: {
+      span: {
+        start: { line: span.line, col: span.col },
+        end: { line: span.line, col: span.col + 1 },
+        offsets: { start: span.offset, end: span.offset + 1 },
+      },
+    } as QAst["meta"],
+  } as QAst;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -5722,5 +5754,287 @@ describe("Task 68 — immediate resolution for use targets and macro invocation"
     // Only use triggered resolution; QFRef did not
     expect(resolvedModules).toEqual(["Utils"]);
     expect(resolvedModules).not.toContain("Game");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 71: Report undefined variable, function, module, and script lookups
+// at the nearest relevant source span.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 71: undefined lookup error span annotation", () => {
+  /**
+   * evalCode throws → EvalCodeError with correct span
+   *
+   * Per goal.txt §29.3 (error style): errors must be short, direct, and point back
+   * to the source location where the problem originated.  Task 71 requires that
+   * errors from code evaluation carry the span of the code expression that failed.
+   */
+  it("evalCode error is wrapped as EvalCodeError with the node's span", () => {
+    // Create a handler that throws when evaluating a specific code string.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("variable x is not defined");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    // Create a code node at a specific source location.
+    const codeNode = nodeWithSpan(QAST_KIND.CODE, { text: "x + 1" }, [], {
+      line: 10,
+      col: 5,
+      offset: 120,
+    });
+
+    expect(() => evaluate(codeNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(codeNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(10);
+      expect(err.span.col).toBe(5);
+      expect(err.span.offset).toBe(120);
+      expect(err.message).toBe("variable x is not defined");
+    }
+  });
+
+  it("isIf: evalCode error in when= attribute → EvalCodeError with if node span", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("undefined: unknown_var");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const ifNode = nodeWithSpan(QAST_KIND.IF, { when: "unknown_var > 0" }, [], {
+      line: 5,
+      col: 3,
+      offset: 50,
+    });
+
+    expect(() => evaluate(ifNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(ifNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(5);
+      expect(err.span.col).toBe(3);
+    }
+  });
+
+  it("isWhile: evalCode error in when= attribute → EvalCodeError with while node span", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("undefined name");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const whileNode = nodeWithSpan(QAST_KIND.WHILE, { when: "bad_var" }, [], {
+      line: 7,
+      col: 2,
+      offset: 88,
+    });
+
+    expect(() => evaluate(whileNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(whileNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(7);
+    }
+  });
+
+  it("isReturn: evalCode error in code= attribute → EvalCodeError with return node span", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("undefined in return");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const returnNode = nodeWithSpan(
+      QAST_KIND.RETURN,
+      { code: "missing_fn()" },
+      [],
+      { line: 12, col: 8, offset: 200 },
+    );
+
+    expect(() => evaluate(returnNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(returnNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(12);
+      expect(err.span.col).toBe(8);
+      expect(err.span.offset).toBe(200);
+    }
+  });
+
+  /**
+   * isCall: undefined script lookup → EvalCodeError with call node span
+   *
+   * Per Task 71: script lookups must be reported at the nearest relevant source span.
+   * When <call script="..."> references a script that is not in scope, the error
+   * must point to the call node's source location.
+   */
+  it("isCall: throws EvalCodeError when script is not in scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const callNode = nodeWithSpan(
+      QAST_KIND.CALL,
+      { script: "NonexistentScript" },
+      [],
+      { line: 15, col: 4, offset: 300 },
+    );
+
+    expect(() => evaluate(callNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(callNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(15);
+      expect(err.span.col).toBe(4);
+      expect(err.message).toContain("NonexistentScript");
+    }
+  });
+
+  it("isCall: succeeds when script is registered in env", () => {
+    // First register a script in the env, then call it.
+    const scriptNode = nodeWithSpan(
+      QAST_KIND.SCRIPT,
+      { name: "MyScript" },
+      [],
+      { line: 1, col: 1, offset: 0 },
+    );
+    const callNode = nodeWithSpan(QAST_KIND.CALL, { script: "MyScript" }, [], {
+      line: 5,
+      col: 1,
+      offset: 50,
+    });
+
+    const env0 = emptyEnv();
+    const ctx0 = makeCompileCtx(env0, makeNoopHandlers());
+    const { ctx: afterScript } = evaluate(scriptNode, ctx0);
+    // Script is registered.
+    expect(isCallableBound(afterScript.env, "MyScript")).toBe(true);
+
+    // Now evaluate call in runtime phase.
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, makeNoopHandlers());
+    const { value } = evaluate(callNode, runtimeCtx);
+    // No error thrown; call returns null (stub implementation).
+    expect(value).toBeNull();
+  });
+
+  /**
+   * isGoto: undefined script lookup → EvalCodeError with goto node span
+   *
+   * Per Task 71: script lookups must be reported at the nearest relevant source span.
+   */
+  it("isGoto: throws EvalCodeError when script is not in scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const gotoNode = nodeWithSpan(
+      QAST_KIND.GOTO,
+      { script: "MissingTarget" },
+      [],
+      { line: 20, col: 6, offset: 400 },
+    );
+
+    expect(() => evaluate(gotoNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(gotoNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(20);
+      expect(err.span.col).toBe(6);
+      expect(err.message).toContain("MissingTarget");
+    }
+  });
+
+  it("isGoto: succeeds when script is registered in env", () => {
+    const scriptNode = nodeWithSpan(
+      QAST_KIND.SCRIPT,
+      { name: "TargetScript" },
+      [],
+      { line: 1, col: 1, offset: 0 },
+    );
+    const gotoNode = nodeWithSpan(
+      QAST_KIND.GOTO,
+      { script: "TargetScript" },
+      [],
+      { line: 8, col: 2, offset: 80 },
+    );
+
+    const env0 = emptyEnv();
+    const ctx0 = makeCompileCtx(env0, makeNoopHandlers());
+    const { ctx: afterScript } = evaluate(scriptNode, ctx0);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, makeNoopHandlers());
+    const { value } = evaluate(gotoNode, runtimeCtx);
+    // Goto returns { type: "end" } as a stub.
+    expect(isSignal(value) && value.type).toBe("end");
+  });
+
+  /**
+   * isForEach: evalCode error in from= attribute → EvalCodeError with foreach node span
+   */
+  it("isForEach: evalCode error in from= → EvalCodeError with foreach span", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("undefined: items");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const foreachNode = nodeWithSpan(
+      QAST_KIND.FOR_EACH,
+      { as: "item", from: "items" },
+      [],
+      { line: 3, col: 7, offset: 30 },
+    );
+
+    expect(() => evaluate(foreachNode, ctx)).toThrow(EvalCodeError);
+    try {
+      evaluate(foreachNode, ctx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(3);
+      expect(err.span.col).toBe(7);
+    }
   });
 });
