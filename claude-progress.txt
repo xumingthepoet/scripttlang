@@ -3203,3 +3203,39 @@ Files changed this session
 - feature_list.json: Task 58 marked as passing
 
 Commit: 1455d4a - Implement Task 58: keep compile temps out of runtime state
+
+Session 4 (2026-03-27, late night)
+========================================
+
+What was accomplished
+- Implemented Task 59: keep runtime temps in script frames and mark them
+  persistable only when their values are save-safe
+
+Key changes:
+- src/value/types.ts: Added isSaveSafeValue(v: Value) — returns true for
+  null, bool, int, float, string, list, map; false for function_ref,
+  script_ref, ast (goal.txt §11.2 MVP save-safe list).
+- src/env/types.ts: Added runtimePersistableTemps: ReadonlyMap<string, Value>
+  to Env — tracks save-safe subset of runtime temps for save/serialize.
+- src/env/index.ts: Implemented setRuntimePersistableTemp(env, name, value).
+  Silently ignores non-save-safe values. Updated isEnvFrozen for new field.
+- src/env/index.test.ts: 14 new Task 59 tests.
+- src/eval/index.test.ts: 11 new Task 59 tests.
+- feature_list.json: Task 59 marked as passing.
+
+Verification
+- 2026-03-27: npm run check -> passed (1390 tests, 0 lint errors, 0 format errors)
+- npm run build -> clean
+
+Completion status
+- 60/202 tasks passing (task 59: runtime temps persistable only when save-safe)
+
+Files changed this session
+- src/value/types.ts: isSaveSafeValue()
+- src/env/types.ts: runtimePersistableTemps in Env, emptyEnv init
+- src/env/index.ts: setRuntimePersistableTemp(), isEnvFrozen update
+- src/env/index.test.ts: 14 new Task 59 tests
+- src/eval/index.test.ts: 11 new Task 59 tests
+- feature_list.json: Task 59 marked as passing
+
+Commit: 1b55429 - Implement Task 59: runtime temps persistable only when save-safe
