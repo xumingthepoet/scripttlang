@@ -4047,3 +4047,29 @@ Completion status: 91/203 tasks passing (task 90 completed)
 Verification:
 - npm run check: 1651 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 2)
+================================================
+
+Implemented Task 91: "Execute goto by clearing the current script stack and transferring control to the target script."
+
+The existing test at line 8280 ("GOTO returns end signal") only verified GOTO returns { type: "end" } signal. It did NOT verify the host actually transfers control to the target script.
+
+Added two tests:
+
+1. "GOTO end signal triggers host to transfer control to the target script"
+   - Verifies host calls executeScript(target) after GOTO returns end signal
+   - Tracks emitText events to prove target script runs after transfer
+   - Verifies target returns its last value
+
+2. "GOTO from within a called script clears the call stack and transfers to target"
+   - Verifies GOTO inside a called script prevents caller resumption
+   - Call stack is cleared by GOTO, so caller does NOT resume
+   - Host transfer to target still occurs
+
+Tests: 1653 passing (up from 1651)
+Completion status: 92/203 tasks passing (task 91 completed)
+
+Verification:
+- npm run check: 1653 tests, 0 lint errors, 0 format errors
+- npm run build: clean
