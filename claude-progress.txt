@@ -3008,3 +3008,38 @@ Files changed this session
 - feature_list.json: Task 53 marked as passing
 
 Commit: 7282ee2 - Implement Task 53: ordered callable name resolution per goal.txt §12.3
+
+═══════════════════════════════════════════════════════════════════
+Session: 2026-03-27 (continued)
+═══════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Fixed three bugs in resolveModule() (src/env/index.ts) and completed Task 54:
+  1. Uppercase target branch now returns recursive resolution result, falling back
+     to bare target string (fixes A→B→C→Shop alias chain resolution)
+  2. When uppercase target is not registered as ModuleRef, falls back to bare
+     target string (handles alias "U" → "Utils" pattern where Utils starts with U)
+  3. Step 2 now uses getModuleEntry() to verify absolute module names exist in any
+     frame before returning the name (previously checked wrong entry variable)
+
+Key architectural decisions
+- resolveModule() uses getModuleEntry() throughout which searches all frames
+  innermost→outermost, correctly implementing lexical scoping.
+- For uppercase targets (e.g. "Shop"): recursive resolve, fall back to bare string.
+  This handles both registered modules (Shop → ModuleRef found → returns "Shop")
+  and unregistered aliases (U → Utils where Utils not in registry → returns "Utils").
+- Aliases shadow absolute module names when in the same frame (per §12.4 rule).
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1302 tests, 0 lint errors, 0 format errors)
+- Task 54 (index 54) marked as passing in feature_list.json
+
+Completion status
+- 55/202 tasks passing (task 54: ordered module-name resolution)
+
+Files changed this session
+- src/env/index.ts: Fixed resolveModule() three bugs; updated comments
+- src/env/index.test.ts: 10 new tests for Task 54; DEBUG tests cleaned up
+- feature_list.json: Task 54 marked as passing
+
+Commit: 746b307 - Implement Task 54: ordered module-name resolution per goal.txt §12.4
