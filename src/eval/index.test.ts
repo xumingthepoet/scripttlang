@@ -79,6 +79,7 @@ import {
   vMap,
   vFunctionRef,
   vScriptRef,
+  vAst,
   type VFunctionRef,
   type VScriptRef,
 } from "../value/types.js";
@@ -8902,6 +8903,87 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     ]);
     // FILE frame var persisted through both script executions.
     expect(fileFrame.vars.get("coins")).toBe(vNull());
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 97: Reject non-persistable values in runtime vars or temps when they
+  // would enter runtime state or save payloads.
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("runtimePersistableTemps only stores save-safe values — function_ref is rejected", async () => {
+    // Per task 97: only save-safe values (null, bool, int, float, string, list,
+    // map) may enter runtime state or save payloads. function_ref, script_ref,
+    // and ast values are NOT save-safe and must be rejected.
+    // setRuntimePersistableTemp silently ignores non-save-safe values — this IS
+    // the rejection mechanism.
+    const { setRuntimePersistableTemp, emptyEnv } =
+      await import("../env/index.js");
+    const env = emptyEnv();
+
+    // Save-safe values are accepted.
+    const env1 = setRuntimePersistableTemp(env, "n", vInt(42));
+    const env2 = setRuntimePersistableTemp(env1, "s", vString("hello"));
+    const env3 = setRuntimePersistableTemp(env2, "b", vBool(true));
+    expect(env3.runtimePersistableTemps.has("n")).toBe(true);
+    expect(env3.runtimePersistableTemps.has("s")).toBe(true);
+    expect(env3.runtimePersistableTemps.has("b")).toBe(true);
+
+    // function_ref is NOT save-safe — silently rejected.
+    const fnRef = vFunctionRef("Test.fn", []);
+    const envAfterFn = setRuntimePersistableTemp(env3, "fn", fnRef);
+    // fn key NOT in runtimePersistableTemps.
+    expect(envAfterFn.runtimePersistableTemps.has("fn")).toBe(false);
+    // Existing keys still intact.
+    expect(envAfterFn.runtimePersistableTemps.get("n")).toBe(42);
+  });
+
+  it("runtimePersistableTemps silently rejects script_ref values", async () => {
+    // Per task 97: script_ref is not save-safe and is rejected from save payloads.
+    const { setRuntimePersistableTemp, emptyEnv } =
+      await import("../env/index.js");
+    const env = emptyEnv();
+
+    // Store a save-safe value first.
+    const env1 = setRuntimePersistableTemp(env, "safe", vInt(1));
+    expect(env1.runtimePersistableTemps.has("safe")).toBe(true);
+
+    // script_ref is NOT save-safe — silently rejected.
+    const scriptRef = vScriptRef("TestScript", []);
+    const envAfter = setRuntimePersistableTemp(env1, "ref", scriptRef);
+    expect(envAfter.runtimePersistableTemps.has("ref")).toBe(false);
+    expect(envAfter.runtimePersistableTemps.get("safe")).toBe(1);
+  });
+
+  it("runtimePersistableTemps silently rejects ast values", async () => {
+    // Per task 97: ast is not save-safe and is rejected from save payloads.
+    const { setRuntimePersistableTemp, emptyEnv } =
+      await import("../env/index.js");
+    const env = emptyEnv();
+
+    // Store a save-safe value first.
+    const env1 = setRuntimePersistableTemp(env, "safe", vString("ok"));
+    expect(env1.runtimePersistableTemps.has("safe")).toBe(true);
+
+    // VAst is NOT save-safe — silently rejected.
+    const astVal = vAst(node(QAST_KIND.TEXT, { text: "hello" }));
+    const envAfter = setRuntimePersistableTemp(env1, "ast", astVal);
+    expect(envAfter.runtimePersistableTemps.has("ast")).toBe(false);
+    expect(envAfter.runtimePersistableTemps.get("safe")).toBe("ok");
+  });
+
+  it("isSaveSafeValue correctly identifies save-safe vs non-save-safe values", async () => {
+    // Per task 97: verify the isSaveSafeValue predicate.
+    const { isSaveSafeValue } = await import("../value/types.js");
+    expect(isSaveSafeValue(null)).toBe(true);
+    expect(isSaveSafeValue(true)).toBe(true);
+    expect(isSaveSafeValue(42)).toBe(true);
+    expect(isSaveSafeValue(3.14)).toBe(true);
+    expect(isSaveSafeValue("hello")).toBe(true);
+    expect(isSaveSafeValue(vList([1, 2]))).toBe(true);
+    expect(isSaveSafeValue(vMap(new Map([["k", "v"]])))).toBe(true);
+    expect(isSaveSafeValue(vFunctionRef("Test.fn", []))).toBe(false);
+    expect(isSaveSafeValue(vScriptRef("TestScript", []))).toBe(false);
+    expect(isSaveSafeValue(vAst(node(QAST_KIND.TEXT, {})))).toBe(false);
   });
 
   it("INPUT evaluates its children (host input is handled by the evalCode handler)", async () => {

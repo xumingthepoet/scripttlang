@@ -1173,7 +1173,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
