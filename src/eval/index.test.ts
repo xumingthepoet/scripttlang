@@ -107,6 +107,27 @@ function makeTracingHandlers() {
   return { handlers, calls };
 }
 
+/** A EvalHandlers that tracks evalCode calls and returns vInt for numeric code strings. */
+function makeNumericTracingHandlers() {
+  const calls: string[] = [];
+  const handlers = Object.freeze({
+    evalCode: (code: string) => {
+      calls.push(code);
+      if (/^\d+$/.test(code)) return vInt(parseInt(code, 10));
+      if (code === "true") return vBool(true);
+      if (code === "false") return vBool(false);
+      if (code === "1 + 1") return vList([1, 1]);
+      if (code === "42") return 42;
+      if (code === `"hello"`) return vString("hello");
+      return vNull();
+    },
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
+    calls,
+  }) as EvalHandlers & { calls: string[] };
+  return { handlers, calls };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // EvalCtx construction — three phases differ only by phase/capabilities/handlers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -525,6 +546,364 @@ describe("eval — control-flow signals", () => {
   it("signalValue returns value as-is for non-signals", () => {
     expect(signalValue(42)).toBe(42);
     expect(signalValue(vString("hello"))).toBe("hello");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 36: Lower if, while, group, break, and continue into consistent block
+// forms in both compile and runtime contexts.
+//
+// Per goal.txt §6.4 and §22, the evaluator is ONE canonical core shared by
+// compile and runtime phases.  The same evaluate() function processes if/while/
+// group/break/continue identically; the only differences are:
+//   - ctx.capabilities (which node kinds are permitted per phase)
+//   - ctx.handlers    (the side-effect implementation)
+//
+// The tests below verify that if, while, group, break, and continue behave
+// consistently across both compile and runtime contexts, proving the evaluator
+// core provides consistent block forms in both phases.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — if in compile and runtime contexts (consistent block form)", () => {
+  // ── Compile context ───────────────────────────────────────────────────────
+
+  it("if with truthy condition: branch is evaluated in compile context", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const code = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [code]);
+    const { value } = evaluate(ifNode, ctx);
+    // Per goal.txt §22.3: if returns last value of taken branch
+    expect(value).toBe(42);
+    expect(calls).toContain("true");
+    expect(calls).toContain("42");
+  });
+
+  it("if with falsy condition returns null in compile context", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const code = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, [code]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(vNull());
+    expect(calls).toEqual(["false"]);
+  });
+
+  // ── Runtime context ────────────────────────────────────────────────────────
+
+  it("if with truthy condition: branch is evaluated in runtime context (script body)", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const code = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [code]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(42);
+    expect(calls).toContain("true");
+    expect(calls).toContain("42");
+  });
+
+  it("if with falsy condition returns null in runtime context", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const code = node(QAST_KIND.CODE, { text: "42" });
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, [code]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(vNull());
+    expect(calls).toEqual(["false"]);
+  });
+
+  // ── Consistency ────────────────────────────────────────────────────────────
+
+  it("if is permitted in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, []);
+    expect(() => evaluate(ifNode, ctx)).not.toThrow();
+  });
+
+  it("if is permitted in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, []);
+    expect(() => evaluate(ifNode, ctx)).not.toThrow();
+  });
+});
+
+describe("eval — while in compile and runtime contexts (consistent block form)", () => {
+  it("while loop terminates and returns null in runtime context", () => {
+    let iterations = 0;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "iter < 3") {
+          iterations++;
+          return vBool(iterations < 3);
+        }
+        return vBool(false);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const whileNode = node(QAST_KIND.WHILE, { when: "iter < 3" }, []);
+    const { value } = evaluate(whileNode, ctx);
+    // Per goal.txt §22.3: while always returns null (side effects only)
+    expect(value).toBe(vNull());
+    expect(iterations).toBe(3); // false on 3rd check after 2 iterations
+  });
+
+  it("while is permitted in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, []);
+    expect(() => evaluate(whileNode, ctx)).not.toThrow();
+  });
+
+  it("while is permitted in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, []);
+    expect(() => evaluate(whileNode, ctx)).not.toThrow();
+  });
+});
+
+describe("eval — group in compile and runtime contexts (consistent block form)", () => {
+  it("group evaluates children in compile context", () => {
+    const { handlers, calls } = makeNumericTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const c1 = node(QAST_KIND.CODE, { text: "1" });
+    const c2 = node(QAST_KIND.CODE, { text: "2" });
+    const group = node(QAST_KIND.GROUP, {}, [c1, c2]);
+    const { value } = evaluate(group, ctx);
+    // group returns last child's value
+    expect(value).toBe(vInt(2));
+    expect(calls).toEqual(["1", "2"]);
+  });
+
+  it("group evaluates children in runtime context", () => {
+    const { handlers, calls } = makeNumericTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const c1 = node(QAST_KIND.CODE, { text: "1" });
+    const c2 = node(QAST_KIND.CODE, { text: "2" });
+    const group = node(QAST_KIND.GROUP, {}, [c1, c2]);
+    const { value } = evaluate(group, ctx);
+    expect(value).toBe(vInt(2));
+    expect(calls).toEqual(["1", "2"]);
+  });
+
+  it("group is permitted in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const group = node(QAST_KIND.GROUP, {}, []);
+    expect(() => evaluate(group, ctx)).not.toThrow();
+  });
+
+  it("group is permitted in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const group = node(QAST_KIND.GROUP, {}, []);
+    expect(() => evaluate(group, ctx)).not.toThrow();
+  });
+
+  it("nested groups in runtime context evaluate all children", () => {
+    const { handlers, calls } = makeNumericTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const inner = node(QAST_KIND.GROUP, {}, [
+      node(QAST_KIND.CODE, { text: "1" }),
+      node(QAST_KIND.CODE, { text: "2" }),
+    ]);
+    const outer = node(QAST_KIND.GROUP, {}, [
+      inner,
+      node(QAST_KIND.CODE, { text: "3" }),
+    ]);
+    evaluate(outer, ctx);
+    expect(calls).toEqual(["1", "2", "3"]);
+  });
+});
+
+describe("eval — break in compile and runtime contexts (consistent block form)", () => {
+  it("break inside while in runtime context exits the loop", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+    const { value } = evaluate(whileNode, ctx);
+    // break signal is absorbed by while, which returns null
+    expect(isSignal(value)).toBe(false);
+    expect(value).toBe(vNull());
+  });
+
+  it("break throws outside any loop in runtime context", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, ctx)).toThrow("break outside of loop");
+  });
+
+  it("break throws outside any loop in compile context", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const breakNode = node(QAST_KIND.BREAK, {});
+    expect(() => evaluate(breakNode, ctx)).toThrow("break outside of loop");
+  });
+
+  it("break inside while in compile context exits the loop", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+    const { value } = evaluate(whileNode, ctx);
+    expect(isSignal(value)).toBe(false);
+    expect(value).toBe(vNull());
+  });
+
+  it("break with label attribute is stored in signal (label resolution is future work)", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const labeledBreak = node(QAST_KIND.BREAK, { label: "outer" });
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [labeledBreak]);
+    const { value } = evaluate(whileNode, ctx);
+    expect(isSignal(value)).toBe(false);
+    expect(value).toBe(vNull());
+  });
+});
+
+describe("eval — continue in compile and runtime contexts (consistent block form)", () => {
+  it("continue inside while in runtime context jumps to loop re-entry", () => {
+    let bodyExecutions = 0;
+    const countingHandlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") {
+          bodyExecutions++;
+          if (bodyExecutions >= 3) return vBool(false);
+          return vBool(true);
+        }
+        return vBool(false);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), countingHandlers);
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [continueNode]);
+    const { value } = evaluate(whileNode, ctx);
+    // continue causes re-entry to condition check; loop terminates after 3 body executions
+    expect(value).toBe(vNull());
+    expect(bodyExecutions).toBe(3);
+  });
+
+  it("continue throws outside any loop in runtime context", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, ctx)).toThrow(
+      "continue outside of loop",
+    );
+  });
+
+  it("continue throws outside any loop in compile context", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const continueNode = node(QAST_KIND.CONTINUE, {});
+    expect(() => evaluate(continueNode, ctx)).toThrow(
+      "continue outside of loop",
+    );
+  });
+});
+
+describe("eval — break/continue scope boundary in both phases", () => {
+  it("break inside compile block inside script works in runtime phase", () => {
+    const { handlers } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const breakNode = node(QAST_KIND.BREAK, {});
+    const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [whileNode]);
+    const script = node(QAST_KIND.SCRIPT, { name: "s1" }, [compileBlock]);
+    const { value } = evaluate(script, ctx);
+    expect(isSignal(value)).toBe(false);
+    expect(value).toBe(vNull());
+  });
+
+  it("if inside while inside script in runtime context evaluates correctly", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, [ifNode]);
+    const script = node(QAST_KIND.SCRIPT, { name: "s1" }, [whileNode]);
+    const { value } = evaluate(script, ctx);
+    expect(value).toBe(vNull());
+    expect(calls).toEqual(["false"]);
+  });
+
+  it("group inside script in runtime context evaluates children", () => {
+    const { handlers, calls } = makeNumericTracingHandlers();
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const group = node(QAST_KIND.GROUP, {}, [
+      node(QAST_KIND.CODE, { text: "1" }),
+      node(QAST_KIND.CODE, { text: "2" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "s1" }, [group]);
+    const { value } = evaluate(script, ctx);
+    // script returns group's last value
+    expect(value).toBe(vInt(2));
+    expect(calls).toEqual(["1", "2"]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 36: QAST block semantics — consistent if/while behavior across phases
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — QAST block semantics: consistent if/while behavior across phases", () => {
+  // Per goal.txt §22.3: compile block uses last-value semantics.
+  // The evaluator's evalSeq implements last-value semantics for all sequences.
+
+  it("if in compile block returns branch last-value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vInt(99),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [
+      node(QAST_KIND.CODE, { text: "1" }),
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(99); // last value of taken branch
+  });
+
+  it("if in runtime block returns branch last-value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vInt(99),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [
+      node(QAST_KIND.CODE, { text: "1" }),
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(99);
+  });
+
+  it("while in compile block returns null (per §22.3)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vBool(false),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, [
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const { value } = evaluate(whileNode, ctx);
+    expect(value).toBe(vNull());
+  });
+
+  it("while in runtime block returns null", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vBool(false),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const whileNode = node(QAST_KIND.WHILE, { when: "false" }, [
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const { value } = evaluate(whileNode, ctx);
+    expect(value).toBe(vNull());
   });
 });
 

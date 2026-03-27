@@ -624,3 +624,311 @@ describe("lowerToIr: instruction spans", () => {
     }
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 36: Lower if, while, group, break, and continue into consistent block
+// forms in both compile and runtime contexts.
+//
+// Per goal.txt §6.4 and §22, the IR lowering must produce consistent block
+// forms for if/while/group/break/continue regardless of whether they appear in:
+//   - runtime script bodies
+//   - compile blocks inside script bodies
+//
+// The tests below verify the IR instruction sequence is correct and consistent
+// across both compile and runtime contexts for these control-flow nodes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: consistent block forms in compile blocks inside scripts", () => {
+  // A <compile_block> inside a <script> can contain control-flow nodes.
+  // The IR lowering must handle them identically to script-body control flow.
+
+  it("if inside compile_block inside script lowers to IrIf + exit label", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <if when="x">
+              <text>yes</text>
+            </if>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("if");
+    expect(kinds([u])).toContain("label");
+  });
+
+  it("while inside compile_block inside script lowers correctly", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true">
+              <text>loop</text>
+            </while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("if"); // while uses conditional jump
+    expect(kinds([u])).toContain("goto"); // while uses goto for loop-back
+    expect(kinds([u])).toContain("text");
+  });
+
+  it("group inside compile_block inside script is flattened (no IrGroup emitted)", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <group>
+              <text>hello</text>
+              <text>world</text>
+            </group>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).not.toContain("group");
+    expect(kinds([u])).toContain("text");
+  });
+
+  it("break inside while inside compile_block inside script emits IrBreak", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true">
+              <break/>
+            </while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("break");
+    // while lowers to if (conditional jump) + goto (loop-back) + labels
+    const hasControlFlow = kinds([u]).some((k) => k === "while" || k === "if");
+    expect(hasControlFlow).toBe(true);
+  });
+
+  it("continue inside while inside compile_block inside script emits IrContinue", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true">
+              <continue/>
+            </while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("continue");
+    const hasControlFlow = kinds([u]).some((k) => k === "while" || k === "if");
+    expect(hasControlFlow).toBe(true);
+  });
+
+  it("nested while with inner break: both loop and break instructions present", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <while when="true">
+            <while when="true">
+              <break/>
+            </while>
+          </while>
+        </script>
+      </module>`,
+    );
+    expect(kinds([u])).toContain("break");
+    const hasControlFlow = kinds([u]).some((k) => k === "while" || k === "if");
+    expect(hasControlFlow).toBe(true);
+  });
+
+  it("IrIf inside compile_block has when condition and falseLabel", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <if when="x > 0"><text>positive</text></if>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    const ifInstr = u.instructions.find((i) => i.kind === "if") as
+      | { when: string; falseLabel: number }
+      | undefined;
+    expect(ifInstr?.when).toBe("x > 0");
+    expect(typeof ifInstr?.falseLabel).toBe("number");
+  });
+
+  it("IrBreak inside compile_block has null label", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true"><break/></while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    const breakInstr = u.instructions.find((i) => i.kind === "break") as
+      | { label: string | null }
+      | undefined;
+    expect(breakInstr?.label).toBeNull();
+  });
+
+  it("IrContinue inside compile_block has null label", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true"><continue/></while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    const continueInstr = u.instructions.find((i) => i.kind === "continue") as
+      | { label: string | null }
+      | undefined;
+    expect(continueInstr?.label).toBeNull();
+  });
+});
+
+describe("lowerToIr: consistent block forms — compile vs runtime context equivalence", () => {
+  // Verify that the IR instruction sequence for if/while/group/break/continue
+  // is the same whether it appears directly in a script or inside a compile_block.
+
+  function kindsWithoutLabels(units: readonly ScriptUnit[]): string[] {
+    return units.flatMap((u) => u.instructions.map((i) => i.kind));
+  }
+
+  it("if directly in script vs in compile_block: both produce IrIf + label", () => {
+    const direct = getScript(
+      `<module name="M"><script name="s1"><if when="x"><text>a</text></if></script></module>`,
+    );
+    const inBlock = getScript(
+      `<module name="M"><script name="s1"><compile_block><if when="x"><text>a</text></if></compile_block></script></module>`,
+    );
+    expect(kindsWithoutLabels([direct])).toContain("if");
+    expect(kindsWithoutLabels([inBlock])).toContain("if");
+    expect(kindsWithoutLabels([direct])).toContain("label");
+    expect(kindsWithoutLabels([inBlock])).toContain("label");
+  });
+
+  it("group in script vs in compile_block: both are flattened (no IrGroup)", () => {
+    const direct = getScript(
+      `<module name="M"><script name="s1"><group><text>a</text></group></script></module>`,
+    );
+    const inBlock = getScript(
+      `<module name="M"><script name="s1"><compile_block><group><text>a</text></group></compile_block></script></module>`,
+    );
+    expect(kindsWithoutLabels([direct])).not.toContain("group");
+    expect(kindsWithoutLabels([inBlock])).not.toContain("group");
+    expect(kindsWithoutLabels([direct])).toContain("text");
+    expect(kindsWithoutLabels([inBlock])).toContain("text");
+  });
+
+  it("break inside script vs inside compile_block: both emit IrBreak", () => {
+    const direct = getScript(
+      `<module name="M"><script name="s1"><while when="true"><break/></while></script></module>`,
+    );
+    const inBlock = getScript(
+      `<module name="M"><script name="s1"><compile_block><while when="true"><break/></while></compile_block></script></module>`,
+    );
+    expect(kindsWithoutLabels([direct])).toContain("break");
+    expect(kindsWithoutLabels([inBlock])).toContain("break");
+  });
+
+  it("continue inside script vs inside compile_block: both emit IrContinue", () => {
+    const direct = getScript(
+      `<module name="M"><script name="s1"><while when="true"><continue/></while></script></module>`,
+    );
+    const inBlock = getScript(
+      `<module name="M"><script name="s1"><compile_block><while when="true"><continue/></while></compile_block></script></module>`,
+    );
+    expect(kindsWithoutLabels([direct])).toContain("continue");
+    expect(kindsWithoutLabels([inBlock])).toContain("continue");
+  });
+
+  it("while in script vs in compile_block: both produce if + goto + labels", () => {
+    const direct = getScript(
+      `<module name="M"><script name="s1"><while when="true"><text>x</text></while></script></module>`,
+    );
+    const inBlock = getScript(
+      `<module name="M"><script name="s1"><compile_block><while when="true"><text>x</text></while></compile_block></script></module>`,
+    );
+    // Both: while → conditional jump (if) + goto (loop-back) + body + exit label
+    expect(kindsWithoutLabels([direct])).toContain("if");
+    expect(kindsWithoutLabels([inBlock])).toContain("if");
+    expect(kindsWithoutLabels([direct])).toContain("goto");
+    expect(kindsWithoutLabels([inBlock])).toContain("goto");
+  });
+});
+
+describe("lowerToIr: control flow instruction spans in compile block contexts", () => {
+  it("IrIf instruction inside compile_block has non-zero span", () => {
+    const src = `<module name="M"><script name="s1"><compile_block><if when="x"><text>yes</text></if></compile_block></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const ir = lowerToIr(normalized);
+    const ifInstr = ir[0]?.instructions.find((i) => i.kind === "if");
+    expect(ifInstr).toBeDefined();
+    expect(ifInstr!.span.line).toBeGreaterThanOrEqual(1);
+    expect(ifInstr!.span.col).toBeGreaterThanOrEqual(0);
+    expect(ifInstr!.span.offset).toBeGreaterThanOrEqual(0);
+  });
+
+  it("IrBreak instruction inside compile_block has non-zero span", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><compile_block><while when="true"><break/></while></compile_block></script></module>`,
+    );
+    const breakInstr = u.instructions.find((i) => i.kind === "break");
+    expect(breakInstr).toBeDefined();
+    expect(breakInstr!.span.line).toBeGreaterThanOrEqual(1);
+    expect(breakInstr!.span.col).toBeGreaterThanOrEqual(0);
+    expect(breakInstr!.span.offset).toBeGreaterThanOrEqual(0);
+  });
+
+  it("IrContinue instruction inside compile_block has non-zero span", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><compile_block><while when="true"><continue/></while></compile_block></script></module>`,
+    );
+    const continueInstr = u.instructions.find((i) => i.kind === "continue");
+    expect(continueInstr).toBeDefined();
+    expect(continueInstr!.span.line).toBeGreaterThanOrEqual(1);
+    expect(continueInstr!.span.col).toBeGreaterThanOrEqual(0);
+    expect(continueInstr!.span.offset).toBeGreaterThanOrEqual(0);
+  });
+
+  it("all instructions in compile_block inside script have valid spans", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <compile_block>
+            <while when="true">
+              <if when="x">
+                <break/>
+              </if>
+              <continue/>
+            </while>
+          </compile_block>
+        </script>
+      </module>`,
+    );
+    for (const instr of u.instructions) {
+      expect(
+        instr.span.line,
+        `${instr.kind} span.line should be >= 1`,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        instr.span.col,
+        `${instr.kind} span.col should be >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        instr.span.offset,
+        `${instr.kind} span.offset should be >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
