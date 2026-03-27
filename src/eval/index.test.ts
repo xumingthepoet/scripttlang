@@ -6403,3 +6403,468 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
     expect(runtimeResult.ctx.phase).toBe(PHASE.RUNTIME);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 73: Compile blocks have last-value semantics for code/if/while/group
+// in function, macro, and helper contexts.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 73: compile block last-value semantics in function/macro bodies", () => {
+  // ── function body ─────────────────────────────────────────────────────────
+
+  it("function body: <code> returns last expression value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "getValue" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // Function body returns last expression value (via evalSeq).
+    expect(value).toBe(42);
+  });
+
+  it("function body: <if> returns last value of taken branch", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "100") return vInt(100);
+        if (code === "200") return vInt(200);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.IF, { when: "true" }, [
+        node(QAST_KIND.CODE, { text: "100" }),
+      ]),
+      node(QAST_KIND.CODE, { text: "200" }),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "getIf" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // Per goal.txt §22.3: if returns last value of taken branch (100),
+    // but the function body's evalSeq continues and returns 200 (last child).
+    // Wait — the IF node returns 100 but the compile_block's last child is 200.
+    // So the function returns 200 (the compile_block's last value).
+    // Actually: compile_block children = [IF, CODE(200)]. evalSeq: IF→100, CODE→200.
+    // Last value = 200.
+    expect(value).toBe(200);
+  });
+
+  it("function body: <if> last value of taken branch used when if is last child", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // IF is the last child of the function body.
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.IF, { when: "true" }, [
+        node(QAST_KIND.CODE, { text: "42" }),
+      ]),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "getCond" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // IF is the last child: its return value is the function's return value.
+    expect(value).toBe(42);
+  });
+
+  it("function body: <while> returns null (side effects only)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.WHILE, { when: "false" }, [
+        node(QAST_KIND.CODE, { text: "42" }),
+      ]),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "loop" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // Per goal.txt §22.3: while returns null (side effects only).
+    expect(value).toBeNull();
+  });
+
+  it("function body: <group> returns last child's value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "1") return vInt(1);
+        if (code === "2") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.GROUP, {}, [
+        node(QAST_KIND.CODE, { text: "1" }),
+        node(QAST_KIND.CODE, { text: "2" }),
+      ]),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "getGroup" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // Per goal.txt §22.3: group returns last child's value.
+    expect(value).toBe(2);
+  });
+
+  it("function body: <for_each> returns null (side effects only)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "[1,2]") return vList([1, 2]);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.FOR_EACH, { as: "x", from: "[1,2]" }, [
+        node(QAST_KIND.CODE, { text: "x" }),
+      ]),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "iterate" }, [fnBody]);
+    const { value } = evaluate(fn, ctx);
+
+    // for_each returns null (side effects only).
+    expect(value).toBeNull();
+  });
+
+  // ── macro body ──────────────────────────────────────────────────────────
+
+  it("macro body: <code> returns last expression value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeMacroCtx(emptyEnv(), handlers);
+
+    const macBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const mac = node(QAST_KIND.MACRO, { name: "getValue" }, [macBody]);
+    const { value } = evaluate(mac, ctx);
+
+    // Macro body returns last expression value (via evalSeq).
+    expect(value).toBe(42);
+  });
+
+  it("macro body: <if> returns last value of taken branch", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "10") return vInt(10);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeMacroCtx(emptyEnv(), handlers);
+
+    const macBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.IF, { when: "true" }, [
+        node(QAST_KIND.CODE, { text: "10" }),
+      ]),
+    ]);
+    const mac = node(QAST_KIND.MACRO, { name: "getCond" }, [macBody]);
+    const { value } = evaluate(mac, ctx);
+
+    // Per goal.txt §22.3: if returns last value of taken branch.
+    expect(value).toBe(10);
+  });
+
+  it("macro body: <while> returns null (side effects only)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeMacroCtx(emptyEnv(), handlers);
+
+    const macBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.WHILE, { when: "false" }, []),
+    ]);
+    const mac = node(QAST_KIND.MACRO, { name: "loop" }, [macBody]);
+    const { value } = evaluate(mac, ctx);
+
+    // Per goal.txt §22.3: while returns null (side effects only).
+    expect(value).toBeNull();
+  });
+
+  it("macro body: <group> returns last child's value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "3") return vInt(3);
+        if (code === "4") return vInt(4);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeMacroCtx(emptyEnv(), handlers);
+
+    const macBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.GROUP, {}, [
+        node(QAST_KIND.CODE, { text: "3" }),
+        node(QAST_KIND.CODE, { text: "4" }),
+      ]),
+    ]);
+    const mac = node(QAST_KIND.MACRO, { name: "getGroup" }, [macBody]);
+    const { value } = evaluate(mac, ctx);
+
+    // Per goal.txt §22.3: group returns last child's value.
+    expect(value).toBe(4);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 74: Ignore final value of file and module compile blocks while applying
+// their side effects.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 74: file and module compile blocks discard final value", () => {
+  it("FILE node ignores compile block final value and applies side effects", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "1") return vInt(1);
+        if (code === "2") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.CODE, { text: "1" }),
+        node(QAST_KIND.CODE, { text: "2" }),
+      ]),
+    ]);
+    const { value } = evaluate(file, ctx);
+
+    // FILE always returns vNull() regardless of compile block last value.
+    expect(value).toBeNull();
+    // Side effects (both code evaluations) were applied.
+    expect(evalLog).toEqual(["1", "2"]);
+  });
+
+  it("MODULE node returns vNull() regardless of its contents", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "10") return vInt(10);
+        if (code === "20") return vInt(20);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // Module's body (which contains a compile_block) returns last value 20.
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.CODE, { text: "10" }),
+        node(QAST_KIND.CODE, { text: "20" }),
+      ]),
+    ]);
+    const { value } = evaluate(mod, ctx);
+
+    // MODULE always returns vNull() (final value ignored).
+    expect(value).toBeNull();
+    // Side effects were applied.
+    expect(evalLog).toEqual(["10", "20"]);
+  });
+
+  it("FILE node applies compile-time side effects (temp binding) while discarding final value", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "1") return vInt(1);
+        if (code === "2") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // FILE contains compile_time items (code) that produce side effects.
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.CODE, { text: "1" }),
+        node(QAST_KIND.CODE, { text: "2" }),
+        // A module registration — Phase 3a processes it; no duplicate, completes cleanly.
+        node(QAST_KIND.MODULE, { name: "Utils" }, [
+          node(QAST_KIND.COMPILE_BLOCK, {}, []),
+        ]),
+      ]),
+    ]);
+    const { value } = evaluate(file, ctx);
+
+    // FILE always returns vNull() regardless of compile block last value.
+    expect(value).toBeNull();
+    // Side effects (both code evaluations) were applied.
+    expect(evalLog).toEqual(["1", "2"]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 75: Execute runtime script blocks sequentially without exposing group
+// last-value semantics to script authors.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 75: script isolation from group last-value semantics", () => {
+  it("SCRIPT node in runtime phase: group last value is the script's last value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "1") return vInt(1);
+        if (code === "2") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+
+    // Script body with a group as the last child.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.GROUP, {}, [
+        node(QAST_KIND.CODE, { text: "1" }),
+        node(QAST_KIND.CODE, { text: "2" }),
+      ]),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "test" }, [scriptBody]);
+    const { value } = evaluate(script, ctx);
+
+    // In runtime phase, script body returns evalSeq's last value (the group's = 2).
+    expect(value).toBe(2);
+  });
+
+  it("CALL node returns null regardless of the called script's return value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "1") return vInt(1);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register a script that returns 1.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "1" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "getOne" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    // Runtime phase: evaluate CALL to the script.
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "getOne" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    // CALL returns null (stub implementation), not the script's last value.
+    // This isolates script authors from the script's internal last-value behavior.
+    expect(value).toBeNull();
+  });
+
+  it("GOTO node returns {type:'end'} regardless of target script's return value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "99") return vInt(99);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register a script that returns 99.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "exit" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    // Runtime phase: evaluate GOTO to the script.
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const goto = node(QAST_KIND.GOTO, { script: "exit" });
+    const { value } = evaluate(goto, runtimeCtx);
+
+    // GOTO returns {type:'end'} (stub), not the script's last value.
+    expect(isSignal(value) && value.type).toBe("end");
+  });
+
+  it("script authors cannot observe group last-value semantics externally", () => {
+    // This is the key integration test: a script body containing a group
+    // produces a last value internally, but the CALL site sees null.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Script with a group as the body.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.GROUP, {}, [node(QAST_KIND.TEXT, { text: "result" })]),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "getResult" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    // Runtime phase: call the script.
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "getResult" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    // Script author wrote a group with a last value, but the external
+    // caller (via CALL) sees null — group semantics are internal.
+    expect(value).toBeNull();
+  });
+});

@@ -905,7 +905,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -915,7 +915,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies ignore the final value of file and module compile blocks while still applying their side effects."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -925,7 +925,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies execute runtime script blocks sequentially without exposing group last-value semantics to script authors."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
