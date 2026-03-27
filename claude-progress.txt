@@ -3974,3 +3974,52 @@ Files changed:
 Verification:
 - npm run check: 1645 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 16)
+================================================
+
+Implemented Tasks 88/89: async evaluator, emitInput, and input suspend/resume.
+
+This was the most significant evaluator refactor so far. Key changes:
+
+1. evaluate() is now async (evaluate -> await evaluate):
+   - All internal calls updated to use await
+   - evalSeq(), executeScript(), lowerQuote() also async
+   - compileSource() in pipeline is now async
+   - All test files updated (eval: 425 calls, pipeline: 172, normalize: 10)
+
+2. emitInput added to EvalHandlers interface:
+   - emitInput(prompt, transform, env) -> Promise<string>
+   - Called by INPUT node to collect host-provided text
+   - Supports two paths:
+     a. emitInput provided: host collects + transforms input
+     b. emitInput absent: evalSeq(children) as transform (backward compat)
+
+3. Task 89: emitInput rejection = runtime error (no implicit retry)
+
+4. Fixes needed during transition:
+   - Task 64 validateCodeIdentifiers assertions were sync (not Promise)
+   - 15 tests needed fixes from async transition
+   - normalize/index.test.ts: added async to it callbacks with await
+
+Tests added (5 new):
+- emitInput called and result bound to variable
+- emitInput receives transform expression
+- Fallback to evalSeq(children) without emitInput
+- No children + no emitInput returns null
+- emitInput rejection → runtime error
+
+Completion status: 90/203 tasks passing (tasks 88, 89 completed)
+
+Files changed:
+- src/eval/index.ts: +146 lines (async, emitInput handler)
+- src/eval/types.ts: +27 lines (emitInput interface)
+- src/eval/index.test.ts: +1947 lines changed (all tests updated)
+- src/pipeline/index.ts: +31 lines (async)
+- src/pipeline/pipeline.test.ts: ~702 lines changed (all tests async)
+- src/normalize/index.test.ts: 42 lines (async it callbacks)
+- feature_list.json: Tasks 88, 89 marked as true
+
+Verification:
+- npm run check: 1650 tests, 0 lint errors, 0 format errors
+- npm run build: clean
