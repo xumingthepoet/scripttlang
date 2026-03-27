@@ -8393,6 +8393,99 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     }
   });
 
+  it("END terminates the whole runtime program — no further script execution after end signal", async () => {
+    // Per task 93: end terminates the whole runtime program and emits a terminal End event.
+    // The { type: "end" } signal IS the terminal End event that the host receives.
+    // Verify: (1) END returns end signal, (2) subsequent nodes do not run,
+    // (3) trying to execute another script after END returns end signal.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Script with TEXT before and after END.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before-end" }),
+      node(QAST_KIND.END),
+      node(QAST_KIND.TEXT, { text: "unreachable-after-end" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "finish" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    // First: execute the script. END returns end signal.
+    const { value } = await executeScript(afterCompile.env, "finish", handlers);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
+    // Only the text before END fired.
+    expect(events).toEqual([{ text: "before-end", tag: undefined }]);
+
+    // Second: trying to execute the same script again also returns end signal —
+    // the whole runtime program has terminated.
+    const { value: secondRun } = await executeScript(
+      afterCompile.env,
+      "finish",
+      handlers,
+    );
+    expect(isSignal(secondRun)).toBe(true);
+    if (isSignal(secondRun)) expect(secondRun.type).toBe("end");
+  });
+
+  it("END in a called script terminates the whole program — caller does not resume", async () => {
+    // END inside a called script propagates end signal through CALL and terminates
+    // the whole program. The caller does not resume.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Callee: TEXT, then END.
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "callee-running" }),
+      node(QAST_KIND.END),
+      node(QAST_KIND.TEXT, { text: "callee-after-end" }),
+    ]);
+    const calleeScript = node(QAST_KIND.SCRIPT, { name: "terminator" }, [
+      calleeBody,
+    ]);
+
+    // Caller: TEXT, calls callee, TEXT (should not run after callee's END).
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "caller-before" }),
+      node(QAST_KIND.CALL, { script: "terminator" }),
+      node(QAST_KIND.TEXT, { text: "caller-after-call" }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+
+    const { ctx: afterCallee } = await evaluate(calleeScript, compileCtx);
+    const { ctx: afterCaller } = await evaluate(callerScript, afterCallee);
+
+    const { value } = await executeScript(afterCaller.env, "caller", handlers);
+    // END signal propagated through CALL — whole program terminated.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
+    // Only texts before END fired.
+    expect(events).toEqual([
+      { text: "caller-before", tag: undefined },
+      { text: "callee-running", tag: undefined },
+    ]);
+  });
+
   it("GOTO returns end signal (clears call stack, transfers to target)", async () => {
     // Per goal.txt: goto clears the call stack and transfers to the target script.
     // The evaluator's isGoto handler returns { type: "end" }.
