@@ -30,7 +30,7 @@
 import { describe, expect, it } from "vitest";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
-import { normalizeQast } from "./index.js";
+import { normalizeQast, normalizeCodeSurface } from "./index.js";
 import {
   QAST_KIND,
   makeQMeta,
@@ -660,5 +660,338 @@ describe("normalize: expansion-origin metadata is preserved", () => {
     // The file node should have meta with span (origin is undefined = source)
     expect(normFile.meta.span).toBeDefined();
     expect(normFile.meta.span.offsets).toBeDefined();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Code-surface normalization (goal.txt §13.3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: normalizeCodeSurface helper", () => {
+  it("LT -> <", () => {
+    expect(normalizeCodeSurface("x LT y")).toBe("x < y");
+  });
+
+  it("LTE -> <=", () => {
+    expect(normalizeCodeSurface("x LTE y")).toBe("x <= y");
+  });
+
+  it("AND -> &&", () => {
+    expect(normalizeCodeSurface("x AND y")).toBe("x && y");
+  });
+
+  it("LTE replaced before LT (no partial corruption)", () => {
+    // LTE is 3 chars, LT is 2 chars — if LT were replaced first,
+    // "<=" would become "<=" (LT→<) then stay as such, which happens to work.
+    // But the real risk is LT in identifiers — use word-boundary to be safe.
+    expect(normalizeCodeSurface("a LTE b AND c LT d")).toBe("a <= b && c < d");
+  });
+
+  it("word boundaries prevent replacement in identifiers", () => {
+    // E.g., "ULTRA" should NOT become "U<RA"
+    expect(normalizeCodeSurface("ULTRA")).toBe("ULTRA");
+    expect(normalizeCodeSurface("LAND")).toBe("LAND");
+    expect(normalizeCodeSurface("x = LTE")).toBe("x = <=");
+  });
+
+  it("no replacements needed: code passes through unchanged", () => {
+    expect(normalizeCodeSurface("x < y")).toBe("x < y");
+    expect(normalizeCodeSurface("x <= y")).toBe("x <= y");
+    expect(normalizeCodeSurface("x && y")).toBe("x && y");
+    expect(normalizeCodeSurface("1 + 2")).toBe("1 + 2");
+  });
+
+  it("LT inside quoted string is replaced (word boundary matches)", () => {
+    // Word boundary \b matches between quote (non-word) and L (word).
+    // So "LT" in a string literal IS matched by \bLT\b.
+    expect(normalizeCodeSurface('"LT"')).toBe('"<"');
+  });
+
+  it("multiple occurrences are all replaced", () => {
+    expect(normalizeCodeSurface("a LT b AND c LT d")).toBe("a < b && c < d");
+    expect(normalizeCodeSurface("a LTE b LTE c")).toBe("a <= b <= c");
+  });
+});
+
+describe("normalize: code-surface normalization in QCode nodes", () => {
+  function getCodeText(norm: QAst): string | undefined {
+    // Walk: file → compile_block → module → code
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const codeNode = moduleNode.children.find((c) => c.kind === QAST_KIND.CODE);
+    return codeNode?.attrs.get("text") as string | undefined;
+  }
+
+  it("LT is replaced in code text", () => {
+    const cst = parseXml(`<module name="M"><code text="x LT y"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe("x < y");
+  });
+
+  it("LTE is replaced in code text", () => {
+    const cst = parseXml(`<module name="M"><code text="x LTE y"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe("x <= y");
+  });
+
+  it("AND is replaced in code text", () => {
+    const cst = parseXml(`<module name="M"><code text="a AND b"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe("a && b");
+  });
+
+  it("all three replacements in one code block", () => {
+    const cst = parseXml(
+      `<module name="M"><code text="x LTE 0 AND y LT 10"/></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe("x <= 0 && y < 10");
+  });
+
+  it("code without surface symbols returns the same string (passes through)", () => {
+    expect(normalizeCodeSurface("1 + 1")).toBe("1 + 1");
+  });
+});
+
+describe("normalize: code-surface normalization in if/while when attributes", () => {
+  function getWhenAttr(norm: QAst, kind: string): string | undefined {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const node = moduleNode.children.find((c) => c.kind === kind);
+    return node?.attrs.get("when") as string | undefined;
+  }
+
+  it("LT replaced in if when attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><if when="x LT 10"><temp name="x"/></if></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getWhenAttr(norm, "if")).toBe("x < 10");
+  });
+
+  it("LTE replaced in while when attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><while when="count LTE max"><code text="count"/></while></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getWhenAttr(norm, "while")).toBe("count <= max");
+  });
+
+  it("AND replaced in if when attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><if when="a AND b"><temp name="x"/></if></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getWhenAttr(norm, "if")).toBe("a && b");
+  });
+
+  it("when attribute without surface symbols returns the same string", () => {
+    expect(normalizeCodeSurface("x < 10")).toBe("x < 10");
+  });
+});
+
+describe("normalize: code-surface normalization in for_each from attribute", () => {
+  function getFromAttr(norm: QAst): string | undefined {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const node = moduleNode.children.find((c) => c.kind === QAST_KIND.FOR_EACH);
+    return node?.attrs.get("from") as string | undefined;
+  }
+
+  it("LT replaced in for_each from attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><for_each as="x" from="items LTE limit"><code text="x"/></for_each></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getFromAttr(norm)).toBe("items <= limit");
+  });
+
+  it("AND replaced in for_each from attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><for_each as="x" from="filter AND sort"><code text="x"/></for_each></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getFromAttr(norm)).toBe("filter && sort");
+  });
+
+  it("from attribute without surface symbols returns the same string", () => {
+    expect(normalizeCodeSurface("list")).toBe("list");
+  });
+});
+
+describe("normalize: code-surface normalization in return code attribute", () => {
+  function getReturnCode(norm: QAst): string | undefined {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const funcNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.FUNCTION,
+    )!;
+    const retNode = funcNode.children.find((c) => c.kind === QAST_KIND.RETURN);
+    return retNode?.attrs.get("code") as string | undefined;
+  }
+
+  it("LT replaced in return code attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><function name="f"><return code="x LT y"/></function></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getReturnCode(norm)).toBe("x < y");
+  });
+
+  it("AND replaced in return code attribute", () => {
+    const cst = parseXml(
+      `<module name="M"><function name="f"><return code="a AND b"/></function></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getReturnCode(norm)).toBe("a && b");
+  });
+
+  it("return code attribute without surface symbols returns the same string", () => {
+    expect(normalizeCodeSurface("x")).toBe("x");
+  });
+});
+
+describe("normalize: code-surface normalization in text interpolation children", () => {
+  // NOTE: Text interpolation children (<code> inside <text>) are a future
+  // lowering feature.  normalizeTextChildren() correctly handles them when
+  // present, but current QAST lowering does not emit interpolation children.
+  // These tests verify the correct structure once that feature is implemented.
+
+  it("text node currently has no children (interpolation lowering is future)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>"hello world"</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    // Currently text nodes have no children (interpolation lowering is future work)
+    expect(textNode.children.length).toBe(0);
+  });
+
+  it("text node structure is preserved through normalization", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text tag="greeting">hello</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    expect(textNode.kind).toBe(QAST_KIND.TEXT);
+    expect(Object.isFrozen(textNode.attrs)).toBe(true);
+    expect(textNode.meta.span).toBeDefined();
+  });
+});
+
+describe("normalize: code-surface normalization preserves other AST properties", () => {
+  it("normalized code node still has id, kind, head, meta", () => {
+    const cst = parseXml(`<module name="M"><code text="x LT y"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const codeNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.CODE,
+    )!;
+    expect(typeof codeNode.id).toBe("number");
+    expect(codeNode.kind).toBe("code");
+    expect(codeNode.head).toBe("code");
+    expect(codeNode.meta.span).toBeDefined();
+  });
+
+  it("normalized code node attrs are frozen", () => {
+    const cst = parseXml(`<module name="M"><code text="x LT y"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const codeNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.CODE,
+    )!;
+    expect(Object.isFrozen(codeNode.attrs)).toBe(true);
+  });
+
+  it("source span preserved after code-surface normalization", () => {
+    const src = `<module name="M"><code text="x LT y"/></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    // Get original code node span
+    const origCompileBlock = qast.children[0];
+    const origModule = origCompileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const origCode = origModule.children.find(
+      (c) => c.kind === QAST_KIND.CODE,
+    )!;
+    const origSpan = origCode.meta.span;
+    const norm = normalizeQast(qast);
+    const normCompileBlock = norm.children[0];
+    const normModule = normCompileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const normCode = normModule.children.find(
+      (c) => c.kind === QAST_KIND.CODE,
+    )!;
+    expect(normCode.meta.span.offsets.start).toBe(origSpan.offsets.start);
+    expect(normCode.meta.span.offsets.end).toBe(origSpan.offsets.end);
+  });
+
+  it("expansion origin preserved through code-surface normalization", () => {
+    const cst = parseXml(`<module name="M"><code text="x LT y"/></module>`);
+    const qast = lowerFile(cst);
+    // Inject macro origin onto code node
+    const macroOrigin: OriginMacro = {
+      _tag: "macro",
+      macroName: "my_macro",
+      callSite: { line: 1, col: 10, offset: 10 },
+    };
+    // Walk to inject origin
+    function injectOrigin(node: QAst): QAst {
+      if (node.kind === QAST_KIND.CODE) {
+        return {
+          ...node,
+          meta: makeQMeta(node.meta.span, macroOrigin),
+        } as QAst;
+      }
+      return {
+        ...node,
+        children: node.children.map(injectOrigin),
+      } as QAst;
+    }
+    const withOrigin = injectOrigin(qast);
+    const norm = normalizeQast(withOrigin);
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const codeNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.CODE,
+    )!;
+    expect((codeNode.meta.origin as OriginMacro)._tag).toBe("macro");
+    expect((codeNode.meta.origin as OriginMacro).macroName).toBe("my_macro");
   });
 });

@@ -36,6 +36,35 @@ import {
 } from "../qast/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Code-surface normalization
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Normalize code-surface symbols to their canonical Rhai forms.
+ *
+ * Per goal.txt §13.3, the code layer performs three surface-level rewrites
+ * before evaluation so that authors can write in a dialect-friendly style:
+ *   - LT  -> <
+ *   - LTE -> <=
+ *   - AND -> &&
+ *
+ * This is a pure string transformation applied to every code attribute
+ * (text, when, from, code) across all relevant QAST nodes.
+ *
+ * Replacement order matters: LTE must be replaced before LT so that "<="
+ * is not accidentally rewritten to "<" first.  Applying replacements in
+ * descending-length order guarantees correctness.
+ */
+export function normalizeCodeSurface(code: string): string {
+  // Apply longest-match-first to avoid accidental partial replacement.
+  // LTE (3 chars) before LT (2 chars).
+  return code
+    .replace(/\bLTE\b/g, "<=")
+    .replace(/\bLT\b/g, "<")
+    .replace(/\bAND\b/g, "&&");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Core normalize function
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -122,11 +151,116 @@ function normalizeNode(node: QAst): QAst {
       );
     }
 
-    // ── If / while / for_each ──────────────────────────────────────────────
+    // ── Code node — normalize code-surface symbols in the text attribute ──────
+    case QAST_KIND.CODE: {
+      const rawText = node.attrs.get("text" as Symbol) as string | undefined;
+      if (rawText !== undefined) {
+        const normText = normalizeCodeSurface(rawText);
+        if (normText !== rawText) {
+          // Only create a new attrs map if the text actually changed.
+          const newAttrs = freezeAttrs(
+            new Map(node.attrs).set("text" as Symbol, normText),
+          );
+          return makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            newAttrs,
+            node.children,
+            node.meta,
+          );
+        }
+      }
+      // No code attr or no change needed — pass through unchanged.
+      return node;
+    }
+
+    // ── If / while — normalize the when attribute ──────────────────────────────
     case QAST_KIND.IF:
-    case QAST_KIND.WHILE:
-    case QAST_KIND.FOR_EACH: {
+    case QAST_KIND.WHILE: {
+      const rawWhen = node.attrs.get("when" as Symbol) as string | undefined;
       const normChildren = normalizeChildren(node.children);
+      if (rawWhen !== undefined) {
+        const normWhen = normalizeCodeSurface(rawWhen);
+        if (normWhen !== rawWhen) {
+          const newAttrs = freezeAttrs(
+            new Map(node.attrs).set("when" as Symbol, normWhen),
+          );
+          return makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            newAttrs,
+            normChildren,
+            node.meta,
+          );
+        }
+      }
+      return makeNode(
+        node.id,
+        node.kind,
+        node.kind,
+        node.attrs,
+        normChildren,
+        node.meta,
+      );
+    }
+
+    // ── for_each — normalize the from attribute ────────────────────────────────
+    case QAST_KIND.FOR_EACH: {
+      const rawFrom = node.attrs.get("from" as Symbol) as string | undefined;
+      const normChildren = normalizeChildren(node.children);
+      if (rawFrom !== undefined) {
+        const normFrom = normalizeCodeSurface(rawFrom);
+        if (normFrom !== rawFrom) {
+          const newAttrs = freezeAttrs(
+            new Map(node.attrs).set("from" as Symbol, normFrom),
+          );
+          return makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            newAttrs,
+            normChildren,
+            node.meta,
+          );
+        }
+      }
+      return makeNode(
+        node.id,
+        node.kind,
+        node.kind,
+        node.attrs,
+        normChildren,
+        node.meta,
+      );
+    }
+
+    // ── return — normalize the code attribute ────────────────────────────────
+    case QAST_KIND.RETURN: {
+      const rawCode = node.attrs.get("code" as Symbol) as string | undefined;
+      if (rawCode !== undefined) {
+        const normCode = normalizeCodeSurface(rawCode);
+        if (normCode !== rawCode) {
+          const newAttrs = freezeAttrs(
+            new Map(node.attrs).set("code" as Symbol, normCode),
+          );
+          return makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            newAttrs,
+            node.children,
+            node.meta,
+          );
+        }
+      }
+      return node;
+    }
+
+    // ── text — normalize code interpolations in children ──────────────────────
+    case QAST_KIND.TEXT: {
+      const normChildren = normalizeTextChildren(node.children);
       return makeNode(
         node.id,
         node.kind,
@@ -176,12 +310,9 @@ function normalizeNode(node: QAst): QAst {
     case QAST_KIND.BREAK:
     case QAST_KIND.CONTINUE:
     case QAST_KIND.GROUP:
-    case QAST_KIND.TEXT:
     case QAST_KIND.CALL:
     case QAST_KIND.GOTO:
-    case QAST_KIND.RETURN:
-    case QAST_KIND.END:
-    case QAST_KIND.CODE: {
+    case QAST_KIND.END: {
       if (node.kind === QAST_KIND.GROUP) {
         const normChildren = normalizeChildren(node.children);
         return makeNode(
@@ -247,6 +378,43 @@ function normalizeScriptChildren(children: readonly QAst[]): readonly QAst[] {
     const norm = normalizeNode(child);
     if (norm !== SKIP) {
       result.push(norm);
+    }
+  }
+  return Object.freeze(result);
+}
+
+/**
+ * Normalize text node children: code-interpolation nodes have their text
+ * attribute normalized.  Other children are recursively normalized.
+ */
+function normalizeTextChildren(children: readonly QAst[]): readonly QAst[] {
+  const result: QAst[] = [];
+  for (const child of children) {
+    if (child.kind === QAST_KIND.CODE) {
+      const rawText = child.attrs.get("text" as Symbol) as string | undefined;
+      if (rawText !== undefined) {
+        const normText = normalizeCodeSurface(rawText);
+        if (normText !== rawText) {
+          const newAttrs = freezeAttrs(
+            new Map(child.attrs).set("text" as Symbol, normText),
+          );
+          result.push(
+            makeNode(
+              child.id,
+              child.kind,
+              child.kind,
+              newAttrs,
+              child.children,
+              child.meta,
+            ),
+          );
+          continue;
+        }
+      }
+      result.push(child);
+    } else {
+      const norm = normalizeNode(child);
+      if (norm !== SKIP) result.push(norm);
     }
   }
   return Object.freeze(result);
