@@ -1234,6 +1234,205 @@ describe("eval — directives accumulate in compile env for later items", () => 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Task 70 — preserve lexical visibility order for alias, import, require
+// ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt and Task 70: alias, import, and require directives must preserve
+// lexical visibility order. Each directive in a sequence is evaluated in order,
+// and later directives can see the effects of earlier ones.
+//
+// The implementation: each directive handler returns a new ctx with an updated env,
+// so subsequent directives see all accumulated effects.
+//
+// These tests cover all combinations of directives and verify that the ordering
+// is preserved (each subsequent directive sees the accumulated env from prior ones).
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 70 — lexical visibility order for alias, import, require", () => {
+  // alias → alias: second alias sees the first alias already registered
+  it("alias then alias: second alias sees the first alias in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "A", from: "Alpha" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.ALIAS, { as: "B", from: "Beta" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Both aliases are visible
+    expect((getModuleEntry(ctx3.env, "A") as { from: string }).from).toBe(
+      "Alpha",
+    );
+    expect((getModuleEntry(ctx3.env, "B") as { from: string }).from).toBe(
+      "Beta",
+    );
+  });
+
+  // require → require: second require sees the first require already registered
+  it("require then require: both requires accumulate in env", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "M1" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "M2" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    expect(getRequiredModules(ctx3.env).has("M1")).toBe(true);
+    expect(getRequiredModules(ctx3.env).has("M2")).toBe(true);
+  });
+
+  // alias → require: require sees alias already registered
+  it("alias then require: require sees alias in env (alias must be registered first)", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "M", from: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "M" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Alias is visible
+    expect((getModuleEntry(ctx3.env, "M") as { from: string }).from).toBe(
+      "Macros",
+    );
+    // Require is also recorded
+    expect(getRequiredModules(ctx3.env).has("M")).toBe(true);
+  });
+
+  // require → alias: alias sees require already registered
+  it("require then alias: alias is registered in env alongside require", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "Lib" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.ALIAS, { as: "L", from: "Lib" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Both are visible
+    expect(getRequiredModules(ctx3.env).has("Lib")).toBe(true);
+    expect((getModuleEntry(ctx3.env, "L") as { from: string }).from).toBe(
+      "Lib",
+    );
+  });
+
+  // require → use: both accumulate in the right order
+  it("require then use: both accumulate in env in lexical order", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.REQUIRE, { module: "Core" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.USE, { module: "Extensions" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Both are recorded in order
+    expect(getRequiredModules(ctx3.env).has("Core")).toBe(true);
+    expect(getUsedModules(ctx3.env).has("Extensions")).toBe(true);
+  });
+
+  // import → alias: alias sees import's callable registered
+  it("import then alias: alias is registered alongside imported callables", () => {
+    // Simulate an import that registers a callable
+    const importLookup = {
+      evalCode: () => vNull(),
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      lookupCallable: (name: string, _env: Env) => {
+        if (name === "helper") {
+          return {
+            variant: "local",
+            node: node(QAST_KIND.FUNCTION, { name: "helper" }),
+          };
+        }
+        return undefined;
+      },
+      resolveModule: (name: string) => name,
+    };
+    const ctx1 = makeCompileCtx(emptyEnv(), importLookup);
+    const n1 = node(QAST_KIND.IMPORT, { function: "helper", from: "Utils" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.ALIAS, { as: "U", from: "Utils" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Import registered "helper" as a callable
+    expect(isCallableBound(ctx3.env, "helper")).toBe(true);
+    // Alias is also registered
+    expect((getModuleEntry(ctx3.env, "U") as { from: string }).from).toBe(
+      "Utils",
+    );
+  });
+
+  // alias → import: import uses alias to resolve module
+  it("alias then import: import sees alias when resolving module name", () => {
+    // Alias "U" → "Utils" is registered first. Then import uses "U" as the module name.
+    const importLookup = {
+      evalCode: () => vNull(),
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      lookupCallable: (name: string, _env: Env) => {
+        if (name === "process") {
+          return {
+            variant: "local",
+            node: node(QAST_KIND.FUNCTION, { name: "process" }),
+          };
+        }
+        return undefined;
+      },
+      resolveModule: (name: string) => name,
+    };
+    const ctx1 = makeCompileCtx(emptyEnv(), importLookup);
+    const n1 = node(QAST_KIND.ALIAS, { as: "U", from: "Utils" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.IMPORT, { function: "process", from: "U" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Alias is registered
+    expect((getModuleEntry(ctx3.env, "U") as { from: string }).from).toBe(
+      "Utils",
+    );
+    // Import registered "process" as callable
+    expect(isCallableBound(ctx3.env, "process")).toBe(true);
+  });
+
+  // Three-way: alias → require → use: all accumulate in order
+  it("alias then require then use: all three accumulate in env in lexical order", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, { as: "M", from: "Macros" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "Core" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const n3 = node(QAST_KIND.USE, { module: "Extensions" });
+    const { ctx: ctx4 } = evaluate(n3, ctx3);
+
+    // All three directives are visible in the final env
+    expect((getModuleEntry(ctx4.env, "M") as { from: string }).from).toBe(
+      "Macros",
+    );
+    expect(getRequiredModules(ctx4.env).has("Core")).toBe(true);
+    expect(getUsedModules(ctx4.env).has("Extensions")).toBe(true);
+  });
+
+  // Edge case: directive with no effect still returns updated ctx
+  it("directive with missing attrs returns updated ctx (env still advances)", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.ALIAS, {}); // missing as/from
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "Lib" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+
+    // Require still accumulated even though alias had no effect
+    expect(getRequiredModules(ctx3.env).has("Lib")).toBe(true);
+  });
+
+  // Reverse order: use → require → alias
+  it("use then require then alias: reverse order also preserves visibility", () => {
+    const ctx1 = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const n1 = node(QAST_KIND.USE, { module: "Extensions" });
+    const { ctx: ctx2 } = evaluate(n1, ctx1);
+    const n2 = node(QAST_KIND.REQUIRE, { module: "Core" });
+    const { ctx: ctx3 } = evaluate(n2, ctx2);
+    const n3 = node(QAST_KIND.ALIAS, { as: "C", from: "Core" });
+    const { ctx: ctx4 } = evaluate(n3, ctx3);
+
+    // All visible in reverse order
+    expect(getUsedModules(ctx4.env).has("Extensions")).toBe(true);
+    expect(getRequiredModules(ctx4.env).has("Core")).toBe(true);
+    expect((getModuleEntry(ctx4.env, "C") as { from: string }).from).toBe(
+      "Core",
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // eval — function / macro declaration (compile-time)
 // ─────────────────────────────────────────────────────────────────────────────
 
