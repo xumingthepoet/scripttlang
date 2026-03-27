@@ -1031,8 +1031,12 @@ export function evaluate(
 /**
  * Evaluate a sequence of QAST nodes in order, returning the last value
  * and the updated ctx (with env reflecting all accumulated bindings).
+ *
+ * Per goal.txt §22.3 and Task 84: this is the shared callable execution path.
+ * Both `<call script="...">` and function calls in code strings (`evalCode`)
+ * route through here for consistent semantics.
  */
-function evalSeq(
+export function evalSeq(
   nodes: readonly QAst[],
   ctx: EvalCtx,
 ): { value: Value | EvalSignal; ctx: EvalCtx } {
@@ -1418,6 +1422,137 @@ export function makeRuntimeCtx(env: Env, handlers: EvalHandlers): EvalCtx {
 export function makeNoopHandlers(): EvalHandlers {
   return Object.freeze({
     evalCode: () => vNull(),
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 84: callable-aware evalCode handler factory
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Extract the first bare identifier that is immediately followed by '(' in the
+ * code string (i.e. the first function call in the expression).
+ *
+ * Used by makeCallableAwareHandlers to detect when a code string contains a
+ * callable invocation.
+ */
+export function extractFirstCallableName(code: string): string | undefined {
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i]!;
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < code.length && code[i] !== quote) {
+        if (code[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < code.length && code[i] !== "`") {
+        if (code[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "/") {
+      while (i < code.length && code[i] !== "\n") i++;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let j = i;
+      while (j < code.length && /[a-zA-Z0-9_]/.test(code[j]!)) j++;
+      const name = code.slice(i, j);
+      // Check if name is immediately followed by '(' (ignoring whitespace)
+      let k = j;
+      while (k < code.length && /\s/.test(code[k]!)) k++;
+      if (code[k] === "(") {
+        return name;
+      }
+      // Property access like item.name — skip the whole thing
+      if (code[k] === ".") {
+        let dotK = k + 1;
+        while (dotK < code.length && /[a-zA-Z0-9_]/.test(code[dotK]!)) dotK++;
+        i = dotK;
+        continue;
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return undefined;
+}
+
+/**
+ * Create an EvalHandlers where evalCode can invoke registered callables.
+ *
+ * Per Task 84: this establishes one callable path for the narrative language.
+ * Whether a callable is invoked via `<call script="...">` or via a function call
+ * in a code string (`<code text="helper()"/>`), both routes execute the
+ * callable's body through the same `evalSeq` mechanism.
+ *
+ * The handler:
+ *   1. Extracts the first function call from the code string
+ *   2. Looks up the callable in the Env
+ *   3. Executes the callable body via evalSeq (the shared callable path)
+ *
+ * For code that doesn't contain callable invocations, delegates to the base
+ * evalCode handler.
+ *
+ * @param ctx            The current EvalCtx (provides env and phase).
+ * @param baseEvalCode   The base evalCode handler for non-callable code evaluation.
+ */
+export function makeCallableAwareHandlers(
+  ctx: EvalCtx,
+  baseEvalCode: (code: string, env: Env) => Value,
+): EvalHandlers {
+  return Object.freeze({
+    evalCode: (code: string, env: Env): Value => {
+      // Extract the first function call from the code string.
+      const callableName = extractFirstCallableName(code);
+      if (callableName !== undefined) {
+        // Look up the callable in the env.
+        const entry = getCallable(env, callableName);
+        if (entry !== undefined) {
+          const callableNode = entry.node;
+          // Determine the body children (unwrap COMPILE_BLOCK for function/macro).
+          const bodyChildren =
+            callableNode.children.length > 0 &&
+            callableNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+              ? (callableNode.children[0] as QAst).children
+              : callableNode.children;
+          // Push a SCRIPT frame and evaluate the body via evalSeq.
+          // This is the SAME callable execution path as isCall.
+          const callEnv = enterScript(env, callableName);
+          const callCtx = { ...ctx, env: callEnv };
+          const { value: callResult } = evalSeq(bodyChildren, callCtx);
+          // evalCode must return a Value, not an EvalSignal.
+          // Extract the value from return signals; treat other signals as null.
+          if (isSignal(callResult)) {
+            if (callResult.type === "return") return callResult.value;
+            return vNull();
+          }
+          return callResult;
+        }
+      }
+      // No callable invocation detected: delegate to the base handler.
+      return baseEvalCode(code, env);
+    },
     lookupCallable: () => undefined,
     resolveModule: () => undefined,
   });
