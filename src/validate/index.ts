@@ -359,7 +359,6 @@ function walk(node: QAst, errors: ValidationError[]): void {
     case QAST_KIND.RETURN:
     case QAST_KIND.END:
     case QAST_KIND.CODE:
-    case QAST_KIND.ALIAS:
     case QAST_KIND.IMPORT:
     case QAST_KIND.REQUIRE:
     case QAST_KIND.USE: {
@@ -369,6 +368,31 @@ function walk(node: QAst, errors: ValidationError[]): void {
         for (const child of node.children) {
           walk(child, errors);
         }
+      }
+      break;
+    }
+
+    // ── Alias: check for dotted `from` targets (potential absolute module name) ─
+    case QAST_KIND.ALIAS: {
+      const from = node.attrs.get("from") as string | undefined;
+      // If `from` contains a dot, it could be an absolute module name like
+      // "Game.UI".  This is valid, but we emit a lint warning so authors are
+      // aware the target might look like a flat absolute module name rather
+      // than a nested path.  This prevents accidental confusion between
+      // <alias from="A.B"> (reference to module "A.B") and
+      // <module name="A"><module name="B"> (actual nested modules).
+      if (from !== undefined && from.includes(".")) {
+        errors.push({
+          message:
+            `alias \`from="${from}"\` looks like an absolute module name; ` +
+            `if a flat module named "${from}" exists, consider using it directly; ` +
+            `if you meant a nested path (module "${from.split(".")[0]}" containing "${from.split(".").slice(1).join(".")}"), ` +
+            `this alias will not reach the nested module`,
+          nodeId: node.id,
+          kind: node.kind,
+          span: locOf(node),
+          severity: "warning",
+        });
       }
       break;
     }
@@ -449,7 +473,12 @@ function recurseChild(child: QAst, errors: ValidationError[]): void {
     case QAST_KIND.IF:
     case QAST_KIND.WHILE:
     case QAST_KIND.FOR_EACH:
-    case QAST_KIND.INPUT: {
+    case QAST_KIND.INPUT:
+    /* falls through */
+    case QAST_KIND.ALIAS:
+    case QAST_KIND.IMPORT:
+    case QAST_KIND.REQUIRE:
+    case QAST_KIND.USE: {
       walk(child, errors);
       break;
     }

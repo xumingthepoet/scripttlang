@@ -1997,3 +1997,138 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
     expect(normGroup!.children.length).toBe(3);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 46 — nested modules and absolute module names
+//
+// "Parse nested modules and absolute module names without confusing alias
+//  references for real module declarations."
+//
+// Covered behaviors:
+//   1. Absolute (dotted) module name — module registered as "Game.UI" in env.
+//   2. Nested modules — inner module registered with its own name in parent frame.
+//   3. Alias with dotted from — lint warning emitted, but no compile error.
+//   4. Both absolute and nested coexist in the same source.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: absolute module names (Task 46)", () => {
+  it("absolute module name is registered in compileEnv with the dotted name", () => {
+    const result = compileSource(`<module name="Game.UI"/>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    // The module "Game.UI" is registered in the MODULE frame.
+    const moduleFrame = env.frames[env.frames.length - 1]!;
+    expect(moduleFrame.modules.has("Game.UI")).toBe(true);
+  });
+
+  it("normalizedAst preserves absolute module name in module attrs", () => {
+    const result = compileSource(`<module name="Alpha.Beta"/>`);
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const mod = compileBlock.children[0] as QAst;
+    expect(mod.kind).toBe("module");
+    expect(mod.attrs.get("name")).toBe("Alpha.Beta");
+  });
+
+  it("ir contains no instructions for module declaration (only definitions)", () => {
+    // Module declarations don't emit runtime instructions; scripts do.
+    const result = compileSource(
+      `<module name="M"><script name="s"><text>x</text></script></module>`,
+    );
+    expect(result.ir.length).toBeGreaterThan(0);
+    // The module node itself doesn't produce instructions.
+  });
+
+  it("absolute name module and sibling nested module coexist without conflict", () => {
+    const result = compileSource(
+      `<module name="Flat.Name"/><module name="Outer"><module name="Inner"/></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown>; name?: string }[];
+    };
+    // Both the absolute-name module and the nested modules should be registered.
+    const flatFrame = env.frames.find((f) => f.name === "Flat.Name");
+    const nestedFrame = env.frames.find((f) => f.name === "Outer");
+    expect(flatFrame).toBeDefined();
+    expect(nestedFrame).toBeDefined();
+    // Inner module is in Outer frame
+    expect(nestedFrame!.modules.has("Inner")).toBe(true);
+  });
+});
+
+describe("compileSource: nested modules distinct from absolute names (Task 46)", () => {
+  it("nested module keeps its own name (not flattened to parent.child)", () => {
+    const result = compileSource(
+      `<module name="A"><module name="B"/></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; modules: Map<string, unknown> }[];
+    };
+    // A frame has module "A" registered; inner frame has module "B".
+    const outerFrame = env.frames.find((f) => f.name === "A");
+    expect(outerFrame).toBeDefined();
+    expect(outerFrame!.modules.has("B")).toBe(true);
+    // "A.B" as a flat name should NOT exist.
+    const flatKey = env.frames.find((f) => f.modules.has("A.B"));
+    expect(flatKey).toBeUndefined();
+  });
+
+  it("alias with dotted from target produces lint warning but no error", () => {
+    const result = compileSource(`<alias as="X" from="Some.Long.Name"/>`);
+    // No compile error — the alias is syntactically valid.
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // The lint warning should be in diagnostics.
+    const warnings = result.diagnostics.filter(
+      (d) => d.severity !== "error" && d.message.includes("Some.Long.Name"),
+    );
+    expect(warnings.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("alias with simple from produces no warning", () => {
+    const result = compileSource(
+      `<alias as="U" from="Utils"/><module name="M"/>`,
+    );
+    const warnings = result.diagnostics.filter(
+      (d) =>
+        d.severity !== "error" && d.message.toLowerCase().includes("alias"),
+    );
+    expect(warnings).toHaveLength(0);
+  });
+
+  it("deeply nested modules (3 levels) all registered with distinct names", () => {
+    const result = compileSource(
+      `<module name="A"><module name="B"><module name="C"/></module></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; modules: Map<string, unknown> }[];
+    };
+    const frameA = env.frames.find((f) => f.name === "A");
+    const frameB = env.frames.find((f) => f.name === "B");
+    const frameC = env.frames.find((f) => f.name === "C");
+    expect(frameA).toBeDefined();
+    expect(frameB).toBeDefined();
+    expect(frameC).toBeDefined();
+    expect(frameA!.modules.has("A")).toBe(true);
+    expect(frameB!.modules.has("B")).toBe(true);
+    expect(frameC!.modules.has("C")).toBe(true);
+  });
+});

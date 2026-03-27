@@ -990,6 +990,112 @@ describe("validateQast — attribute validation (Task 43)", () => {
     expect(errors).toHaveLength(0);
   });
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 46 — nested modules and absolute module names
+  //
+  // "Parse nested modules and absolute module names without confusing alias
+  //  references for real module declarations."
+  //
+  // Key scenarios:
+  //   1. <alias from="Some.Long.Name"> produces a lint warning because the dotted
+  //      target looks like an absolute module name (e.g. "Game.UI"), which could
+  //      be confused with a flat module named "Game.UI" vs. a nested path.
+  //   2. <alias from="SimpleName"> produces no warning (no dot → not ambiguous).
+  //   3. <module name="Game.UI"> (absolute name) is accepted as a single module.
+  //   4. <module name="Outer"><module name="Inner"/></module> (nested) is accepted.
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("accepts alias with simple (non-dotted) from target with no warning", () => {
+    // No dot in "Utils" → not an absolute module name pattern → no warning.
+    const m = mod("M", [node(QAST_KIND.ALIAS, { as: "U", from: "Utils" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("produces a lint warning when alias from has a dotted absolute-module-name pattern", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.ALIAS, { as: "X", from: "Some.Long.Name" })],
+      0,
+    );
+    const errors = validateQast(m);
+    // The dotted from="Some.Long.Name" triggers the lint warning.
+    // The alias itself is still valid (this is a warning, not an error).
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const lintWarning = errors.find(
+      (e) =>
+        e.message.includes("Some.Long.Name") && e.message.includes("alias"),
+    );
+    expect(lintWarning).toBeDefined();
+    expect(lintWarning!.kind).toBe(QAST_KIND.ALIAS);
+    expect(lintWarning!.nodeId).toBe(0);
+    // The message explains the potential confusion with flat absolute module names.
+    expect(lintWarning!.message).toContain(
+      "looks like an absolute module name",
+    );
+    expect(lintWarning!.message).toContain("Some.Long.Name");
+  });
+
+  it("produces a lint warning for alias from with exactly one dot (e.g. Game.UI)", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.ALIAS, { as: "X", from: "Game.UI" })],
+      0,
+    );
+    const errors = validateQast(m);
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const warning = errors.find((e) => e.kind === QAST_KIND.ALIAS);
+    expect(warning).toBeDefined();
+    expect(warning!.message).toContain("Game.UI");
+  });
+
+  it("accepts module with absolute (dotted) name as a single module declaration", () => {
+    // <module name="Game.UI"> is a module whose name IS "Game.UI" (absolute name).
+    // This is distinct from <module name="Game"><module name="UI"/> (nested modules).
+    const m = mod("Game.UI", [], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts nested module declarations inside a module body", () => {
+    // <module name="Outer"><module name="Inner"/></module> is valid.
+    // The inner module is a child of the outer module.
+    const innerMod = mod("Inner", [], 1);
+    const outerMod = mod("Outer", [innerMod], 0);
+    const errors = validateQast(outerMod);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts deeply nested modules (3 levels)", () => {
+    const deep = mod("C", [], 2);
+    const mid = mod("B", [deep], 1);
+    const top = mod("A", [mid], 0);
+    const errors = validateQast(top);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("alias lint warning includes diagnostic location (nodeId and kind)", () => {
+    // The alias node gets id=7 (the module wrapper gets id=9).
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "X", from: "A.B.C" }, [], 7);
+    const m = mod("M", [aliasNode], 9);
+    const errors = validateQast(m);
+    const warning = errors.find((e) => e.kind === QAST_KIND.ALIAS);
+    expect(warning).toBeDefined();
+    expect(warning!.nodeId).toBe(7);
+    expect(warning!.span).toEqual({ line: 1, col: 1, offset: 0 });
+  });
+
+  it("multiple aliases with dotted from each produce one warning each", () => {
+    const a1 = node(QAST_KIND.ALIAS, { as: "X", from: "Alpha.Beta" }, [], 0);
+    const a2 = node(QAST_KIND.ALIAS, { as: "Y", from: "Gamma.Delta" }, [], 1);
+    const m = mod("M", [a1, a2], 0);
+    const errors = validateQast(m);
+    const aliasWarnings = errors.filter((e) => e.kind === QAST_KIND.ALIAS);
+    expect(aliasWarnings).toHaveLength(2);
+    expect(aliasWarnings[0]!.message).toContain("Alpha.Beta");
+    expect(aliasWarnings[1]!.message).toContain("Gamma.Delta");
+  });
+
   it("accepts import with 'function' and 'from' attrs", () => {
     const m = mod(
       "M",

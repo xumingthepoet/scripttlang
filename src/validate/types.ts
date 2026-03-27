@@ -14,4 +14,6 @@ export interface ValidationError {
     readonly col: number;
     readonly offset: number;
   };
+  /** Optional severity. Defaults to "error" when not set. */
+  readonly severity?: "error" | "warning";
 }

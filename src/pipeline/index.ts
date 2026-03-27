@@ -205,7 +205,7 @@ export function compileSource(
   for (const ve of validationErrors) {
     diagnostics.push({
       message: ve.message,
-      severity: "error",
+      severity: ve.severity ?? "error",
       line: ve.span.line,
       col: ve.span.col,
       offset: ve.span.offset,

@@ -1755,6 +1755,144 @@ describe("Task 22: lower module bodies", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Task 46: nested modules and absolute module names
+//
+// "Parse nested modules and absolute module names without confusing alias
+//  references for real module declarations."
+//
+// Key behaviors exercised here:
+//   1. <module name="Game.UI"> — absolute (dotted) module name is stored as-is.
+//      The module name "Game.UI" is NOT split into "Game" and "UI".
+//   2. <alias from="Game.UI"> — alias stores "Game.UI" as the from target.
+//      Distinct from module declaration (different node kind, different attrs).
+//   3. Nested modules (<module name="Outer"><module name="Inner"/>) store
+//      the inner module with name "Inner", NOT "Outer.Inner".
+//   4. The distinction between absolute module name and nested path is
+//      encoded in the QAST: absolute name = MODULE node with name="X.Y";
+//      nested path = MODULE node containing another MODULE node.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerFile — absolute module names (Task 46)", () => {
+  it("lowers module with absolute (dotted) name as a single module with that name", () => {
+    const doc = parseXml(`<module name="Game.UI"/>`);
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0] as QModule;
+
+    expect(mod.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(mod, "name")).toBe("Game.UI");
+    expect(mod.children.length).toBe(0);
+  });
+
+  it("lowers module with deeply dotted absolute name", () => {
+    const doc = parseXml(`<module name="Alpha.Beta.Gamma"/>`);
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0] as QModule;
+
+    expect(attr(mod, "name")).toBe("Alpha.Beta.Gamma");
+  });
+
+  it("absolute module name and nested modules are distinct in QAST structure", () => {
+    // Case 1: absolute name — one MODULE node with name="A.B"
+    const doc1 = parseXml(`<module name="A.B"/>`);
+    const qfile1 = lowerFile(doc1);
+    const absMod = qfile1.children[0].children[0];
+
+    // Case 2: nested — MODULE "A" containing MODULE "B"
+    const doc2 = parseXml(`<module name="A"><module name="B"/></module>`);
+    const qfile2 = lowerFile(doc2);
+    const outerMod = qfile2.children[0].children[0];
+    const innerMod = outerMod.children[0];
+
+    // Absolute name module has name "A.B" (single name)
+    expect(attr(absMod, "name")).toBe("A.B");
+    expect(absMod.children.length).toBe(0);
+
+    // Nested module "A" has name "A", with child "B"
+    expect(attr(outerMod, "name")).toBe("A");
+    expect(outerMod.children.length).toBe(1);
+    expect(attr(innerMod, "name")).toBe("B");
+  });
+
+  it("lowers alias with dotted from-target (distinct from module declaration)", () => {
+    const doc = parseXml(`<alias as="X" from="Game.UI"/>`);
+    const qfile = lowerFile(doc);
+    const aliasNode = qfile.children[0].children[0];
+
+    expect(aliasNode.kind).toBe(QAST_KIND.ALIAS);
+    expect(attr(aliasNode, "as")).toBe("X");
+    expect(attr(aliasNode, "from")).toBe("Game.UI");
+    // The alias node is NOT a MODULE — the two are structurally distinct.
+    expect(aliasNode.kind).not.toBe(QAST_KIND.MODULE);
+  });
+
+  it("alias from target is stored verbatim (no dot-splitting)", () => {
+    const doc = parseXml(`<alias as="U" from="Utils.Nested"/>`);
+    const qfile = lowerFile(doc);
+    const aliasNode = qfile.children[0].children[0];
+
+    expect(attr(aliasNode, "from")).toBe("Utils.Nested");
+  });
+
+  it("source span preserved on module with absolute (dotted) name", () => {
+    const doc = parseXml(`<module name="Game.UI"/>`);
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0];
+
+    expect(mod.meta.span.start.line).toBe(1);
+    expect(mod.meta.span.start.col).toBe(0); // col is 0-based per span.ts
+    expect(mod.meta.span.sourceFile).toBeUndefined();
+  });
+});
+
+describe("lowerFile — nested vs absolute module names (Task 46)", () => {
+  it("three-level nested modules each keep their own name (no flattening)", () => {
+    const src = `<module name="A"><module name="B"><module name="C"/></module></module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const a = qfile.children[0].children[0];
+    const b = a.children[0];
+    const c = b.children[0];
+
+    expect(attr(a, "name")).toBe("A");
+    expect(attr(b, "name")).toBe("B");
+    expect(attr(c, "name")).toBe("C");
+  });
+
+  it("top-level absolute module coexists with sibling nested modules", () => {
+    // Mix of absolute-name module and sibling nested module.
+    const src = `<module name="Flat.Name"/><module name="Outer"><module name="Inner"/></module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    const items = qfile.children[0].children;
+
+    expect(items.length).toBe(2);
+
+    const flat = items[0];
+    expect(attr(flat, "name")).toBe("Flat.Name");
+    expect(flat.children.length).toBe(0);
+
+    const outer = items[1];
+    expect(attr(outer, "name")).toBe("Outer");
+    expect(outer.children.length).toBe(1);
+    expect(attr(outer.children[0], "name")).toBe("Inner");
+  });
+
+  it("module with absolute name can contain nested child modules", () => {
+    const src = `<module name="Game.UI"><module name="Helpers"/></module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0];
+
+    // The outer module's name IS "Game.UI" (absolute).
+    expect(attr(mod, "name")).toBe("Game.UI");
+    // It also contains a nested module "Helpers".
+    expect(mod.children.length).toBe(1);
+    expect(attr(mod.children[0], "name")).toBe("Helpers");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Task 23: Lower script bodies with all node types while preserving order
 // ─────────────────────────────────────────────────────────────────────────────
 
