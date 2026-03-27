@@ -329,6 +329,24 @@ function 是普通函数。
 • 运行期纯逻辑
 • AST 辅助构造
 
+语法形态：
+• function 采用内联代码体，不包一层 <code>
+• 形式为：<function ...>代码内容</function>
+• function body 必须直接是一个 CodeChunk
+• 不允许在 function 下再放 temp / if / while / group / code 等子节点
+
+推荐属性：
+• args：形参声明
+• vars：值名字空间依赖声明
+• funcs：裸函数依赖声明
+
+返回值：
+• function 返回其 body code 的最后值
+
+边界：
+• function/code 世界只做值计算，不直接调用 script
+• script 只能通过 call / goto 进入，@m.s 不是普通函数调用目标
+
 8.4 macro
 
 macro 是 compile-phase AST transformer。
@@ -555,7 +573,7 @@ code 是 Rhai 方言代码块。
 
 13.2 显式变量声明
 
-原则：尽量显式声明代码引用变量。
+原则：尽量显式声明代码引用名字，并按名字空间分开声明。
 
 适用位置：
 • code
@@ -565,6 +583,18 @@ code 是 Rhai 方言代码块。
 • function
 • macro
 • text 插值
+
+推荐约定：
+• vars：只声明值名字空间依赖，如 temp、局部绑定、可见 attr、var
+• funcs：只声明裸函数依赖，如当前 module 本地 function、imported function
+• args 由 function/macro 自身声明，不重复写进 vars
+• #m.f、@m.s 这类显式远程引用不要求写进 funcs
+
+校验原则：
+• 未声明的裸变量引用：报错
+• 未声明的裸函数调用：报错
+• 写进错误名字空间：报错
+• 声明了但未使用：可先作为 lint warning
 
 13.3 normalize 规则
 
@@ -792,6 +822,7 @@ AST 是一等值。
 • when="..."
 • return code="..."
 • ${...}
+• <function ...>...</function> 的标签体
 
 ⸻
 
@@ -955,7 +986,6 @@ choice 由标准库宏实现。
 22.3 compile block 返回值
 
 compile block 采用“最后值”语义，但只在这些地方有意义：
-• function body
 • macro body
 • input body
 • compile helper block
@@ -966,6 +996,7 @@ compile block 采用“最后值”语义，但只在这些地方有意义：
 • while 的值是 null
 • break/continue 只做控制流
 • file/module body 的最终值忽略
+• function body 不是 compile block；function 直接返回其 CodeChunk body 的最后值
 
 22.4 group 的值语义
 • compile block 里：最后值语义

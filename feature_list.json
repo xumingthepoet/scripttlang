@@ -612,6 +612,40 @@
     "passes": true
   },
   {
+    "category": "ast",
+    "description": "Requirement change: lower and validate function bodies as direct inline CodeChunk leaves, rejecting temp, if, while, group, and nested code children under function.",
+    "steps": [
+      "Step 1: Reconcile the implementation and tests with the updated goal.txt function-body requirement, then add or update a focused fixture or source program that exercises direct inline CodeChunk function bodies and rejects disallowed child nodes.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant parser, lowering, validation, and artifact pipeline for the positive case.",
+      "Step 4: Capture the produced AST or normalized-structure result for the positive case.",
+      "Step 5: Assert that the positive-case result proves function bodies are direct CodeChunk leaves rather than compile-block item containers.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture that places disallowed child nodes under function.",
+      "Step 7: Execute the same parser, lowering, validation, and artifact pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution, validation, and evaluation pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding, scope result, or diagnostic output for the positive case.",
+      "Step 5: Assert that the positive-case result proves args, vars, and funcs are treated as distinct declaration channels for code lookup.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture covering undeclared bare references or wrong-namespace declarations.",
+      "Step 7: Execute the same name-resolution, validation, and evaluation pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
+    ],
+    "passes": false
+  },
+  {
     "category": "env",
     "description": "Create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
     "steps": [

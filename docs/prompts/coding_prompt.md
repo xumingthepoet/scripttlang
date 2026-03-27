@@ -3,7 +3,7 @@
 You are continuing a long-running autonomous language implementation task.
 This is a FRESH context window. You must reconstruct state from the repository, the task list, the progress log, and the current working tree.
 
-This project is not a web app. It is a TypeScript codebase for a narrative language, compiler frontend, macro system, runtime VM, and tooling.
+This project is a TypeScript codebase for a narrative language, compiler frontend, macro system, runtime VM, and tooling.
 
 ## STEP 1: GET YOUR BEARINGS (MANDATORY)
 
@@ -20,11 +20,17 @@ rg --files .
 # 3. Read the real project specification
 cat docs/goal.txt
 
-# 4. Read the durable task list
-cat feature_list.json | head -50
+# 4. Read the top of the durable task list to understand its format, then read the highest-priority unfinished task plus up to 3 tasks immediately above it for context
+sed -n '1,20p' feature_list.json
+jq -c '
+  to_entries as $entries
+  | ($entries | map(select(.value.passes == false)) | .[0].key) as $first_false
+  | $entries[(if $first_false >= 3 then $first_false - 3 else 0 end):($first_false + 1)]
+' feature_list.json
 
-# 5. Read handoff notes from previous sessions
-cat claude-progress.txt
+# 5. Read handoff notes from previous sessions without loading the whole file
+sed -n '1,20p' claude-progress.txt
+tail -50 claude-progress.txt
 
 # 6. Inspect current git state
 git status --short
@@ -34,11 +40,22 @@ git log --oneline -20
 git diff --stat
 
 # 8. Count remaining tasks
-cat feature_list.json | grep '"passes": false' | wc -l
+jq '[.[] | select(.passes == false)] | length' feature_list.json
 ```
 
 Understanding `docs/goal.txt` is critical. It defines what must be built.
-Understanding `feature_list.json` is critical. It defines what is still left.
+Understanding the `feature_list.json` format, the current highest-priority unfinished task, and the few tasks immediately above it is critical. That is the default context unless the working tree shows earlier in-progress work.
+
+## FILE SIZE GUARDRAIL
+
+Do not dump the full contents of `claude-progress.txt` or `feature_list.json`.
+
+- `claude-progress.txt`: only read the first 20 lines and last 50 lines unless a very specific targeted search is required
+- `feature_list.json`: only read the first 20 lines, then the first unfinished task plus up to 3 tasks immediately above it
+- `claude-progress.txt`: when editing, append or adjust only the relevant progress lines; do not rewrite the whole file
+- `feature_list.json`: only change the specific `"passes"` field(s) you are updating; do not reformat or rewrite unrelated entries
+
+If more detail is needed, use a narrowly targeted command and read or edit the smallest relevant slice.
 
 ## STEP 2: RESUME THE CURRENT ENVIRONMENT BEFORE STARTING NEW WORK
 
@@ -57,9 +74,9 @@ Your first responsibility is continuity:
 
 - know what is already done
 - know what is partially done
-- know what is still false in `feature_list.json`
+- know what the current highest-priority unfinished task is in `feature_list.json`
 
-## STEP 3: VERIFICATION TEST (CRITICAL)
+## STEP 3: VERIFY THE BASELINE (CRITICAL)
 
 Before implementing anything new, you MUST verify the current baseline.
 
@@ -75,10 +92,9 @@ If the task area you are touching affects build or exported interfaces, also run
 npm run build
 ```
 
-If targeted testing is more efficient, you may also run focused tests, but you still need enough verification to trust the baseline.
+If targeted testing is more efficient, you may also run focused tests, but the default baseline gate is still `npm run check`, plus `npm run build` when relevant.
 
-The previous session may have introduced regressions.
-If you find ANY issue in a task already marked `"passes": true`:
+If `npm run check`, `npm run build`, or relevant targeted tests fail in an area already marked `"passes": true`:
 
 - mark that task back to `"passes": false` immediately
 - note the issue in `claude-progress.txt`
@@ -86,7 +102,7 @@ If you find ANY issue in a task already marked `"passes": true`:
 
 ## STEP 4: CHOOSE ONE TASK TO IMPLEMENT
 
-Look at `feature_list.json` and find the highest-priority task with `"passes": false`.
+Use `feature_list.json` to identify the first task with `"passes": false` and treat that as the default target.
 
 Exception:
 
@@ -103,18 +119,7 @@ Implement the chosen task thoroughly:
 2. Write the code needed for the behavior
 3. Verify using repository-native checks
 4. Fix issues discovered during verification
-5. Confirm the behavior end-to-end for this repository's domain
-
-For this project, "end-to-end" means things like:
-
-- source input to AST
-- AST to macro expansion
-- AST/value/env/evaluator behavior
-- module resolution behavior
-- diagnostics and error locations
-- command or API output
-
-It does NOT mean browser interaction.
+5. Confirm the behavior is fully verified for this task
 
 ## STEP 6: VERIFY WITH REAL TESTS AND COMMANDS
 
@@ -128,21 +133,8 @@ Use project-appropriate verification:
 - targeted Vitest runs
 - fixture-driven assertions
 - diagnostics assertions
-
-**DO:**
-
-- verify behavior with real tests
-- use source snippets, fixtures, or command output when helpful
-- lock down regressions with assertions
-- check both success cases and failure modes
-
-**DON'T:**
-
-- mark tasks passing based only on code inspection
-- rely on browser automation
-- use screenshots
-- use UI verification
-- skip regression checks
+- source snippets and deterministic command output
+- success cases and failure-mode assertions
 
 ## STEP 7: UPDATE `feature_list.json` (CAREFULLY)
 
@@ -215,7 +207,7 @@ Before context fills up:
 
 All testing must match the repository's domain.
 
-Good test targets include:
+Use verification that directly exercises the language, compiler, runtime, or tooling, such as:
 
 - parser behavior
 - AST construction
@@ -225,14 +217,10 @@ Good test targets include:
 - module/import/alias/use behavior
 - diagnostics
 - tooling commands
-
-Bad test targets for this repository include:
-
-- page rendering
-- click flows
-- screenshots
-- layout checks
-- browser console inspection
+- integration tests
+- fixture-based assertions
+- `npm run check`
+- `npm run build` when the touched area warrants it
 
 ## IMPORTANT REMINDERS
 
@@ -249,5 +237,7 @@ Bad test targets for this repository include:
 - stable task tracking in `feature_list.json`
 - clear handoff notes in `claude-progress.txt`
 - code and tests aligned with `docs/goal.txt`
+
+You have unlimited time. Take as long as needed to get it right. The most important thing is that you leave the code base in a clean state before terminating the session (Step 10).
 
 Begin by running Step 1 (Get Your Bearings).

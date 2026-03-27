@@ -1,6 +1,71 @@
 # scriptlang-ts
 
-Minimal TypeScript starter project.
+TypeScript implementation of the ScriptLang compiler frontend, normalization pipeline, IR lowering, environment model, and evaluator.
+
+Keep this document current. When the project structure, pipeline entrypoints, or layering guidance changes, update `README.md` in the same change.
+
+## What To Read First
+
+- `docs/goal.txt`: source of truth for language semantics and pipeline requirements
+- `feature_list.json`: durable task list; only update `"passes"`
+- `claude-progress.txt`: session handoff log; append targeted notes, do not rewrite it
+
+## Project Shape
+
+- `src/parser`: XML surface syntax parser that builds CST with stable spans
+- `src/qast`: CST -> QAST lowering plus QAST types and serialization helpers
+- `src/validate`: structural validation over lowered QAST
+- `src/eval`: canonical evaluator core shared by compile, macro, and runtime phases
+- `src/env`: lexical environment frames, scope entry helpers, symbol/module registration
+- `src/normalize`: expanded QAST -> normalized AST pass; strips compile-only nodes and rewrites code surface
+- `src/ir`: normalized AST -> IR lowering and artifact types
+- `src/pipeline`: end-to-end `compileSource()` pipeline returning stable artifacts
+- `src/value`: runtime value types shared by evaluator and tests
+- `src/utils`: shared low-level helpers such as source span tracking
+
+Most directories keep tests beside implementation files. When changing behavior, start with the nearest `*.test.ts`.
+
+## Layering
+
+Keep the architecture one-way:
+
+`parser` -> `qast` -> `validate` -> `eval` / `normalize` -> `ir` -> `pipeline`
+
+Practical rules:
+
+- `parser` only knows XML/CST concerns; it should not depend on QAST or evaluation semantics
+- `qast` lowering maps syntax into canonical node shapes and preserves spans; avoid phase-specific execution logic here
+- `validate` reports structural and semantic problems without owning later-stage transformations
+- `eval` is the semantic kernel; compile, macro, and runtime behavior should differ through context/capabilities, not forked evaluator copies
+- `normalize` removes compile-time sugar and produces the AST shape expected by IR lowering
+- `ir` should depend on normalized/core forms, not raw XML or CST details
+- `pipeline` is the orchestration layer; it wires stages together and returns artifacts, but should not absorb stage-specific logic
+
+## Main Data Flow
+
+The intended compile pipeline is:
+
+`XML source -> CST -> QAST (parsed AST) -> validate -> compile evaluation -> macro expansion -> normalized AST -> IR`
+
+Current entrypoints:
+
+- `src/parser/index.ts`: `parseXml()`
+- `src/qast/lower.ts`: `lowerFile()`
+- `src/validate/index.ts`: `validateQast()`
+- `src/eval/index.ts`: `evaluate()` and compile-context helpers
+- `src/normalize/index.ts`: `normalizeQast()`
+- `src/ir/lower.ts`: IR lowering
+- `src/pipeline/index.ts`: `compileSource()`
+
+If you are unsure where a task belongs, trace it through `src/pipeline/index.ts` first, then drop into the owning stage.
+
+## Working Notes For Agents
+
+- Prefer targeted reads over broad searches; large files are intentionally constrained by the prompt
+- Before implementing new work, inspect `git status`, current diffs, and the first unfinished task in `feature_list.json`
+- When updating `feature_list.json`, change only the relevant `"passes"` field
+- When updating `claude-progress.txt`, append concise progress notes and verification commands
+- If behavior spans multiple layers, add or update the narrowest tests that prove the stage contract and then run `npm run check`
 
 ## Scripts
 
