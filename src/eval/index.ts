@@ -72,6 +72,7 @@ import {
   isInsideLoop,
   enterCompileBlock,
   envForPhase,
+  isValueBound,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -289,6 +290,15 @@ export function evaluate(
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <module> missing name attribute");
 
+    // Namespace separation (goal.txt §12.1, Task 63): module names must not
+    // collide with value names in the same scope to avoid author confusion.
+    if (isValueBound(ctx.env, name)) {
+      throw new Error(
+        `[eval] cannot define module "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
     const loc = node.meta.span.start;
     const moduleRef = {
       node,
@@ -392,6 +402,15 @@ export function evaluate(
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <script> missing name attribute");
 
+    // Namespace separation (goal.txt §12.1, Task 63): script names must not
+    // collide with value names in the same scope to avoid author confusion.
+    if (isValueBound(ctx.env, name)) {
+      throw new Error(
+        `[eval] cannot define script "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
     const callableEnv = registerFunction(ctx.env, name, node);
     const bodyEnv = enterScript(callableEnv, name);
     const scriptCtx = { ...ctx, env: bodyEnv };
@@ -418,6 +437,15 @@ export function evaluate(
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <function> missing name attribute");
 
+    // Namespace separation (goal.txt §12.1, Task 63): function names must not
+    // collide with value names in the same scope to avoid author confusion.
+    if (isValueBound(ctx.env, name)) {
+      throw new Error(
+        `[eval] cannot define function "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
     const callableEnv = registerFunction(ctx.env, name, node);
     const fnCtx = { ...ctx, env: callableEnv };
     const { value: lv, ctx: fnResultCtx } = evalSeq(node.children, fnCtx);
@@ -429,6 +457,15 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <macro> missing name attribute");
+
+    // Namespace separation (goal.txt §12.1, Task 63): macro names must not
+    // collide with value names in the same scope to avoid author confusion.
+    if (isValueBound(ctx.env, name)) {
+      throw new Error(
+        `[eval] cannot define macro "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
 
     const callableEnv = registerMacro(ctx.env, name, node);
     const macCtx = { ...ctx, env: callableEnv };

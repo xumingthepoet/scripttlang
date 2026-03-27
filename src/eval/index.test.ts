@@ -37,6 +37,8 @@ import {
   pushFrame,
   setValue,
   setTemp,
+  setAttr,
+  setVar,
   setRuntimePersistableTemp,
   getModuleEntry,
   getRequiredModules,
@@ -3938,5 +3940,191 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     expect(evalLog).toHaveLength(1);
     expect(evalLog[0]!.code).toBe("__CALLER__");
     expect(evalLog[0]!.callerName).toBe("Client");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 63 — namespace separation: module/function/script/macro names vs value namespace
+//
+// Per goal.txt §12.1 and §13.2: module names, function names, script names,
+// and macro names are kept in separate namespaces from the value namespace
+// (temp / args / attr / var).  This prevents authors from accidentally
+// shadowing a value with a callable of the same name in the same scope.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 63 — namespace separation: module names vs value namespace", () => {
+  it("throws when a module name collides with a temp in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // Pre-bind "Game" as a temp in the FILE frame.
+    const envWithTemp = setTemp(ctx.env, "Game", vNull());
+    const ctxWithTemp = { ...ctx, env: envWithTemp };
+
+    const mod = node(QAST_KIND.MODULE, { name: "Game" });
+    expect(() => evaluate(mod, ctxWithTemp)).toThrow(
+      `cannot define module "Game"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a module name collides with an attr in the same scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => 42,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Pre-bind "Game" as an attr in the FILE frame.
+    const envWithAttr = setAttr(ctx.env, "Game", vInt(42));
+    const ctxWithAttr = { ...ctx, env: envWithAttr };
+
+    const mod = node(QAST_KIND.MODULE, { name: "Game" });
+    expect(() => evaluate(mod, ctxWithAttr)).toThrow(
+      `cannot define module "Game"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a module name collides with a var in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // Pre-bind "Game" as a var in the FILE frame.
+    const envWithVar = setVar(ctx.env, "Game", vNull());
+    const ctxWithVar = { ...ctx, env: envWithVar };
+
+    const mod = node(QAST_KIND.MODULE, { name: "Game" });
+    expect(() => evaluate(mod, ctxWithVar)).toThrow(
+      `cannot define module "Game"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("allows a module name that does NOT collide with any value name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mod = node(QAST_KIND.MODULE, { name: "Game" });
+    // Must not throw.
+    expect(() => evaluate(mod, ctx)).not.toThrow();
+  });
+});
+
+describe("Task 63 — namespace separation: function names vs value namespace", () => {
+  it("throws when a function name collides with a temp in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const envWithTemp = setTemp(ctx.env, "greet", vNull());
+    const ctxWithTemp = { ...ctx, env: envWithTemp };
+
+    const fn = node(QAST_KIND.FUNCTION, { name: "greet" });
+    expect(() => evaluate(fn, ctxWithTemp)).toThrow(
+      `cannot define function "greet"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a function name collides with an attr in the same scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => 42,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const envWithAttr = setAttr(ctx.env, "version", vInt(42));
+    const ctxWithAttr = { ...ctx, env: envWithAttr };
+
+    const fn = node(QAST_KIND.FUNCTION, { name: "version" });
+    expect(() => evaluate(fn, ctxWithAttr)).toThrow(
+      `cannot define function "version"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a function name collides with a var in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const envWithVar = setVar(ctx.env, "counter", vNull());
+    const ctxWithVar = { ...ctx, env: envWithVar };
+
+    const fn = node(QAST_KIND.FUNCTION, { name: "counter" });
+    expect(() => evaluate(fn, ctxWithVar)).toThrow(
+      `cannot define function "counter"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("allows a function name that does NOT collide with any value name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "greet" });
+    expect(() => evaluate(fn, ctx)).not.toThrow();
+  });
+});
+
+describe("Task 63 — namespace separation: macro names vs value namespace", () => {
+  it("throws when a macro name collides with a temp in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const envWithTemp = setTemp(ctx.env, "transform", vNull());
+    const ctxWithTemp = { ...ctx, env: envWithTemp };
+
+    const mac = node(QAST_KIND.MACRO, { name: "transform" });
+    expect(() => evaluate(mac, ctxWithTemp)).toThrow(
+      `cannot define macro "transform"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a macro name collides with an attr in the same scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => 42,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const envWithAttr = setAttr(ctx.env, "transform", vInt(42));
+    const ctxWithAttr = { ...ctx, env: envWithAttr };
+
+    const mac = node(QAST_KIND.MACRO, { name: "transform" });
+    expect(() => evaluate(mac, ctxWithAttr)).toThrow(
+      `cannot define macro "transform"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("allows a macro name that does NOT collide with any value name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mac = node(QAST_KIND.MACRO, { name: "transform" });
+    expect(() => evaluate(mac, ctx)).not.toThrow();
+  });
+});
+
+describe("Task 63 — namespace separation: script names vs value namespace", () => {
+  it("throws when a script name collides with a temp in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const envWithTemp = setTemp(ctx.env, "start", vNull());
+    const ctxWithTemp = { ...ctx, env: envWithTemp };
+
+    const script = node(QAST_KIND.SCRIPT, { name: "start" });
+    expect(() => evaluate(script, ctxWithTemp)).toThrow(
+      `cannot define script "start"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a script name collides with an attr in the same scope", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => 42,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const envWithAttr = setAttr(ctx.env, "start", vInt(42));
+    const ctxWithAttr = { ...ctx, env: envWithAttr };
+
+    const script = node(QAST_KIND.SCRIPT, { name: "start" });
+    expect(() => evaluate(script, ctxWithAttr)).toThrow(
+      `cannot define script "start"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("throws when a script name collides with a var in the same scope", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const envWithVar = setVar(ctx.env, "save", vNull());
+    const ctxWithVar = { ...ctx, env: envWithVar };
+
+    const script = node(QAST_KIND.SCRIPT, { name: "save" });
+    expect(() => evaluate(script, ctxWithVar)).toThrow(
+      `cannot define script "save"; a value with this name already exists in the current scope`,
+    );
+  });
+
+  it("allows a script name that does NOT collide with any value name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const script = node(QAST_KIND.SCRIPT, { name: "start" });
+    expect(() => evaluate(script, ctx)).not.toThrow();
   });
 });

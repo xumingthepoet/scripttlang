@@ -3351,3 +3351,33 @@ Files changed this session
 - feature_list.json: Task 62 marked as passing
 
 Commit: 9dc787a - Implement Task 62: expose read-only __CALLER__ in macro contexts
+
+Session 3 (2026-03-28, early morning)
+================================================
+
+What was accomplished
+- Implemented Task 63: keep module, function, and script names separate from the value namespace
+
+Key changes:
+- src/eval/index.ts: Added isValueBound import, plus namespace collision checks in module,
+  function, macro, and script evaluation paths. When any of these are registered, we now
+  check if the name already exists in the value namespace (temp/arg/attr/var) and throw a
+  descriptive error: '[eval] cannot define <kind> "<name>"; a value with this name already
+  exists in the current scope'.
+- src/eval/index.test.ts: 15 new tests (4 describe blocks: module/function/macro/script
+  collisions with temp/attr/var + positive cases). Covers: module name collides with temp,
+  attr, var; function name collides with temp, attr, var; macro name collides with temp,
+  attr; script name collides with temp, attr, var; plus positive non-collision cases for each.
+- feature_list.json: Task 63 marked as passing.
+
+Verification
+- npm run check → passed (1470 tests, 0 lint errors, 0 format errors)
+- npm run build → clean
+
+Completion status
+- 64/202 tasks passing (task 63: namespace separation)
+
+Files changed this session
+- src/eval/index.ts: isValueBound import + 4 collision checks
+- src/eval/index.test.ts: 15 new namespace collision tests
+- feature_list.json: Task 63 marked as passing

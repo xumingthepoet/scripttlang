@@ -777,7 +777,7 @@
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies keep module, function, and script names separate from the value namespace to avoid accidental collisions."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "env",
