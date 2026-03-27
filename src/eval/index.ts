@@ -73,6 +73,8 @@ import {
   enterCompileBlock,
   envForPhase,
   isValueBound,
+  isModuleBound,
+  isCallableBound,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -259,11 +261,14 @@ export function evaluate(
     // In runtime phase: script bodies use evaluate; function/macro bodies use evalSeq
     //   directly to bypass the function-node capability check (functions are pre-
     //   registered in compileEnv and invoked via call nodes, not evaluate(fn, ctx)).
-    // NOTE: re-registering a callable in this phase is idempotent (overwrites the
-    // existing entry in FILE.locals) and pushes a FUNCTION/MACRO/SCRIPT frame for
-    // body evaluation. The extra frame is acceptable.
+    //
+    // NOTE: previously, re-registering was idempotent (overwrote the existing entry).
+    // With Task 71 duplicate checks, we must skip re-registration when the callable
+    // is already registered. We still evaluate the body to maintain compile-time effects.
     for (const item of moduleDefiningItems) {
       if (isFunction(item) || isMacro(item)) {
+        const name = item.attrs.get("name") as string | undefined;
+        const alreadyRegistered = name && isCallableBound(ctx.env, name);
         if (ctx.phase === PHASE.RUNTIME) {
           // In runtime phase, function/macro nodes are not runtime-capable.
           // Directly evaluate the body via evalSeq (the callable is pre-registered
@@ -271,7 +276,18 @@ export function evaluate(
           const { value: lv, ctx: bodyCtx } = evalSeq(item.children, ctx);
           ctx = bodyCtx;
           if (isSignal(lv)) return { value: lv, ctx };
+        } else if (alreadyRegistered) {
+          // Callable already registered in Phase 3a; skip re-registration but
+          // still evaluate the body to maintain compile-time effects.
+          const bodyCtx = { ...ctx, env: ctx.env };
+          const { value: lv, ctx: bodyResultCtx } = evalSeq(
+            item.children,
+            bodyCtx,
+          );
+          ctx = bodyResultCtx;
+          if (isSignal(lv)) return { value: lv, ctx };
         } else {
+          // First registration — call evaluate which will register the callable.
           const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
           ctx = itemCtx;
           if (isSignal(iv)) return { value: iv, ctx };
@@ -303,6 +319,26 @@ export function evaluate(
     if (isValueBound(ctx.env, name)) {
       throw new Error(
         `[eval] cannot define module "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
+    // Per goal.txt and Task 71: report duplicate module definitions with
+    // namespace-aware errors. Check if a module/alias with this name already
+    // exists in the module namespace.
+    if (isModuleBound(ctx.env, name)) {
+      const existing = (() => {
+        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
+          const frame = ctx.env.frames[i]!;
+          if (frame.modules.has(name)) {
+            const entry = frame.modules.get(name);
+            return entry && "node" in entry ? "module" : "alias";
+          }
+        }
+        return "module";
+      })();
+      throw new Error(
+        `[eval] cannot define module "${name}"; a ${existing} with this name ` +
           `already exists in the current scope`,
       );
     }
@@ -454,6 +490,25 @@ export function evaluate(
       );
     }
 
+    // Per goal.txt and Task 71: report duplicate function definitions with
+    // namespace-aware errors. Check if a callable with this name already exists.
+    if (isCallableBound(ctx.env, name)) {
+      const existing = (() => {
+        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
+          const frame = ctx.env.frames[i]!;
+          if (frame.locals.has(name)) {
+            const entry = frame.locals.get(name);
+            return entry?.variant === "macro" ? "macro" : "function";
+          }
+        }
+        return "function";
+      })();
+      throw new Error(
+        `[eval] cannot define function "${name}"; a ${existing} with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
     const callableEnv = registerFunction(ctx.env, name, node);
     const fnCtx = { ...ctx, env: callableEnv };
     const { value: lv, ctx: fnResultCtx } = evalSeq(node.children, fnCtx);
@@ -471,6 +526,25 @@ export function evaluate(
     if (isValueBound(ctx.env, name)) {
       throw new Error(
         `[eval] cannot define macro "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
+    // Per goal.txt and Task 71: report duplicate macro definitions with
+    // namespace-aware errors. Check if a callable with this name already exists.
+    if (isCallableBound(ctx.env, name)) {
+      const existing = (() => {
+        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
+          const frame = ctx.env.frames[i]!;
+          if (frame.locals.has(name)) {
+            const entry = frame.locals.get(name);
+            return entry?.variant === "macro" ? "macro" : "function";
+          }
+        }
+        return "macro";
+      })();
+      throw new Error(
+        `[eval] cannot define macro "${name}"; a ${existing} with this name ` +
           `already exists in the current scope`,
       );
     }
@@ -706,6 +780,27 @@ export function evaluate(
     const as = node.attrs.get("as") as string | undefined;
     const from = node.attrs.get("from") as string | undefined;
     if (!as || !from) return { value: vNull(), ctx };
+
+    // Per goal.txt and Task 71: report duplicate alias definitions with
+    // namespace-aware errors. Check if a module or alias with this name
+    // already exists in the module namespace.
+    if (isModuleBound(ctx.env, as)) {
+      const existing = (() => {
+        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
+          const frame = ctx.env.frames[i]!;
+          if (frame.modules.has(as)) {
+            const entry = frame.modules.get(as);
+            return entry && "node" in entry ? "module" : "alias";
+          }
+        }
+        return "alias";
+      })();
+      throw new Error(
+        `[eval] cannot register alias "${as}"; a ${existing} with this name ` +
+          `already exists in the current scope`,
+      );
+    }
+
     const newEnv = registerAlias(ctx.env, as, from);
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }

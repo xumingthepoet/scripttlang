@@ -1433,8 +1433,163 @@ describe("Task 70 — lexical visibility order for alias, import, require", () =
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// eval — function / macro declaration (compile-time)
+// Task 71 — report duplicate local definitions with namespace-aware errors
 // ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt and Task 71: duplicate local definitions must be reported with
+// namespace-aware errors that specify which namespace the duplicate is in and
+// what kind of thing is duplicated.
+//
+// Duplicate detection checks (in eval handlers):
+//   - Module: isModuleBound → "a module/alias with this name already exists"
+//   - Function: isCallableBound → "a function/macro with this name already exists"
+//   - Macro: isCallableBound → "a macro/function with this name already exists"
+//   - Alias: isModuleBound → "an alias/module with this name already exists"
+//
+// This replaces generic "duplicate name" errors with precise, actionable diagnostics.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 71 — duplicate definitions with namespace-aware errors", () => {
+  // Module duplicates
+  it("throws namespace-aware error when defining duplicate module", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const m1 = node(QAST_KIND.MODULE, { name: "Game" });
+    const m2 = node(QAST_KIND.MODULE, { name: "Game" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [m1, m2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define module "Game"; a module with this name already exists/,
+    );
+  });
+
+  it("throws when defining module after alias with same name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const alias = node(QAST_KIND.ALIAS, { as: "Game", from: "GameLib" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [alias, mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define module "Game"; .* with this name already exists/,
+    );
+  });
+
+  it("throws when defining alias after module with same name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mod = node(QAST_KIND.MODULE, { name: "Utils" });
+    const alias = node(QAST_KIND.ALIAS, { as: "Utils", from: "UtilsLib" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod, alias]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot register alias "Utils"; a module with this name already exists/,
+    );
+  });
+
+  it("throws when defining duplicate alias", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const a1 = node(QAST_KIND.ALIAS, { as: "G", from: "GameLib" });
+    const a2 = node(QAST_KIND.ALIAS, { as: "G", from: "OtherLib" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [a1, a2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot register alias "G"; .* with this name already exists/,
+    );
+  });
+
+  it("throws namespace-aware error when defining duplicate function", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const f1 = node(QAST_KIND.FUNCTION, { name: "init" });
+    const f2 = node(QAST_KIND.FUNCTION, { name: "init" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [f1, f2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define function "init"; a function with this name already exists/,
+    );
+  });
+
+  it("throws when defining function after macro with same name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mac = node(QAST_KIND.MACRO, { name: "build" });
+    const fn = node(QAST_KIND.FUNCTION, { name: "build" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mac, fn]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define function "build"; a macro with this name already exists/,
+    );
+  });
+
+  it("throws namespace-aware error when defining duplicate macro", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const m1 = node(QAST_KIND.MACRO, { name: "transform" });
+    const m2 = node(QAST_KIND.MACRO, { name: "transform" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [m1, m2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define macro "transform"; a macro with this name already exists/,
+    );
+  });
+
+  it("throws when defining macro after function with same name", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "render" });
+    const mac = node(QAST_KIND.MACRO, { name: "render" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fn, mac]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define macro "render"; a function with this name already exists/,
+    );
+  });
+
+  // Value namespace collision errors are NOT duplicate-definition errors —
+  // they are namespace-separation errors (Task 63). They should still throw
+  // with the value-namespace-aware error message.
+  it("value namespace collision takes precedence over duplicate definition", () => {
+    // A temp named "x" is in the value namespace. A function named "x" tries
+    // to be defined in the callable namespace. These are different namespaces,
+    // but the value collision check fires first (Task 63).
+    const tempEnv = setTemp(emptyEnv(), "shared_name", vInt(0));
+    const ctx = makeCompileCtx(tempEnv, makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "shared_name" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fn]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    // Should throw value namespace error, not duplicate callable error
+    expect(() => evaluate(file, ctx)).toThrow(
+      /cannot define function "shared_name"; a value with this name already exists/,
+    );
+  });
+
+  it("distinct namespaces allow same name: module vs function", () => {
+    // A module named "M" and a function named "M" can coexist in different namespaces.
+    // No error should be thrown for the namespace collision (both are callable/named),
+    // but duplicate checks should not fire since they check the same namespace.
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const mod = node(QAST_KIND.MODULE, { name: "M" });
+    const fn = node(QAST_KIND.FUNCTION, { name: "M" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod, fn]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    // No throw — module namespace and callable namespace are separate
+    expect(() => evaluate(file, ctx)).not.toThrow();
+  });
+
+  it("distinct namespaces allow same name: function vs module (reverse order)", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fn = node(QAST_KIND.FUNCTION, { name: "N" });
+    const mod = node(QAST_KIND.MODULE, { name: "N" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fn, mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    // No throw — callable namespace and module namespace are separate
+    expect(() => evaluate(file, ctx)).not.toThrow();
+  });
+});
 
 describe("eval — function and macro", () => {
   it("function node does not throw in compile phase", () => {
