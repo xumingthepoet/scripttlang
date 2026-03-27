@@ -3945,3 +3945,32 @@ Files changed:
 Verification:
 - npm run check: 1641 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 15)
+================================================
+
+Implemented Task 87: emitText text runtime events with exact payload and tag.
+
+Key insight: The evaluator's TEXT node was returning vString(value) but not emitting
+a TextEvent to the host. Added emitText handler to EvalHandlers interface.
+
+Per goal.txt §27: Text { text, tag } is the core runtime VM event.
+Per goal.txt §26.4: autosave is triggered by empty text tag='autosave'.
+
+Changes:
+- EvalHandlers.emitText(text, tag, env) — optional handler called by evaluator's TEXT node
+- TEXT node now: extracts tag attr, calls emitText(text, tag, env), returns vString(text)
+- emitText is optional so existing no-op handlers work without changes
+- Added 4 tests verifying emitText behavior
+
+Completion status: 88/203 tasks passing (task 87 completed)
+
+Files changed:
+- src/eval/types.ts: Added emitText to EvalHandlers interface
+- src/eval/index.ts: TEXT node calls emitText(text, tag, env)
+- src/eval/index.test.ts: +4 tests for emitText behavior
+- feature_list.json: Task 87 marked as true
+
+Verification:
+- npm run check: 1645 tests, 0 lint errors, 0 format errors
+- npm run build: clean
