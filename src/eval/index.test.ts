@@ -8316,6 +8316,132 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     }
   });
 
+  it("GOTO end signal triggers host to transfer control to the target script", async () => {
+    // Per task 91: goto clears the call stack and transfers control to the target.
+    // The evaluator returns { type: "end" } signal. The host interprets this signal
+    // and calls executeScript(target) to transfer control. Verify this by running
+    // the target after receiving the GOTO signal.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register the target script first.
+    const targetBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "target-running" }),
+    ]);
+    const targetScript = node(QAST_KIND.SCRIPT, { name: "target" }, [
+      targetBody,
+    ]);
+    const { ctx: afterTarget } = await evaluate(targetScript, compileCtx);
+
+    // Script that goes to target.
+    const gotoBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before-goto" }),
+      node(QAST_KIND.GOTO, { script: "target" }),
+      node(QAST_KIND.TEXT, { text: "unreachable-after-goto" }),
+    ]);
+    const gotoScript = node(QAST_KIND.SCRIPT, { name: "jumper" }, [gotoBody]);
+    const { ctx: afterGoto } = await evaluate(gotoScript, afterTarget);
+
+    // Execute the jumper script — GOTO returns end signal.
+    const { value } = await executeScript(afterGoto.env, "jumper", handlers);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
+
+    // Only "before-goto" text should have fired so far.
+    expect(events).toEqual([{ text: "before-goto", tag: undefined }]);
+
+    // Host transfer: call executeScript for the target.
+    const { value: targetResult } = await executeScript(
+      afterGoto.env,
+      "target",
+      handlers,
+    );
+    // Target returns its last value ("target-running").
+    expect(targetResult).toBe("target-running");
+    // Host now also received the target's text event.
+    expect(events).toEqual([
+      { text: "before-goto", tag: undefined },
+      { text: "target-running", tag: undefined },
+    ]);
+  });
+
+  it("GOTO from within a called script clears the call stack and transfers to target", async () => {
+    // Per goal.txt: goto clears the call stack. When GOTO executes inside a
+    // called script, control transfers to the target without returning to caller.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register target script.
+    const targetBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "target-after-goto" }),
+    ]);
+    const targetScript = node(QAST_KIND.SCRIPT, { name: "target" }, [
+      targetBody,
+    ]);
+    const { ctx: afterTarget } = await evaluate(targetScript, compileCtx);
+
+    // Callee: emits text, then GOTO to target.
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "callee-before-goto" }),
+      node(QAST_KIND.GOTO, { script: "target" }),
+      node(QAST_KIND.TEXT, { text: "callee-after-goto-unreachable" }),
+    ]);
+    const calleeScript = node(QAST_KIND.SCRIPT, { name: "callee" }, [
+      calleeBody,
+    ]);
+
+    // Caller: calls callee, then emits text (should NOT execute after callee's GOTO).
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "caller-before" }),
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.TEXT, { text: "caller-after-call-unreachable" }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+
+    const { ctx: afterCallee } = await evaluate(calleeScript, afterTarget);
+    const { ctx: afterCaller } = await evaluate(callerScript, afterCallee);
+
+    // Execute caller: CALL callee, callee GOTO target.
+    const { value } = await executeScript(afterCaller.env, "caller", handlers);
+    // CALL returned end signal from GOTO.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
+
+    // Only texts before GOTO fired — caller's after-call text did not execute.
+    expect(events).toEqual([
+      { text: "caller-before", tag: undefined },
+      { text: "callee-before-goto", tag: undefined },
+    ]);
+
+    // Host transfer: execute the target.
+    await executeScript(afterCaller.env, "target", handlers);
+    expect(events).toEqual([
+      { text: "caller-before", tag: undefined },
+      { text: "callee-before-goto", tag: undefined },
+      { text: "target-after-goto", tag: undefined },
+    ]);
+  });
+
   it("INPUT evaluates its children (host input is handled by the evalCode handler)", async () => {
     // INPUT evaluates children via evalSeq — the host provides input via the env
     // or a handler. This tests the basic INPUT semantics (no-op in tests).
