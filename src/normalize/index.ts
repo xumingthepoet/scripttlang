@@ -8,8 +8,10 @@
  *   - No import              (compile-time import, disappears)
  *   - No require             (compile-time module enable, disappears)
  *   - No use                 (compile-time macro injection, disappears)
+ *   - No fref                (QFRef: compile-time function reference, stripped)
+ *   - No script_ref          (QScriptRef: compile-time script reference, stripped)
  *   - attr mode="persist"    (kept as module metadata)
- *   - All names resolved     (future: remote refs rewritten)
+ *   - All names resolved     (remote refs resolved or stripped)
  *   - Text split into literal + interpolation segments with precise spans (done here)
  *   - Only core nodes remain
  *
@@ -559,6 +561,17 @@ function normalizeNode(node: QAst): QAst {
       return SKIP;
     }
 
+    // ── Forward-declared symbol references — SILENTLY REMOVED ─────────────
+    // QFRef (fref: #m.f) and QScriptRef (script_ref: @m.s) are compile-time
+    // AST-value representations produced by the evaluator's escape operator.
+    // They do not survive into the IR; the code that uses them is responsible
+    // for placing the reference in the appropriate attribute (e.g. call/@script)
+    // before the normalize pass runs.  The normalize pass strips any that remain.
+    case QAST_KIND.FREF:
+    case QAST_KIND.SCRIPT_REF: {
+      return SKIP;
+    }
+
     // ── Quote / unquote — SILENTLY REMOVED ──────────────────────────────
     // Per goal.txt §20.4: quote/unquote are compile-time macro constructs.
     // They are processed during compile evaluation; the result (a VAst value)
@@ -582,14 +595,58 @@ function normalizeNode(node: QAst): QAst {
       return node;
     }
 
+    // ── Call / Goto — promote fref/script_ref children to script attribute ─
+    // When macro expansion produces call/goto nodes with QFRef or QScriptRef
+    // children (from unquote of function/script references), the normalize
+    // pass extracts the reference name and promotes it to the script attribute
+    // before stripping the child node.  This ensures the IR can find the target.
+    case QAST_KIND.CALL:
+    case QAST_KIND.GOTO: {
+      let scriptAttr = node.attrs.get("script" as Symbol) as string | undefined;
+      const nonRefChildren: QAst[] = [];
+      for (const child of node.children) {
+        if (
+          child.kind === QAST_KIND.FREF ||
+          child.kind === QAST_KIND.SCRIPT_REF
+        ) {
+          // Use the first reference found as the script target.
+          if (scriptAttr === undefined) {
+            scriptAttr = child.attrs.get("name" as Symbol) as
+              | string
+              | undefined;
+          }
+          // Drop the reference child — its name has been promoted to script attr.
+        } else {
+          nonRefChildren.push(child);
+        }
+      }
+      const normChildren = normalizeChildren(nonRefChildren);
+      const newAttrs =
+        scriptAttr !== undefined && !node.attrs.has("script" as Symbol)
+          ? freezeAttrs(new Map(node.attrs).set("script" as Symbol, scriptAttr))
+          : node.attrs;
+      if (
+        newAttrs === node.attrs &&
+        normChildren.length === node.children.length
+      ) {
+        return node;
+      }
+      return makeNode(
+        node.id,
+        node.kind,
+        node.kind,
+        newAttrs,
+        normChildren,
+        node.meta,
+      );
+    }
+
     // ── Leaf / passthrough nodes ───────────────────────────────────────────
     case QAST_KIND.VAR:
     case QAST_KIND.TEMP:
     case QAST_KIND.BREAK:
     case QAST_KIND.CONTINUE:
     case QAST_KIND.GROUP:
-    case QAST_KIND.CALL:
-    case QAST_KIND.GOTO:
     case QAST_KIND.END: {
       if (node.kind === QAST_KIND.GROUP) {
         const normChildren = normalizeChildren(node.children);

@@ -36,7 +36,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compileSource } from "./index.js";
-import { QAST_KIND } from "../qast/types.js";
+import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import type { IrSpan } from "../ir/types.js";
 
@@ -2407,5 +2407,175 @@ describe("compileSource: IR instruction order reflects source order (Task 47)", 
     const instrs = result.ir[0]!.instructions;
     const texts = instrs.map((i) => (i as { text?: string }).text);
     expect(texts).toEqual(["A", "B", "C", "D"]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 48: normalized AST contains no forward-declared symbol nodes
+// Per goal.txt §24, the normalized AST must not contain:
+//   - alias, import, require, use (compile-time directives)
+//   - fref (QFRef: #m.f — compile-time function reference)
+//   - script_ref (QScriptRef: @m.s — compile-time script reference)
+//   - attr mode="inline" / mode="compile"
+//   - quote/unquote nodes
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { normalizeQast } from "../normalize/index.js";
+import { makeQFRef, makeQScriptRef } from "../qast/types.js";
+
+const SPAN = {
+  start: { line: 1, col: 1 },
+  end: { line: 1, col: 10 },
+  offsets: { start: 0, end: 10 },
+};
+
+/** Make a minimal QAst node for direct testing. */
+function qnode(
+  kind: string,
+  attrs: Record<string, unknown> = {},
+  children: QAst[] = [],
+  id = 0,
+): QAst {
+  return {
+    id,
+    kind: kind as QAst["kind"],
+    head: kind,
+    attrs: new Map(Object.entries(attrs)),
+    children,
+    meta: makeQMeta(SPAN),
+  } as QAst;
+}
+
+function collectKinds(node: QAst): string[] {
+  const kinds = [node.kind];
+  for (const child of node.children) {
+    kinds.push(...collectKinds(child as QAst));
+  }
+  return kinds;
+}
+
+describe("Task 48: normalized AST strips forward-declared symbols", () => {
+  it("normalized AST has no alias/import/require/use nodes", () => {
+    const result = compileSource(
+      `<module name="M">
+        <alias as="X" from="Y"/>
+        <import function="foo" from="M"/>
+        <require module="X"/>
+        <use module="Y"/>
+        <temp name="x"/>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const allKinds = collectKinds(norm);
+    expect(allKinds).not.toContain(QAST_KIND.ALIAS);
+    expect(allKinds).not.toContain(QAST_KIND.IMPORT);
+    expect(allKinds).not.toContain(QAST_KIND.REQUIRE);
+    expect(allKinds).not.toContain(QAST_KIND.USE);
+    // Core nodes remain
+    expect(allKinds).toContain(QAST_KIND.TEMP);
+  });
+
+  it("normalized AST has no fref nodes", () => {
+    const fref = makeQFRef(2, "Game.fn", SPAN);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [fref]),
+    ]);
+    const normalized = normalizeQast(file);
+    const allKinds = collectKinds(normalized);
+    expect(allKinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("normalized AST has no script_ref nodes", () => {
+    const scriptRef = makeQScriptRef(2, "Game.s1", SPAN);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [scriptRef]),
+    ]);
+    const normalized = normalizeQast(file);
+    const allKinds = collectKinds(normalized);
+    expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
+  });
+
+  it("call with fref child — normalized AST sets script attr and strips fref", () => {
+    const fref = makeQFRef(2, "Game.greet", SPAN);
+    const callNode = qnode(QAST_KIND.CALL, {}, [fref], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [callNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = (normalized as QAst).children[0] as QAst;
+    const call = compileBlock.children[0] as QAst;
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.attrs.get("script") as string).toBe("Game.greet");
+    expect(collectKinds(call)).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("goto with script_ref child — normalized AST sets script attr and strips script_ref", () => {
+    const scriptRef = makeQScriptRef(2, "Game.scene1", SPAN);
+    const gotoNode = qnode(QAST_KIND.GOTO, {}, [scriptRef], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [gotoNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = (normalized as QAst).children[0] as QAst;
+    const goto = compileBlock.children[0] as QAst;
+    expect(goto.kind).toBe(QAST_KIND.GOTO);
+    expect(goto.attrs.get("script") as string).toBe("Game.scene1");
+    expect(collectKinds(goto)).not.toContain(QAST_KIND.SCRIPT_REF);
+  });
+
+  it("normalized AST has no quote/unquote nodes", () => {
+    const result = compileSource(
+      `<module name="M">
+        <compile_block><quote><code>1</code></quote></compile_block>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    const allKinds = collectKinds(norm);
+    expect(allKinds).not.toContain(QAST_KIND.QUOTE);
+    expect(allKinds).not.toContain(QAST_KIND.UNQUOTE);
+  });
+
+  it("normalized AST has no mode=inline or mode=compile attrs", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <attr name="compile_val" mode="compile" value="true"/>
+        <attr name="persist_val" value="hello"/>
+        <temp name="x"/>
+      </module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+    // Walk the tree and check that inline/compile attr nodes are gone,
+    // but persist attr remains (and is collected into __meta)
+    const attrKinds = collectKinds(norm).filter((k) => k === QAST_KIND.ATTR);
+    // Persist attr is kept as a standalone node (and also in __meta)
+    expect(attrKinds).toHaveLength(1);
+    // temp node should still be there
+    const allKinds = collectKinds(norm);
+    expect(allKinds).toContain(QAST_KIND.TEMP);
+  });
+
+  it("normalized AST of mixed compile directives and forward refs has only core nodes", () => {
+    const fref = makeQFRef(2, "Game.fn", SPAN);
+    const scriptRef = makeQScriptRef(3, "Game.s1", SPAN);
+    const aliasNode = qnode(QAST_KIND.ALIAS, { as: "X", from: "Y" });
+    const tempNode = qnode(QAST_KIND.TEMP, { name: "x" });
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [
+        aliasNode,
+        fref,
+        tempNode,
+        scriptRef,
+      ]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = (normalized as QAst).children[0] as QAst;
+    const allKinds = collectKinds(compileBlock);
+    // Directive and forward-declared nodes stripped
+    expect(allKinds).not.toContain(QAST_KIND.ALIAS);
+    expect(allKinds).not.toContain(QAST_KIND.FREF);
+    expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
+    // Core nodes remain
+    expect(allKinds).toContain(QAST_KIND.TEMP);
   });
 });

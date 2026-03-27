@@ -39,6 +39,8 @@ import {
 import {
   QAST_KIND,
   makeQMeta,
+  makeQFRef,
+  makeQScriptRef,
   type QAst,
   type OriginMacro,
   type OriginCompiler,
@@ -2705,5 +2707,210 @@ describe("normalize: module-level compile-block children preserve source order (
       QAST_KIND.FOR_EACH,
       QAST_KIND.GROUP,
     ]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 48: strip fref and script_ref forward-declared symbols
+// Per goal.txt §24, the normalized AST must not contain:
+//   - fref (QFRef: #m.f — compile-time function reference)
+//   - script_ref (QScriptRef: @m.s — compile-time script reference)
+// These are produced by the evaluator's escape operator during macro expansion.
+// The normalize pass strips them so only core IR-ready nodes remain.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SPAN = {
+  start: { line: 1, col: 1 },
+  end: { line: 1, col: 10 },
+  offsets: { start: 0, end: 10 },
+};
+
+/** Make a minimal QAst node for direct normalizeQast testing. */
+function qnode(
+  kind: string,
+  attrs: Record<string, unknown> = {},
+  children: QAst[] = [],
+  id = 0,
+): QAst {
+  return {
+    id,
+    kind: kind as QAst["kind"],
+    head: kind,
+    attrs: new Map(Object.entries(attrs)),
+    children,
+    meta: makeQMeta(SPAN),
+  } as QAst;
+}
+
+describe("Task 48: forward-declared symbol references are stripped", () => {
+  it("standalone fref node is removed from normalized AST", () => {
+    // Wrap in a FILE so normalizeQast can process it
+    const fref = makeQFRef(1, "Game.greet", SPAN);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [fref]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const kinds = collectKinds(compileBlock);
+    expect(kinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("standalone script_ref node is removed from normalized AST", () => {
+    const scriptRef = makeQScriptRef(1, "Game.scene1", SPAN);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [scriptRef]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const kinds = collectKinds(compileBlock);
+    expect(kinds).not.toContain(QAST_KIND.SCRIPT_REF);
+  });
+
+  it("fref as direct child of call is stripped and promotes script attribute", () => {
+    // Macro expansion can produce: <call><fref name="Game.fn"/></call>
+    // The normalize pass should promote the fref's name to the call's
+    // script attribute before stripping the fref child.
+    const fref = makeQFRef(2, "Game.greet", SPAN);
+    const callNode = qnode(QAST_KIND.CALL, {}, [fref], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [callNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const call = compileBlock.children[0] as QAst;
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.attrs.get("script") as string | undefined).toBe("Game.greet");
+    const callKinds = collectKinds(call);
+    expect(callKinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("script_ref as direct child of goto is stripped and promotes script attribute", () => {
+    const scriptRef = makeQScriptRef(2, "Game.Tavern.enter", SPAN);
+    const gotoNode = qnode(QAST_KIND.GOTO, {}, [scriptRef], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [gotoNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const goto = compileBlock.children[0] as QAst;
+    expect(goto.kind).toBe(QAST_KIND.GOTO);
+    expect(goto.attrs.get("script") as string | undefined).toBe(
+      "Game.Tavern.enter",
+    );
+    const gotoKinds = collectKinds(goto);
+    expect(gotoKinds).not.toContain(QAST_KIND.SCRIPT_REF);
+  });
+
+  it("call with existing script attr — fref child is stripped but script attr preserved", () => {
+    // When call already has a script attribute, the fref child is stripped
+    // without disturbing the existing script attr.
+    const fref = makeQFRef(2, "Some.Other.fn", SPAN);
+    const callNode = qnode(
+      QAST_KIND.CALL,
+      { script: "Game.original" },
+      [fref],
+      1,
+    );
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [callNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const call = compileBlock.children[0] as QAst;
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.attrs.get("script") as string).toBe("Game.original");
+    const callKinds = collectKinds(call);
+    expect(callKinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("call with multiple fref children — first fref promotes script, others stripped", () => {
+    const fref1 = makeQFRef(2, "Game.first", SPAN);
+    const fref2 = makeQFRef(3, "Game.second", SPAN);
+    const argCode = qnode(QAST_KIND.CODE, { text: "42" });
+    const callNode = qnode(QAST_KIND.CALL, {}, [fref1, fref2, argCode], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [callNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const call = compileBlock.children[0] as QAst;
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.attrs.get("script") as string).toBe("Game.first");
+    // Second fref is stripped, code child is preserved
+    const callKinds = collectKinds(call);
+    expect(callKinds.filter((k) => k === QAST_KIND.FREF)).toHaveLength(0);
+    expect(callKinds).toContain(QAST_KIND.CODE);
+  });
+
+  it("call with mixed fref and other children — non-ref children are preserved", () => {
+    const fref = makeQFRef(2, "Game.fn", SPAN);
+    const tempNode = qnode(QAST_KIND.TEMP, { name: "x" });
+    const codeNode = qnode(QAST_KIND.CODE, { text: "42" });
+    const callNode = qnode(QAST_KIND.CALL, {}, [tempNode, fref, codeNode], 1);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [callNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const call = compileBlock.children[0] as QAst;
+    expect(call.kind).toBe(QAST_KIND.CALL);
+    expect(call.attrs.get("script") as string).toBe("Game.fn");
+    const callKinds = collectKinds(call);
+    expect(callKinds).toContain(QAST_KIND.TEMP);
+    expect(callKinds).toContain(QAST_KIND.CODE);
+    expect(callKinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("fref nested inside a group is stripped", () => {
+    const fref = makeQFRef(2, "Game.fn", SPAN);
+    const groupNode = qnode(QAST_KIND.GROUP, {}, [fref]);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [groupNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const group = compileBlock.children[0] as QAst;
+    expect(group.kind).toBe(QAST_KIND.GROUP);
+    const groupKinds = collectKinds(group);
+    expect(groupKinds).not.toContain(QAST_KIND.FREF);
+  });
+
+  it("script_ref nested inside a group is stripped", () => {
+    const scriptRef = makeQScriptRef(2, "Game.s1", SPAN);
+    const groupNode = qnode(QAST_KIND.GROUP, {}, [scriptRef]);
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [groupNode]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const group = compileBlock.children[0] as QAst;
+    expect(group.kind).toBe(QAST_KIND.GROUP);
+    const groupKinds = collectKinds(group);
+    expect(groupKinds).not.toContain(QAST_KIND.SCRIPT_REF);
+  });
+
+  it("normalized AST contains only core nodes after stripping fref/script_ref", () => {
+    // Construct a tree with mixed directive and forward-declared nodes
+    const aliasNode = qnode(QAST_KIND.ALIAS, { as: "X", from: "Y" });
+    const fref = makeQFRef(2, "Game.fn", SPAN);
+    const scriptRef = makeQScriptRef(3, "Game.s1", SPAN);
+    const tempNode = qnode(QAST_KIND.TEMP, { name: "x" });
+    const file = qnode(QAST_KIND.FILE, {}, [
+      qnode(QAST_KIND.COMPILE_BLOCK, {}, [
+        aliasNode,
+        fref,
+        tempNode,
+        scriptRef,
+      ]),
+    ]);
+    const normalized = normalizeQast(file);
+    const compileBlock = normalized.children[0] as QAst;
+    const allKinds = collectKinds(compileBlock);
+    // Directive and forward-declared nodes are stripped
+    expect(allKinds).not.toContain(QAST_KIND.ALIAS);
+    expect(allKinds).not.toContain(QAST_KIND.FREF);
+    expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
+    // Core nodes remain
+    expect(allKinds).toContain(QAST_KIND.TEMP);
   });
 });
