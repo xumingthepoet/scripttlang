@@ -7978,10 +7978,7 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
   it("evalCode propagates return signal value from callable body", () => {
     // Callable body contains <return code="99"/> → return signal value is extracted.
     const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "99") return vInt(99);
-        return vNull();
-      },
+      evalCode: () => vNull(),
       lookupCallable: () => undefined,
       resolveModule: () => undefined,
     });
@@ -7996,8 +7993,11 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
     const { ctx: afterScript } = evaluate(script, compileCtx);
 
     const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const baseEvalCode = (_code: string) => vNull();
+    // baseEvalCode must return vInt(99) for "99" so the return signal carries 99.
+    const baseEvalCode = (code: string) => {
+      if (code === "99") return vInt(99);
+      return vNull();
+    };
     const callableHandlers = makeCallableAwareHandlers(
       runtimeCtx,
       baseEvalCode,

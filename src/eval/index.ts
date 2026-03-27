@@ -1521,38 +1521,52 @@ export function makeCallableAwareHandlers(
   ctx: EvalCtx,
   baseEvalCode: (code: string, env: Env) => Value,
 ): EvalHandlers {
-  return Object.freeze({
-    evalCode: (code: string, env: Env): Value => {
-      // Extract the first function call from the code string.
-      const callableName = extractFirstCallableName(code);
-      if (callableName !== undefined) {
-        // Look up the callable in the env.
-        const entry = getCallable(env, callableName);
-        if (entry !== undefined) {
-          const callableNode = entry.node;
-          // Determine the body children (unwrap COMPILE_BLOCK for function/macro).
-          const bodyChildren =
-            callableNode.children.length > 0 &&
-            callableNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-              ? (callableNode.children[0] as QAst).children
-              : callableNode.children;
-          // Push a SCRIPT frame and evaluate the body via evalSeq.
-          // This is the SAME callable execution path as isCall.
-          const callEnv = enterScript(env, callableName);
-          const callCtx = { ...ctx, env: callEnv };
-          const { value: callResult } = evalSeq(bodyChildren, callCtx);
-          // evalCode must return a Value, not an EvalSignal.
-          // Extract the value from return signals; treat other signals as null.
-          if (isSignal(callResult)) {
-            if (callResult.type === "return") return callResult.value;
-            return vNull();
-          }
-          return callResult;
+  // Extract evalCode into a named const so it can reference itself in callableAware.
+  const evalCodeFn = (code: string, env: Env): Value => {
+    // Extract the first function call from the code string.
+    const callableName = extractFirstCallableName(code);
+    if (callableName !== undefined) {
+      // Look up the callable in the env.
+      const entry = getCallable(env, callableName);
+      if (entry !== undefined) {
+        const callableNode = entry.node;
+        // Determine the body children (unwrap COMPILE_BLOCK for function/macro).
+        const bodyChildren =
+          callableNode.children.length > 0 &&
+          callableNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+            ? (callableNode.children[0] as QAst).children
+            : callableNode.children;
+        // Push a SCRIPT frame and evaluate the body via evalSeq.
+        // This is the SAME callable execution path as isCall.
+        const callEnv = enterScript(env, callableName);
+        // Build callable-aware handlers so that CODE nodes inside the callable
+        // body are evaluated with baseEvalCode (not the outer no-op handlers).
+        const callableAware: EvalHandlers = Object.freeze({
+          evalCode: evalCodeFn,
+          lookupCallable: () => undefined,
+          resolveModule: () => undefined,
+        });
+        const callCtx: EvalCtx = {
+          ...ctx,
+          env: callEnv,
+          handlers: callableAware,
+        };
+        const { value: callResult } = evalSeq(bodyChildren, callCtx);
+        // evalCode must return a Value, not an EvalSignal.
+        // Extract the value from return signals; treat other signals as null.
+        if (isSignal(callResult)) {
+          if (callResult.type === "return") return callResult.value;
+          return vNull();
         }
+        return callResult;
       }
-      // No callable invocation detected: delegate to the base handler.
-      return baseEvalCode(code, env);
-    },
+    }
+    // No callable invocation detected: delegate to the base handler.
+    return baseEvalCode(code, env);
+  };
+
+  return Object.freeze({
+    evalCode: evalCodeFn,
     lookupCallable: () => undefined,
     resolveModule: () => undefined,
   });
