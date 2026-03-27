@@ -164,11 +164,10 @@ print_claude_round_summary() {
   local output_file="$1"
   local metadata=""
   local result_file=""
-  local cache_creation_input_tokens=0
-  local cache_read_input_tokens=0
   local context_window=0
   local context_tokens=""
   local input_tokens=0
+  local output_tokens=0
   local session_id=""
 
   reset_claude_output_metadata
@@ -180,24 +179,22 @@ print_claude_round_summary() {
       and (.session_id | type) == "string"
       and (.session_id | length) > 0
       and (.usage.input_tokens | type) == "number"
-      and (.usage.cache_read_input_tokens | type) == "number"
-      and (.usage.cache_creation_input_tokens | type) == "number"
+      and (.usage.output_tokens | type) == "number"
       and (.modelUsage | type) == "object"
       and (.modelUsage | length) > 0
       and ((.modelUsage | to_entries[0].value.contextWindow) | type) == "number"
     then [
       .session_id,
       (.usage.input_tokens | tostring),
-      (.usage.cache_read_input_tokens | tostring),
-      (.usage.cache_creation_input_tokens | tostring),
+      (.usage.output_tokens | tostring),
       ((.modelUsage | to_entries[0].value.contextWindow) | tostring)
     ] | @tsv
     else empty
     end
   ' "${output_file}"
   )"; then
-    IFS=$'\t' read -r session_id input_tokens cache_read_input_tokens cache_creation_input_tokens context_window <<< "${metadata}"
-    context_tokens=$((input_tokens + cache_read_input_tokens + cache_creation_input_tokens))
+    IFS=$'\t' read -r session_id input_tokens output_tokens context_window <<< "${metadata}"
+    context_tokens=$((input_tokens + output_tokens))
     CLAUDE_OUTPUT_VALID=1
     CLAUDE_CONTEXT_TOKENS="${context_tokens}"
     CLAUDE_REMAINING_CONTEXT_TOKENS="$((context_window - context_tokens))"
