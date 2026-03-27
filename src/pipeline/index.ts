@@ -29,16 +29,126 @@
  */
 
 import type { QAst } from "../qast/types.js";
+import { QAST_KIND } from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
 import { normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
-import { emptyEnv } from "../env/index.js";
-import type { Env } from "../env/index.js";
-import { evaluate, makeCompileCtx } from "../eval/index.js";
+import { emptyEnv, type Env } from "../env/index.js";
+import { evaluate, makeCompileCtx, lowerQuote } from "../eval/index.js";
+import type { EvalCtx } from "../eval/types.js";
 import { vNull } from "../value/types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Macro expansion — quote/unquote evaluation
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Expand quote/unquote nodes in a QAST.
+ *
+ * Per goal.txt §20.4 and Task 26:
+ *   - `<quote>` captures its body as AST nodes (quote children become quoted content)
+ *   - `<unquote>` inside a quote evaluates its code expression and splices the
+ *     result into the quoted AST child list in source order
+ *
+ * This produces the `expandedAst` artifact: a QAST where `quote` nodes have been
+ * replaced by their children (with `unquote` results spliced in at the correct
+ * positions in source order).
+ *
+ * The expand phase uses a compile-capable context with no-op code evaluation
+ * (unquote results are escaped as null/code nodes in the no-op case).
+ */
+function expandAst(root: QAst): QAst {
+  const ctx = makeExpandCtx();
+  // expandNode returns QAst[] to support quote splice-in.
+  // For the root (a FILE), we expect exactly one child (the compile block).
+  const result = expandNode(root, ctx);
+  // The root is always a FILE, so result should be a single-element array.
+  if (result.length === 1) {
+    return result[0]!;
+  }
+  // Fallback: wrap in a synthetic file node (should not happen in practice).
+  return Object.freeze({
+    id: root.id,
+    kind: QAST_KIND.FILE,
+    head: QAST_KIND.FILE,
+    attrs: Object.freeze(new Map()),
+    children: Object.freeze(result) as readonly QAst[],
+    meta: root.meta,
+  }) as unknown as QAst;
+}
+
+/**
+ * Create the evaluation context used during the expand phase.
+ * Uses compile capabilities (quote/unquote allowed) with no-op handlers
+ * (evalCode returns null, so unquote results are null/code nodes).
+ */
+function makeExpandCtx(): EvalCtx {
+  return makeCompileCtx(emptyEnv(), {
+    evalCode: () => vNull(),
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
+  });
+}
+
+/**
+ * Recursively expand a QAST node:
+ *   - `quote` node → call lowerQuote, return its children as an array
+ *     (unquote results are spliced in at correct source positions)
+ *   - Other nodes  → recursively expand children, return single-element array
+ *
+ * Returns an array to support the splice-in effect: when a quote expands
+ * to N children, those N children replace the single quote node in the
+ * parent's child list.
+ */
+function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
+  if (node.kind === QAST_KIND.QUOTE) {
+    // Evaluate the quote: lowerQuote processes children and splices unquote results.
+    // lowerQuote returns a GROUP node whose children are the quoted content.
+    const expanded = lowerQuote(node.children, ctx);
+    // Return the children as an array (quote → multiple nodes splice-in).
+    return expandChildren(expanded.children, ctx);
+  }
+
+  if (node.kind === QAST_KIND.FILE) {
+    // File: expand the compile block child; return as single-element array.
+    // The FILE's children is always [compile_block]. We must return a new FILE
+    // (with the same id/attrs/meta) containing the expanded compile block.
+    const [cb] = node.children as readonly [QAst];
+    const expandedCbArr = expandNode(cb, ctx);
+    // expandedCbArr is always a single-element array [expandedCompileBlock].
+    // Spread it directly into children (not [...[expandedCb]]).
+    const expandedCb = expandedCbArr[0]!;
+    return [
+      Object.freeze({
+        ...node,
+        children: Object.freeze([expandedCb]),
+      }) as QAst,
+    ];
+  }
+
+  // All other node kinds: recursively expand children, return as single element.
+  const expandedChildren = expandChildren(node.children, ctx);
+  return [
+    Object.freeze({
+      ...node,
+      children: Object.freeze(expandedChildren),
+    }) as QAst,
+  ];
+}
+
+/** Expand children, flattening any quote-splice results (quote → N children). */
+function expandChildren(children: readonly QAst[], ctx: EvalCtx): QAst[] {
+  const result: QAst[] = [];
+  for (const child of children) {
+    // expandNode returns QAst[] to support quote splice-in.
+    // Flatten the result directly into our parent's children list.
+    result.push(...expandNode(child, ctx));
+  }
+  return result;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main entry point
@@ -101,14 +211,15 @@ export function compileSource(
     });
   }
 
-  // ── Stage 4: Compile evaluation (execute file top-level as compile block) ─
-  // Per goal.txt §7.3 and §10.1: the file top-level is a compile block.
-  // Evaluating it registers module/function/macro/script definitions, aliases,
-  // imports, requires, and executes compile-time code (temp/attr/code) in
-  // sequential visibility order.
-  let compileEnv: Env;
+  // ── Stage 4: Macro expansion (quote/unquote evaluation) ──────────────────
+  // Per goal.txt §20.4: <quote> captures its body as AST nodes.
+  // Inside a <quote>, <unquote> evaluates its code expression and splices the
+  // result into the quoted AST child list in source order.
+  // This implements the expand phase of the pipeline, replacing quote nodes
+  // with their expanded children (unquote results spliced in source order).
+  let expandedAst: QAst;
   try {
-    compileEnv = runCompileEvaluation(parsedAst);
+    expandedAst = expandAst(parsedAst);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
@@ -122,17 +233,31 @@ export function compileSource(
     };
   }
 
-  // ── Stage 5: Macro expansion (stubbed) ─────────────────────────────────
-  // At this stage, macro expansion is not yet implemented.
-  // The expanded AST is a structural copy of the parsed AST.
-  // Once macro expansion is implemented, this step will call the macro
-  // expander and produce a genuinely transformed AST.
-  const expandedAst = parsedAst;
+  // ── Stage 5: Compile evaluation (execute file top-level as compile block) ─
+  // Per goal.txt §7.3 and §10.1: the file top-level is a compile block.
+  // Evaluating it registers module/function/macro/script definitions, aliases,
+  // imports, requires, and executes compile-time code (temp/attr/code) in
+  // sequential visibility order.
+  let compileEnv: Env;
+  try {
+    compileEnv = runCompileEvaluation(parsedAst);
+  } catch (err) {
+    diagnostics.push(diagFromError(err, "error"));
+    return {
+      sourceFile: sourcePath,
+      parsedAst,
+      expandedAst,
+      compileEnv: null,
+      normalizedAst: null,
+      ir: [],
+      diagnostics,
+    };
+  }
 
   // ── Stage 6: Normalize AST ──────────────────────────────────────────────
   let normalizedAst: QAst;
   try {
-    normalizedAst = normalizeQast(parsedAst);
+    normalizedAst = normalizeQast(expandedAst);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {

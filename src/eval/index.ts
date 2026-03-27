@@ -620,7 +620,7 @@ function evalSeq(
  *     result into the quoted AST (VAst values become QAST nodes; other
  *     values are escaped as literal AST nodes via escapeToAst).
  */
-function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
+export function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
   const result: QAst[] = [];
   let nextId = 0;
 

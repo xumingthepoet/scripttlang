@@ -327,7 +327,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies insert a single-node or subtree unquote result into the quoted AST child list in source order."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",

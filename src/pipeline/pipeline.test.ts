@@ -1200,3 +1200,125 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(hasUnquote).toBe(false);
   });
 });
+
+// Task 26: Insert a single-node or subtree unquote result into the quoted AST
+// child list in source order.
+//
+// Per goal.txt §20.4: <unquote> evaluates its code expression and splices the
+// result into the quoted AST child list in source order. The expand phase
+// (expandAst) performs this transformation, replacing <quote> nodes with their
+// expanded children and splicing unquote results at the correct positions.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: Task 26 — unquote splice-in in source order", () => {
+  it("quote at file top is removed and replaced by its child in expandedAst", () => {
+    // <quote><code>42</code></quote> → compile_block.children = [code]
+    const result = compileSource(`<quote><code>42</code></quote>`);
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.kind).toBe("compile_block");
+    expect(cb.children.length).toBe(1);
+    expect(cb.children[0]!.kind).toBe("code");
+    // normalizedAst should also have the code (quote removed during normalize)
+    const norm = result.normalizedAst as QAst;
+    const normCb = norm.children[0] as QAst;
+    expect(normCb.kind).toBe("compile_block");
+    expect(normCb.children[0]!.kind).toBe("code");
+  });
+
+  it("quote with no children produces empty compile block in expandedAst", () => {
+    const result = compileSource(`<quote/>`);
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.kind).toBe("compile_block");
+    expect(cb.children.length).toBe(0);
+  });
+
+  it("unquote result is spliced in source order — unquote before text", () => {
+    // <quote><unquote code="x"/><text>hello</text></quote>
+    // → [code(x_result), text(hello)] in expandedAst
+    const result = compileSource(
+      `<quote><unquote code="x"/><text>hello</text></quote>`,
+    );
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.children.length).toBe(2);
+    // First child: code node (escaped unquote result — evalCode is no-op → null)
+    expect(cb.children[0]!.kind).toBe("code");
+    expect(cb.children[0]!.attrs.get("text" as const)).toBe("null");
+    // Second child: text node (preserved from quote)
+    expect(cb.children[1]!.kind).toBe("text");
+  });
+
+  it("unquote result is spliced in source order — text before and after unquote", () => {
+    // <quote><text>pre</text><unquote code="1"/><text>post</text></quote>
+    // → [text(pre), code(1), text(post)] — source order preserved
+    const result = compileSource(
+      `<quote><text>pre</text><unquote code="1"/><text>post</text></quote>`,
+    );
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.children.length).toBe(3);
+    expect(cb.children[0]!.kind).toBe("text");
+    expect(cb.children[1]!.kind).toBe("code");
+    expect(cb.children[2]!.kind).toBe("text");
+  });
+
+  it("quote inside module body is removed and replaced by its children", () => {
+    // <module name="M"><quote><code>a</code><code>b</code></quote></module>
+    // expandedAst = FILE > COMPILE_BLOCK > MODULE > [code, code]
+    const result = compileSource(
+      `<module name="M"><quote><code>a</code><code>b</code></quote></module>`,
+    );
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.kind).toBe("compile_block");
+    const mod = cb.children[0] as QAst;
+    expect(mod.kind).toBe("module");
+    expect(mod.children.length).toBe(2);
+    expect(mod.children[0]!.kind).toBe("code");
+    expect(mod.children[1]!.kind).toBe("code");
+  });
+
+  it("multiple unquote nodes each splice at their own source positions", () => {
+    // <quote><unquote code="a"/><unquote code="b"/><unquote code="c"/></quote>
+    // → [code(a), code(b), code(c)] in expandedAst
+    const result = compileSource(
+      `<quote><unquote code="a"/><unquote code="b"/><unquote code="c"/></quote>`,
+    );
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.children.length).toBe(3);
+    for (let i = 0; i < 3; i++) {
+      expect(cb.children[i]!.kind).toBe("code");
+    }
+  });
+
+  it("quote inside function body is removed and replaced by its children", () => {
+    // expandedAst = FILE > COMPILE_BLOCK > MODULE > FUNCTION > [code]
+    const result = compileSource(
+      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
+    );
+    const expanded = result.expandedAst as QAst;
+    const cb = expanded.children[0] as QAst;
+    expect(cb.kind).toBe("compile_block");
+    const mod = cb.children[0] as QAst;
+    expect(mod.kind).toBe("module");
+    const fn = mod.children[0] as QAst;
+    expect(fn.kind).toBe("function");
+    expect(fn.children.length).toBe(1);
+    expect(fn.children[0]!.kind).toBe("code");
+  });
+
+  it("expandedAst no longer contains quote nodes", () => {
+    const result = compileSource(`<quote><code>1</code></quote>`);
+    const expanded = result.expandedAst as QAst;
+    let hasQuote = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "quote") hasQuote = true;
+      (n.children as QAst[]).forEach((c) => walk(c));
+    };
+    walk(expanded);
+    expect(hasQuote).toBe(false);
+  });
+});
