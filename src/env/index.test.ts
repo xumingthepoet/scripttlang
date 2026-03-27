@@ -1933,3 +1933,219 @@ describe("Task 59 — runtime temps in script frames, persistable only when save
     expect(isEnvFrozen(env2)).toBe(true);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 60: Hygienic local identities (goal.txt §20.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+import {
+  hygieneKey,
+  parseHygieneKey,
+  isHygienicKey,
+  hygieneSourceName,
+  freshenHygienicId,
+} from "./index.js";
+
+describe("Task 60 — hygienic local identities", () => {
+  describe("hygieneKey", () => {
+    it("formats a hygienic id as name@context#N", () => {
+      const key = hygieneKey({
+        name: "item",
+        context: "each_option",
+        counter: 0,
+      });
+      expect(key).toBe("item@each_option#0");
+    });
+
+    it("formats counter as decimal", () => {
+      const key = hygieneKey({ name: "x", context: "anon", counter: 42 });
+      expect(key).toBe("x@anon#42");
+    });
+
+    it("produces distinct keys for distinct ids", () => {
+      const key1 = hygieneKey({
+        name: "item",
+        context: "each_option",
+        counter: 0,
+      });
+      const key2 = hygieneKey({
+        name: "item",
+        context: "each_option",
+        counter: 1,
+      });
+      const key3 = hygieneKey({
+        name: "item",
+        context: "other_macro",
+        counter: 0,
+      });
+      const key4 = hygieneKey({
+        name: "score",
+        context: "each_option",
+        counter: 0,
+      });
+      expect(key1).not.toBe(key2);
+      expect(key1).not.toBe(key3);
+      expect(key1).not.toBe(key4);
+    });
+
+    it("produces the same key for the same id (deterministic)", () => {
+      const id = { name: "item", context: "each_option", counter: 5 };
+      expect(hygieneKey(id)).toBe(hygieneKey(id));
+    });
+
+    it("handles names with underscores and digits", () => {
+      const key = hygieneKey({
+        name: "player_1_name",
+        context: "validate",
+        counter: 3,
+      });
+      expect(key).toBe("player_1_name@validate#3");
+    });
+
+    it("handles counter 0", () => {
+      const key = hygieneKey({ name: "x", context: "c", counter: 0 });
+      expect(key).toBe("x@c#0");
+    });
+  });
+
+  describe("parseHygieneKey", () => {
+    it("parses a valid hygienic key back to its components", () => {
+      const result = parseHygieneKey("item@each_option#0");
+      expect(result).toEqual({
+        name: "item",
+        context: "each_option",
+        counter: 0,
+      });
+    });
+
+    it("parses a key with multi-digit counter", () => {
+      const result = parseHygieneKey("x@anon#123");
+      expect(result).toEqual({ name: "x", context: "anon", counter: 123 });
+    });
+
+    it("returns undefined for a bare name (no @ separator)", () => {
+      expect(parseHygieneKey("score")).toBeUndefined();
+    });
+
+    it("returns undefined for a key missing # separator", () => {
+      expect(parseHygieneKey("item@each_option")).toBeUndefined();
+    });
+
+    it("returns undefined for a key with @ but no #", () => {
+      expect(parseHygieneKey("item@each")).toBeUndefined();
+    });
+
+    it("returns undefined for empty string", () => {
+      expect(parseHygieneKey("")).toBeUndefined();
+    });
+
+    it("returns undefined for malformed counter", () => {
+      expect(parseHygieneKey("item@ctx#abc")).toBeUndefined();
+    });
+  });
+
+  describe("isHygienicKey", () => {
+    it("returns true for a hygienic key", () => {
+      expect(isHygienicKey("item@each_option#0")).toBe(true);
+    });
+
+    it("returns false for a bare name", () => {
+      expect(isHygienicKey("score")).toBe(false);
+    });
+
+    it("returns false for a name with @ but no #", () => {
+      expect(isHygienicKey("item@ctx")).toBe(false);
+    });
+
+    it("returns false for empty string", () => {
+      expect(isHygienicKey("")).toBe(false);
+    });
+  });
+
+  describe("hygieneSourceName", () => {
+    it("extracts the name from a hygienic key", () => {
+      expect(hygieneSourceName("item@each_option#0")).toBe("item");
+    });
+
+    it("returns a bare name unchanged", () => {
+      expect(hygieneSourceName("score")).toBe("score");
+    });
+
+    it("returns the bare name for a malformed key", () => {
+      expect(hygieneSourceName("item@ctx")).toBe("item@ctx");
+    });
+  });
+
+  describe("freshenHygienicId", () => {
+    it("increments the counter by 1", () => {
+      const original = { name: "item", context: "each_option", counter: 0 };
+      const fresh = freshenHygienicId(original);
+      expect(fresh).toEqual({
+        name: "item",
+        context: "each_option",
+        counter: 1,
+      });
+    });
+
+    it("increments from any starting counter", () => {
+      const original = { name: "x", context: "anon", counter: 99 };
+      const fresh = freshenHygienicId(original);
+      expect(fresh.counter).toBe(100);
+    });
+
+    it("does not mutate the original (immutability)", () => {
+      const original = { name: "item", context: "each_option", counter: 0 };
+      freshenHygienicId(original);
+      expect(original.counter).toBe(0);
+    });
+
+    it("freshening twice from same id gives distinct counters", () => {
+      const id0 = { name: "item", context: "ctx", counter: 0 };
+      const id1 = freshenHygienicId(id0);
+      const id2 = freshenHygienicId(id1);
+      expect(id0.counter).toBe(0);
+      expect(id1.counter).toBe(1);
+      expect(id2.counter).toBe(2);
+    });
+  });
+
+  describe("integration: hygiene separates macro scopes", () => {
+    it("same bare name in different contexts yields different hygiene keys", () => {
+      // Scenario: two `options` clauses in the same source, each introducing `item`.
+      // They should not collide — each gets a unique hygiene key.
+      const macroCtx1 = { name: "item", context: "shop_options", counter: 0 };
+      const macroCtx2 = { name: "item", context: "inv_options", counter: 0 };
+      const key1 = hygieneKey(macroCtx1);
+      const key2 = hygieneKey(macroCtx2);
+      expect(key1).toBe("item@shop_options#0");
+      expect(key2).toBe("item@inv_options#0");
+      expect(key1).not.toBe(key2);
+      // Both parse back to the same source name
+      expect(hygieneSourceName(key1)).toBe("item");
+      expect(hygieneSourceName(key2)).toBe("item");
+    });
+
+    it("shadowing within a macro: second binding gets counter+1", () => {
+      // Scenario: macro body rebinds `tmp` after an inner scope.
+      const id0 = { name: "tmp", context: "my_macro", counter: 0 };
+      const id1 = freshenHygienicId(id0);
+      expect(hygieneKey(id0)).not.toBe(hygieneKey(id1));
+      expect(hygieneSourceName(hygieneKey(id0))).toBe("tmp");
+      expect(hygieneSourceName(hygieneKey(id1))).toBe("tmp");
+    });
+
+    it("bare name and hygienic key do not collide in the same map", () => {
+      // The map can hold both "score" (bare) and "score@ctx#0" (hygienic)
+      // as separate keys since they are different strings.
+      const bare = "score";
+      const hygienic = hygieneKey({
+        name: "score",
+        context: "anon",
+        counter: 0,
+      });
+      expect(bare).not.toBe(hygienic);
+      expect(isHygienicKey(bare)).toBe(false);
+      expect(isHygienicKey(hygienic)).toBe(true);
+    });
+  });
+});

@@ -50,6 +50,55 @@ export const PHASE = {
 export type Phase = (typeof PHASE)[keyof typeof PHASE];
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Hygiene identity (goal.txt §20.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A hygienic local identity following Elixir-style hygiene.
+ *
+ * Per goal.txt §20.6: 局部变量 identity 应是类似 (name, context, counter).
+ *
+ * The three fields have these roles:
+ *   - name     — the source-level name the author wrote (e.g. `"item"`)
+ *   - context  — distinguishes bindings introduced by different macros / expansions;
+ *                 conventionally the macro name or `"anon"` for generated code
+ *   - counter  — per-context serial counter; enables multiple distinct bindings
+ *                 of the same name within the same expansion context
+ *
+ * Only these locals get hygienic identities:
+ *   - temps introduced in compile blocks, function bodies, macro bodies
+ *   - macro-internal local bindings
+ *   - function / macro formal parameters (args)
+ *   - `options as="item"` dynamic option locals
+ *
+ * NOT covered by hygiene (stays as bare string):
+ *   - module names
+ *   - script names
+ *   - #m.f function literals
+ *   - @m.s script literals
+ *
+ * The HygienicId is frozen; equality is by reference.  For storage in Env maps
+ * the canonical string key from hygieneKey(id) is used.
+ */
+export interface HygienicId {
+  readonly name: string;
+  readonly context: string;
+  readonly counter: number;
+}
+
+/**
+ * The string key used to store hygiene-keyed bindings in Env maps.
+ *
+ * Format: `"name@context#N"` where N is the decimal counter.
+ * This format is stable, human-readable, and sorts related keys together.
+ *
+ * Examples:
+ *   hygieneKey({ name: "item", context: "each_option", counter: 0 }) → "item@each_option#0"
+ *   hygieneKey({ name: "x", context: "anon", counter: 42 })        → "x@anon#42"
+ */
+export type HygienicKey = string & { readonly __brand: unique symbol };
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Frame type
 // ─────────────────────────────────────────────────────────────────────────────
 

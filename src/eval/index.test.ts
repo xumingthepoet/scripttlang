@@ -43,6 +43,12 @@ import {
   getUsedModules,
   getValue,
   envForPhase,
+  hygieneKey,
+  parseHygieneKey,
+  isHygienicKey,
+  hygieneSourceName,
+  freshenHygienicId,
+  FRAME_TYPE,
 } from "../env/index.js";
 import {
   vNull,
@@ -3460,5 +3466,96 @@ describe("Task 59 — runtime temps in script frames, persistable only when save
     expect(env3.runtimePersistableTemps.get("persist_marker")).toBe(1);
     // compileTemps is cleared (Task 58 guarantee)
     expect(env3.compileTemps.has("persist_marker")).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 60: Hygienic local identities in macro/eval context (goal.txt §20.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 60 — hygienic identities in eval", () => {
+  describe("hygieneKey integration with Env", () => {
+    it("a temp stored under a hygienic key is readable via getValue", () => {
+      // Simulate: macro `each_option` introduces `item` with hygienic identity.
+      const env = emptyEnv(PHASE.COMPILE);
+      const key = hygieneKey({
+        name: "item",
+        context: "each_option",
+        counter: 0,
+      });
+      const env2 = setTemp(env, key, vInt(42));
+      expect(getValue(env2, key)).toBe(42);
+    });
+
+    it("two macros with same bare name introduce distinct bindings", () => {
+      // Simulate: macro1 ("shop_options") and macro2 ("inv_options") both bind "item".
+      const env = emptyEnv(PHASE.COMPILE);
+      const key1 = hygieneKey({
+        name: "item",
+        context: "shop_options",
+        counter: 0,
+      });
+      const key2 = hygieneKey({
+        name: "item",
+        context: "inv_options",
+        counter: 0,
+      });
+      const env2 = setTemp(env, key1, vString("sword"));
+      const env3 = setTemp(env2, key2, vString("potion"));
+      // Each binding is accessible under its own hygiene key
+      expect(getValue(env3, key1)).toBe("sword");
+      expect(getValue(env3, key2)).toBe("potion");
+      // Hygiene source name resolves both to "item"
+      expect(hygieneSourceName(key1)).toBe("item");
+      expect(hygieneSourceName(key2)).toBe("item");
+    });
+
+    it("freshening produces non-colliding bindings", () => {
+      // Simulate: shadowing within a macro body.
+      const env = emptyEnv(PHASE.COMPILE);
+      const id0 = { name: "tmp", context: "my_macro", counter: 0 };
+      const id1 = freshenHygienicId(id0);
+      const key0 = hygieneKey(id0);
+      const key1 = hygieneKey(id1);
+      const env2 = setTemp(env, key0, vInt(10));
+      const env3 = setTemp(env2, key1, vInt(20));
+      expect(getValue(env3, key0)).toBe(10);
+      expect(getValue(env3, key1)).toBe(20);
+    });
+
+    it("isHygienicKey correctly identifies hygiene-keyed vs bare bindings", () => {
+      // Hygiene-keyed: setTemp with hygienic key
+      const hygienicKey = hygieneKey({ name: "x", context: "ctx", counter: 0 });
+      const env = emptyEnv(PHASE.COMPILE);
+      const env2 = setTemp(env, hygienicKey, vInt(1));
+      // Bare name: setValue with plain string
+      const env3 = setValue(env2, "y", vInt(2));
+      expect(isHygienicKey(hygienicKey)).toBe(true);
+      expect(isHygienicKey("y")).toBe(false);
+      expect(getValue(env3, hygienicKey)).toBe(1);
+      expect(getValue(env3, "y")).toBe(2);
+    });
+
+    it("parseHygieneKey round-trips through hygieneKey", () => {
+      const original = { name: "item", context: "each_option", counter: 7 };
+      const key = hygieneKey(original);
+      const parsed = parseHygieneKey(key);
+      expect(parsed).toEqual(original);
+    });
+
+    it("bare name does not parse as hygienic (no collision risk)", () => {
+      expect(parseHygieneKey("score")).toBeUndefined();
+      expect(isHygienicKey("score")).toBe(false);
+    });
+
+    it("function args stored under hygienic keys survive across frame operations", () => {
+      // Simulate: a macro binding its args under hygiene keys.
+      const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), makeNoopHandlers());
+      const key = hygieneKey({ name: "arg1", context: "my_macro", counter: 0 });
+      const envWithArg = setValue(ctx.env, key, vString("hello"));
+      const pushed = pushFrame(envWithArg, FRAME_TYPE.MACRO);
+      // The arg is still reachable after pushing a new frame (lookup walks the chain)
+      expect(getValue(pushed, key)).toBe("hello");
+    });
   });
 });

@@ -30,7 +30,112 @@ import {
   PHASE,
 } from "./types.js";
 export { CALLABLE_VARIANT, emptyEnv, FRAME_TYPE, makeFrame, PHASE };
-export type { Env } from "./types.js";
+export type { Env, HygienicId, HygienicKey } from "./types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hygiene identity helpers (goal.txt §20.6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Build the canonical string key for a hygienic local identity.
+ *
+ * Format: `"name@context#N"` where N is the decimal counter.
+ * This key is used as the Map key in Env frame temps / args storage so that
+ * all lookups and stores use the same canonical form.
+ *
+ * Two HygienicIds with the same (name, context, counter) produce the same key.
+ * Keys for different identities are always distinct strings.
+ *
+ * Examples:
+ *   hygieneKey({ name: "item", context: "each_option", counter: 0 }) → "item@each_option#0"
+ *   hygieneKey({ name: "x",    context: "anon",        counter: 42 }) → "x@anon#42"
+ */
+export function hygieneKey(id: {
+  name: string;
+  context: string;
+  counter: number;
+}): string {
+  return `${id.name}@${id.context}#${id.counter}` as string;
+}
+
+/**
+ * Parse a hygienic key back into its component fields.
+ *
+ * The inverse of hygieneKey(): for a key produced by hygieneKey(id),
+ * parseHygieneKey returns the original { name, context, counter }.
+ *
+ * Returns undefined if the key is not in the expected `"name@context#N"` format.
+ * Non-hygienic bare names (names without `@` suffix) also return undefined;
+ * use isHygienicKey() to distinguish.
+ *
+ * Examples:
+ *   parseHygieneKey("item@each_option#0") → { name: "item", context: "each_option", counter: 0 }
+ *   parseHygieneKey("score")               → undefined  (bare name, not a hygienic key)
+ */
+export function parseHygieneKey(
+  key: string,
+): { name: string; context: string; counter: number } | undefined {
+  const at = key.indexOf("@");
+  if (at < 0) return undefined;
+  const hash = key.indexOf("#", at);
+  if (hash < 0) return undefined;
+  const name = key.slice(0, at);
+  const context = key.slice(at + 1, hash);
+  const counterStr = key.slice(hash + 1);
+  const counter = Number.parseInt(counterStr, 10);
+  if (!Number.isFinite(counter)) return undefined;
+  return { name, context, counter };
+}
+
+/**
+ * Return true when `key` is a hygienic key (contains `@` and `#`).
+ *
+ * Use this to distinguish hygienic keys from bare string names:
+ *   - `"score"`        → false (bare name; not hygienic)
+ *   - `"item@each#0"`  → true  (hygienic key)
+ *
+ * This is equivalent to parseHygieneKey(key) !== undefined but faster (O(1)
+ * string scan vs parseInt).
+ */
+export function isHygienicKey(key: string): boolean {
+  return key.includes("@") && key.includes("#");
+}
+
+/**
+ * Return the source name component of a hygienic key.
+ *
+ * For a key like `"item@each_option#0"` returns `"item"`.
+ * For a bare name like `"score"` returns `"score"`.
+ *
+ * This lets the evaluator or linter display or report the user-facing name
+ * even when the binding is stored under a hygienic key internally.
+ */
+export function hygieneSourceName(key: string): string {
+  const parsed = parseHygieneKey(key);
+  return parsed?.name ?? key;
+}
+
+/**
+ * Return a NEW HygienicId with the same name and context but counter incremented by 1.
+ *
+ * Use this to create a distinct identity for a second binding that shadows the first
+ * within the same macro expansion context:
+ *   const id1 = makeHygienicId("item", "each_option");
+ *   const id2 = freshenHygienicId(id1);  // same context, counter+1
+ *
+ * The original id is not modified (immutability).
+ */
+export function freshenHygienicId(id: {
+  name: string;
+  context: string;
+  counter: number;
+}): {
+  name: string;
+  context: string;
+  counter: number;
+} {
+  return { name: id.name, context: id.context, counter: id.counter + 1 };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Frame stack operations
