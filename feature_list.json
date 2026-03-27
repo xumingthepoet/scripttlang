@@ -630,23 +630,6 @@
   },
   {
     "category": "env",
-    "description": "Track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
-    "steps": [
-      "Step 1: Add or update a focused fixture or source program that exercises track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
-      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
-      "Step 3: Execute the relevant name-resolution, validation, and evaluation pipeline for the positive case.",
-      "Step 4: Capture the produced resolved binding, scope result, or diagnostic output for the positive case.",
-      "Step 5: Assert that the positive-case result proves args, vars, and funcs are treated as distinct declaration channels for code lookup.",
-      "Step 6: Add at least one neighboring edge-case or regression fixture covering undeclared bare references or wrong-namespace declarations.",
-      "Step 7: Execute the same name-resolution, validation, and evaluation pipeline for the edge-case fixture.",
-      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
-      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
-      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
-    ],
-    "passes": false
-  },
-  {
-    "category": "env",
     "description": "Create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
     "steps": [
       "Step 1: Add or locate a focused fixture or program that exercises create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
@@ -793,6 +776,23 @@
       "Step 1: Add or locate a focused fixture or program that exercises keep module, function, and script names separate from the value namespace to avoid accidental collisions.",
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies keep module, function, and script names separate from the value namespace to avoid accidental collisions."
+    ],
+    "passes": false
+  },
+  {
+    "category": "env",
+    "description": "Track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or source program that exercises track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
+      "Step 2: Add or extend a unit, integration, or golden test that names this behavior explicitly.",
+      "Step 3: Execute the relevant name-resolution, validation, and evaluation pipeline for the positive case.",
+      "Step 4: Capture the produced resolved binding, scope result, or diagnostic output for the positive case.",
+      "Step 5: Assert that the positive-case result proves args, vars, and funcs are treated as distinct declaration channels for code lookup.",
+      "Step 6: Add at least one neighboring edge-case or regression fixture covering undeclared bare references or wrong-namespace declarations.",
+      "Step 7: Execute the same name-resolution, validation, and evaluation pipeline for the edge-case fixture.",
+      "Step 8: Assert deterministic success output or the expected failure diagnostic for the edge case.",
+      "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
+      "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
     "passes": false
   },
