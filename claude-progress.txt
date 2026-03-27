@@ -1801,3 +1801,60 @@ Key architectural decisions
   runtime-executed when evaluating the text node, but stored as opaque
   QCode leaves in the QAST (never pre-evaluated or parsed into a second AST)
 - No Rhai-internal AST kinds (rhai_ast, expr, stmt) ever appear in QAST_KIND
+
+═══════════════════════════════════════════════════════════════
+Session 31 (2026-03-27) — Text splitting during normalization with precise spans
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented the first incomplete task: "Split text into literal segments
+  and ${...} interpolation chunks during normalization without losing
+  ordering or spans."
+- Added parseTextSegmentsWithSpans() to src/normalize/index.ts: parses text
+  content into literal and code segments with character-offset-based precise
+  spans. Line/col reconstructed by walking through the text string from the
+  parent span start. Nested () and [] in expressions are tracked so the
+  closing } is matched at the correct depth.
+- Updated normalizeNode TEXT case: when a QText has a text attr with ${...},
+  split it during normalization into QTEXT (literal) + QCODE (expr) children
+  with precise per-segment spans. Parent text attr cleared to "". Code expr
+  attr on QCODE children is normalized via normalizeCodeSurface (LT→<,
+  LTE→≤, AND→&& per goal.txt §13.3).
+- Simplified lower.ts TEXT case: now passes raw text attr with no children
+  (splitting moved to normalize). Removed parseTextSegments, lowerTextSegments,
+  and the TextSegment interface (no longer used at lowering time).
+- IR lowering already handles both forms correctly: if parent text attr is "",
+  it collects literal segments from QTEXT children and interpolations from
+  QCODE children.
+- Added 10 new tests in src/normalize/index.test.ts covering: precise spans
+  on code children, monotonically increasing span offsets, pure literal (no
+  split), empty interpolation, unclosed ${, parent text attr cleared, tag
+  attr preserved, distinct child IDs, LT keyword normalization, multiple
+  interpolations with ordering preserved.
+
+Verification recorded in this session
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run check -> passed (844 tests, 0 lint errors, 0 format errors)
+- Task marked as passing in feature_list.json
+
+Completion status
+- 32/200 tasks passing
+
+Current worktree notes
+- Commit 71c02a9: Text splitting during normalization with precise spans
+- Clean git state after commit
+- Next task to implement: Task 33 (index 32) — "Preserve empty text nodes and
+  pure-whitespace text nodes as legal AST output nodes"
+
+Key architectural decisions
+- Text interpolation splitting moved from lower.ts → normalize/index.ts so that
+  precise spans can be computed from the character offsets in the text content
+  (the normalize pass has access to the full text string and can walk it to
+  compute line/col for each segment)
+- Normalize pass allocates IDs for split children starting from 0 independently
+  of the lower pass IDs; a child ID may coincidentally equal the parent TEXT
+  node's original ID (verified by test)
+- The parent TEXT node's text attr is cleared to "" after splitting (IR lowering
+  reads literals from child QTEXT nodes when attr is empty)
+- Code expressions in interpolation children are normalized via normalizeCodeSurface
+  so LT→<, LTE→≤, AND→&& replacements happen before evalCode is called
