@@ -2608,3 +2608,61 @@ Key architectural decisions
 - Module name "Game.UI" is stored as a single string (absolute module name),
   distinct from nested <module name="Game"><module name="UI"/> which creates
   a MODULE containing another MODULE. The QAST structure encodes the distinction.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 47 (2026-03-27) — Task 47: preserve deterministic child ordering for compile-block nodes
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 47 (index 46): "Preserve deterministic child ordering for
+  file-level and module-level compile-block nodes."
+- The behavior was already correctly implemented (children arrays preserve source
+  order via normalizeChildren pre-order traversal, __meta entries follow pre-order
+  traversal order via collectPersistAttrs). The missing piece was test coverage
+  that explicitly verifies source order is preserved WITHOUT sorting.
+- Added 10 new tests in normalize/index.test.ts covering:
+  * File-top modules/functions/scripts in source order
+  * Directive removal does not disturb sibling order
+  * __meta is in pre-order traversal order (parent before children)
+  * Multiple attrs at same nesting level in source order
+  * __meta is NOT alphabetical — explicitly verifies source order
+  * Nested modules attrs bubble up in pre-order source order
+  * Module children preserve source order with directives
+  * Nested compile blocks inside module preserve item ordering
+  * if/while/for_each/group inside module preserve source order
+- Added 10 new tests in pipeline/pipeline.test.ts covering:
+  * File-top modules in source order through full pipeline
+  * Nested modules preserve source order at both levels
+  * Directive removal from module body preserves sibling order
+  * Module-level children in source order (normalizedAst)
+  * Nested compile blocks preserve source order of items
+  * __meta NOT alphabetical — explicitly checks source order
+  * __meta pre-order: parent attr before nested module's attr
+  * __meta pre-order: compile_block attr before nested module attr
+  * IR instructions follow source order for script bodies
+  * Nested groups produce IR in source order
+
+Verification recorded this session
+- 2026-03-27: npm run check -> 1213 tests (1191 existing + 22 new), 0 lint errors, 0 format errors
+- Task 47 marked as passing in feature_list.json
+
+Completion status
+- 47/200 tasks passing (task 47: preserve deterministic child ordering for compile-block nodes)
+
+Current worktree notes
+- Commit bf55007: Implement Task 47: preserve deterministic child ordering for compile-block nodes
+- Clean git state after this commit
+- No uncommitted changes
+- Next task to implement: Task 48 (index 47) — the next task in the list
+
+Key architectural decisions
+- Source order is preserved via the existing normalizeChildren() function which
+  iterates children in order and filters out SKIP nodes (removed directives).
+  This means compile-block children maintain their source order through normalization.
+- __meta ordering follows pre-order traversal: parent attrs collected before
+  descending into nested modules/compile_blocks. This is deterministic but NOT
+  alphabetical — tests explicitly verify source order using non-alphabetical names.
+- collectPersistAttrs() recurses into MODULE and COMPILE_BLOCK children, skipping
+  SCRIPT children (attrs inside scripts are invalid per goal.txt §9.3).
+- GROUP nodes preserve child order: normalized GROUP has normalized children, IR
+  lowering emits GROUP children directly into instruction stream (no reordering).
