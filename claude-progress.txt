@@ -2110,3 +2110,58 @@ Key architectural observations
 - return node is a leaf with empty children — the code is stored as a
   string in attrs["code"], consistent with how goal.txt §19.6 defines CodeChunk.
 - The return signal propagates up the AST tree, stopping sibling evaluation.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 38 (2026-03-27) — Task 37: represent attr modes distinctly in AST and normalization
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 37 (index 37): "Represent attr modes inline, persist, and
+  compile distinctly in AST and normalization logic."
+- Fixed three bugs in src/normalize/index.ts:
+  1. ATTR case returned SKIP for ALL attr nodes (including mode=persist).
+     Fixed: mode=inline/compile → SKIP; mode=persist/no-mode → return node.
+  2. collectPersistAttrs only looked at raw direct children. Fixed: made
+     recursive to traverse normalized modules and compile_blocks (not scripts).
+  3. MODULE case called collectPersistAttrs on raw children before
+     normalizeChildren. Fixed: normalize first, then collect from normalized tree.
+  4. FILE case had no handling for file-level mode=persist attrs. Fixed:
+     added collectPersistAttrs call for file-level __meta collection.
+- Added 20 comprehensive tests in src/normalize/index.test.ts:
+  * mode=inline attr is SKIPped (not in tree, not in __meta)
+  * mode=compile attr is SKIPped (not in tree, not in __meta)
+  * mode=persist attr is kept as QAttr node in tree AND collected in __meta
+  * no-mode attr defaults to persist (kept in tree, collected in __meta)
+  * Distinct behavior: inline vs persist vs compile all different
+  * File-level mode=persist attrs collected in file __meta
+  * Nested module attrs bubble up to outer module __meta
+  * compile_block inside module with persist attrs collected
+  * Attr mode attribute preserved on QAttr node in normalized tree
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (944 tests, 0 lint errors, 0 format errors)
+- Task 37 marked as passing in feature_list.json
+
+Completion status
+- 38/200 tasks passing (tasks 1-37 all passing)
+
+Current worktree notes
+- Commit ae32313: Implement Task 37: represent attr modes distinctly in AST and normalization
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 38 (index 38) — see feature_list.json
+
+Key architectural decisions
+- collectPersistAttrs is now recursive: traverses MODULE and COMPILE_BLOCK nodes
+  in the normalized tree, collecting all mode=persist and no-mode attrs at any
+  nesting depth into the nearest outer module's __meta.
+- Scripts are explicitly skipped in the recursion (attrs inside scripts are
+  invalid per goal.txt §9.3; the validate pass should catch these).
+- The ATTR node with mode=persist is kept in the normalized tree as a QAttr node
+  so that (a) the node itself is inspectable, and (b) collectPersistAttrs can
+  find it by traversing.
+- File-level attrs are handled by the FILE case: after normalizing the compile
+  block, collectPersistAttrs is called to gather file-level persist attrs into
+  the file's __meta.
+
+═══════════════════════════════════════════════════════════════════════════════
