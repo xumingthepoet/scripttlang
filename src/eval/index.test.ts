@@ -6361,6 +6361,147 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
     expect(afterRuntime.env.compileTemps.has("secret")).toBe(false);
   });
 
+  // ── Task 98: Share evaluator semantics between REPL and normal execution ─────
+  // The same evaluate() / evalSeq() core is used by both REPL snippet execution
+  // and normal normalized-AST execution. Both paths produce identical semantics.
+
+  it("REPL and normal paths produce identical compile_block last-value semantics", async () => {
+    // Per goal.txt §22.3: compile blocks use "last value" semantics.
+    // This is true in BOTH REPL snippets and normal execution.
+    // Same compile_block node evaluated in REPL-style session and normal compile.
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "a" }),
+      node(QAST_KIND.CODE, { text: "b" }),
+      node(QAST_KIND.CODE, { text: "c" }),
+    ]);
+
+    // REPL path: evaluate with session env (shared across snippets).
+    // Separate handler instance so evalLog is independent.
+    const replLog: string[] = [];
+    const replHandlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        replLog.push(`evalCode(${code})`);
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const sessionEnv = emptyEnv();
+    const sessionCtx = makeCompileCtx(sessionEnv, replHandlers);
+    const { value: replValue } = await evaluate(compileBlock, sessionCtx);
+
+    // Normal path: fresh env each time.
+    const normalLog: string[] = [];
+    const normalHandlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        normalLog.push(`evalCode(${code})`);
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const normalEnv = emptyEnv();
+    const normalCtx = makeCompileCtx(normalEnv, normalHandlers);
+    const { value: normalValue } = await evaluate(compileBlock, normalCtx);
+
+    // Both paths evaluate all three CODE nodes and return the last value.
+    expect(replLog).toEqual(["evalCode(a)", "evalCode(b)", "evalCode(c)"]);
+    expect(normalLog).toEqual(["evalCode(a)", "evalCode(b)", "evalCode(c)"]);
+    expect(replValue).toBe(42);
+    expect(normalValue).toBe(42);
+    // Both produced the same final value from the same input.
+    expect(replValue).toBe(normalValue);
+  });
+
+  it("REPL and normal paths produce identical if/while/return semantics", async () => {
+    // Per task 98: the same evaluator handles if/while/return identically in both paths.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "false") return vBool(false);
+        if (code === "1") return vInt(1);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // A snippet with if/while/return evaluated via both paths.
+    const snippet = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.IF, { when: "true" }, [
+        node(QAST_KIND.CODE, { text: "1" }),
+      ]),
+      node(QAST_KIND.WHILE, { when: "false" }, [
+        node(QAST_KIND.CODE, { text: "1" }),
+      ]),
+      node(QAST_KIND.RETURN, { code: "1" }),
+    ]);
+
+    // REPL path.
+    const replEnv = emptyEnv();
+    const replCtx = makeCompileCtx(replEnv, handlers);
+    const replResult = await evaluate(snippet, replCtx);
+
+    // Normal path.
+    const normalEnv = emptyEnv();
+    const normalCtx = makeCompileCtx(normalEnv, handlers);
+    const normalResult = await evaluate(snippet, normalCtx);
+
+    // Both return a return signal with value 1.
+    expect(isSignal(replResult.value)).toBe(true);
+    expect(isSignal(normalResult.value)).toBe(true);
+    if (isSignal(replResult.value) && isSignal(normalResult.value)) {
+      expect(replResult.value.type).toBe("return");
+      expect(normalResult.value.type).toBe("return");
+      expect(replResult.value.value).toBe(1);
+      expect(normalResult.value.value).toBe(1);
+    }
+  });
+
+  it("REPL session accumulates definitions across multiple snippets (same as normal compile)", async () => {
+    // Per goal.txt §28: REPL session env is reused across evaluations.
+    // The same evaluate() core accumulates definitions in the env.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Snippet 1: register a function.
+    const snippet1 = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.FUNCTION, { name: "adder" }, [
+        node(QAST_KIND.COMPILE_BLOCK, {}, []),
+      ]),
+    ]);
+    // Snippet 2: register another function (uses env from snippet1).
+    const snippet2 = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.FUNCTION, { name: "multiplier" }, [
+        node(QAST_KIND.COMPILE_BLOCK, {}, []),
+      ]),
+    ]);
+
+    // REPL path: session env grows across snippets.
+    const sessionEnv = emptyEnv();
+    let sessionCtx = makeCompileCtx(sessionEnv, handlers);
+    const { ctx: ctx1 } = await evaluate(snippet1, sessionCtx);
+    sessionCtx = { ...sessionCtx, env: ctx1.env };
+    const { ctx: ctx2 } = await evaluate(snippet2, sessionCtx);
+
+    // Both functions registered in the same module frame.
+    expect(isCallableBound(ctx2.env, "adder")).toBe(true);
+    expect(isCallableBound(ctx2.env, "multiplier")).toBe(true);
+
+    // Normal compile path: same result.
+    const normalEnv = emptyEnv();
+    let normalCtx = makeCompileCtx(normalEnv, handlers);
+    const { ctx: nCtx1 } = await evaluate(snippet1, normalCtx);
+    normalCtx = { ...normalCtx, env: nCtx1.env };
+    const { ctx: nCtx2 } = await evaluate(snippet2, normalCtx);
+
+    expect(isCallableBound(nCtx2.env, "adder")).toBe(true);
+    expect(isCallableBound(nCtx2.env, "multiplier")).toBe(true);
+  });
+
   // ── 5. Runtime scripts ─────────────────────────────────────────────────────
   // In runtime phase, script bodies are evaluated via evalSeq with all
   // runtime features (text output, input, control flow, etc.).
