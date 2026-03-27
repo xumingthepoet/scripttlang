@@ -2536,3 +2536,75 @@ Key architectural notes
 - Allowed children depend on containing context (compile-block vs script items)
 - GROUP normalizes: recursively normalizes children, preserves structure
 - GROUP in IR: stripped; children emitted directly into instruction stream
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 46 (2026-03-27) — Task 46: nested modules and absolute module names
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 46 (index 45): "Parse nested modules and absolute module
+  names without confusing alias references for real module declarations."
+- The core behavior was already partially implemented (nested modules lowered
+  correctly, absolute module names stored as-is). The missing piece was the
+  lint-level check that warns when an alias's `from` attribute uses a dotted
+  name that could be confused with a flat absolute module name.
+- Added lint warning in validate/index.ts: when <alias from="X.Y"> has a dotted
+  target, a "warning" severity ValidationError is emitted to alert authors.
+  This prevents accidental confusion between alias references to module "A.B"
+  and actual nested module paths (<module name="A"><module name="B">).
+- Added optional `severity` field to ValidationError type (defaults to "error").
+  Pipeline now reads `ve.severity ?? "error"` instead of hardcoding "error".
+- Added ALIAS/IMPORT/REQUIRE/USE to recurseChild switch so directive lint
+  checks run even when they appear at file-top level.
+- Added 7 tests in validate/index.test.ts:
+  * simple (non-dotted) alias from → no warning
+  * dotted alias from → warning with message including the name
+  * one-dot alias from (Game.UI) → warning
+  * module with absolute name "Game.UI" → accepted (no error)
+  * nested module inside module → accepted
+  * deeply nested (3 levels) → accepted
+  * alias warning has correct nodeId/kind/location
+  * multiple dotted aliases → one warning each
+- Added 6 tests in qast/lower.test.ts:
+  * absolute (dotted) module name preserved as single name
+  * deeply dotted absolute name
+  * absolute name vs nested structure are QAST-distinct
+  * alias with dotted from preserved verbatim (no dot-splitting)
+  * three-level nested modules keep own names (no flattening)
+  * absolute module + nested sibling coexist
+  * absolute module can contain nested children
+- Added 9 tests in pipeline/pipeline.test.ts:
+  * absolute module name registered in compileEnv with dotted name
+  * normalizedAst preserves absolute module name
+  * nested module keeps own name (not flattened)
+  * alias with dotted from → warning (not error)
+  * alias with simple from → no warning
+  * deeply nested 3-level modules registered correctly
+  * absolute name module + nested sibling coexist
+
+Verification recorded this session
+- 2026-03-27: npm run build -> passed
+- 2026-03-27: npm run check -> 1191 tests, 0 lint errors, 0 format errors
+- Task 46 marked as passing in feature_list.json
+
+Completion status
+- 46/200 tasks passing (task 46: nested modules and absolute module names)
+
+Current worktree notes
+- Commit 070ce48: Implement Task 46: nested modules and absolute module names
+- Clean git state after this commit
+- No uncommitted changes
+- Next task to implement: Task 47 (index 46) — "Preserve deterministic child
+  ordering for file-level and module-level compile-block nodes."
+
+Key architectural decisions
+- Alias dotted-name check is a WARNING (severity="warning"), not an error.
+  Alias is syntactically valid regardless of whether the target exists — the
+  warning just alerts authors to potential confusion with flat absolute names.
+- ValidationError.severity is optional so existing callers (which don't set it)
+  continue to work without changes; pipeline defaults to "error" when absent.
+- ALIAS/IMPORT/REQUIRE/USE added to recurseChild so their walk() cases run
+  even when they're direct children of FILE (not inside a MODULE/COMPILE_BLOCK).
+- Module name "Game.UI" is stored as a single string (absolute module name),
+  distinct from nested <module name="Game"><module name="UI"/> which creates
+  a MODULE containing another MODULE. The QAST structure encodes the distinction.
