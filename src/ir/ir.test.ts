@@ -390,3 +390,141 @@ describe("lowerToIr: nested structures", () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: instruction spans come from source QAST nodes
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: instruction spans", () => {
+  it("every instruction has a non-zero positive line number", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <text>hello</text>
+          <input bind="x" prompt="?"/>
+          <return code="42"/>
+        </script>
+      </module>`,
+    );
+    for (const instr of u.instructions) {
+      expect(
+        instr.span.line,
+        `${instr.kind} instruction should have line >= 1, got ${instr.span.line}`,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        instr.span.col,
+        `${instr.kind} instruction should have col >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        instr.span.offset,
+        `${instr.kind} instruction should have offset >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("text instruction span offset is within source range", () => {
+    const src = `<module name="M"><script name="s1"><text>hello</text></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const ir = lowerToIr(normalized);
+    const textInstr = ir[0]?.instructions.find((i) => i.kind === "text");
+    expect(textInstr).toBeDefined();
+    expect(
+      textInstr!.span.offset,
+      "text span offset should be within source bounds",
+    ).toBeLessThan(src.length);
+  });
+
+  it("if instruction span is derived from QAST node", () => {
+    const src = `<module name="M"><script name="s1"><if when="x"><text>yes</text></if></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const ir = lowerToIr(normalized);
+    const ifInstr = ir[0]?.instructions.find((i) => i.kind === "if");
+    expect(ifInstr).toBeDefined();
+    expect(
+      ifInstr!.span.line,
+      "if span should have valid line",
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("while instruction span covers the while node source location", () => {
+    const src = `<module name="M"><script name="s1"><while when="true"><text>loop</text></while></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const ir = lowerToIr(normalized);
+    const whileOrIf = ir[0]?.instructions.find(
+      (i) => i.kind === "if" || i.kind === "while",
+    );
+    expect(whileOrIf).toBeDefined();
+    // The span should have a non-zero offset within the source
+    expect(whileOrIf!.span.offset).toBeGreaterThan(0);
+  });
+
+  it("label instructions now carry non-zero spans (not placeholder zeros)", () => {
+    const src = `<module name="M"><script name="s1"><if when="x"><text>yes</text></if></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const ir = lowerToIr(normalized);
+    const labels = ir[0]?.instructions.filter((i) => i.kind === "label");
+    expect(
+      labels!.length,
+      "if should produce at least one label",
+    ).toBeGreaterThan(0);
+    for (const label of labels!) {
+      expect(
+        label.span.line,
+        `label instruction should have non-zero line, got ${label.span.line}`,
+      ).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("break instruction span is non-zero", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><break/></while></script></module>`,
+    );
+    const breakInstr = u.instructions.find((i) => i.kind === "break");
+    expect(breakInstr).toBeDefined();
+    expect(breakInstr!.span.line).toBeGreaterThanOrEqual(1);
+  });
+
+  it("continue instruction span is non-zero", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="true"><continue/></while></script></module>`,
+    );
+    const continueInstr = u.instructions.find((i) => i.kind === "continue");
+    expect(continueInstr).toBeDefined();
+    expect(continueInstr!.span.line).toBeGreaterThanOrEqual(1);
+  });
+
+  it("all instructions in a complex script have valid spans", () => {
+    const u = getScript(
+      `<module name="M">
+        <script name="s1">
+          <temp name="x"/>
+          <text>Welcome</text>
+          <input bind="name" prompt="Name?"/>
+          <call script="@M.intro"/>
+        </script>
+      </module>`,
+    );
+    for (const instr of u.instructions) {
+      expect(
+        instr.span.line,
+        `${instr.kind} span.line should be >= 1`,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        instr.span.col,
+        `${instr.kind} span.col should be >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        instr.span.offset,
+        `${instr.kind} span.offset should be >= 0`,
+      ).toBeGreaterThanOrEqual(0);
+    }
+  });
+});

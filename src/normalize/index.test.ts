@@ -31,8 +31,13 @@ import { describe, expect, it } from "vitest";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { normalizeQast } from "./index.js";
-import { QAST_KIND } from "../qast/types.js";
-import type { QAst } from "../qast/types.js";
+import {
+  QAST_KIND,
+  makeQMeta,
+  type QAst,
+  type OriginMacro,
+  type OriginCompiler,
+} from "../qast/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -371,5 +376,289 @@ describe("normalize: nested structures", () => {
     expect(countNodes(result, "function")).toBe(1);
     expect(countNodes(result, "code")).toBe(1);
     expect(countNodes(result, "return")).toBe(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers for span/origin testing
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Recursively check that every QAST node has a valid span in its meta. */
+function checkAllSpans(node: QAst): void {
+  expect(
+    node.meta.span,
+    `node ${node.kind} (id=${node.id}) should have meta.span`,
+  ).toBeDefined();
+  expect(
+    node.meta.span.offsets,
+    `node ${node.kind} should have offsets`,
+  ).toBeDefined();
+  expect(
+    node.meta.span.start,
+    `node ${node.kind} should have start`,
+  ).toBeDefined();
+  expect(node.meta.span.end, `node ${node.kind} should have end`).toBeDefined();
+  expect(
+    typeof node.meta.span.offsets.start,
+    `offsets.start for ${node.kind} should be number`,
+  ).toBe("number");
+  expect(
+    typeof node.meta.span.offsets.end,
+    `offsets.end for ${node.kind} should be number`,
+  ).toBe("number");
+  expect(
+    typeof node.meta.span.start.line,
+    `start.line for ${node.kind} should be number`,
+  ).toBe("number");
+  expect(
+    node.meta.span.start.line,
+    `start.line for ${node.kind} should be >= 1`,
+  ).toBeGreaterThanOrEqual(1);
+  for (const child of node.children) {
+    checkAllSpans(child);
+  }
+}
+
+/** Recursively inject origin into every node of a QAST tree (for testing).
+ *  Returns a new tree with origin metadata attached to every node. */
+function injectOriginDeep(
+  node: QAst,
+  origin: OriginMacro | OriginCompiler,
+): QAst {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const result: any = { ...node };
+  result.meta = makeQMeta(node.meta.span, origin);
+  if (result.children) {
+    result.children = result.children.map((c: QAst) =>
+      injectOriginDeep(c, origin),
+    );
+  }
+  return result as QAst;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: source spans are preserved through normalize
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: source spans are preserved", () => {
+  it("every node in normalized output has meta.span", () => {
+    const cst = parseXml(
+      `<module name="M">
+        <script name="s1"><text>hello</text><input bind="x" prompt="y"/></script>
+        <function name="f"><code text="1"/></function>
+      </module>`,
+    );
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    checkAllSpans(normalized);
+  });
+
+  it("span offsets are preserved (start < end for every node)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hello</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+
+    function checkOffsetOrder(node: QAst): void {
+      const { start, end } = node.meta.span.offsets;
+      expect(
+        start,
+        `${node.kind} span start (${start}) should be < end (${end})`,
+      ).toBeLessThan(end);
+      for (const child of node.children) {
+        checkOffsetOrder(child);
+      }
+    }
+    checkOffsetOrder(normalized);
+  });
+
+  it("file node span covers the entire source", () => {
+    const src = `<module name="M"/>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const { start, end } = normalized.meta.span.offsets;
+    expect(start, "file span start should be 0").toBe(0);
+    expect(end, "file span end should be the source length").toBe(src.length);
+  });
+
+  it("module node span has line and col (non-zero)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hi</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    const fileChildren = (normalized as { children: QAst[] }).children;
+    const compileBlock = fileChildren[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    );
+    expect(moduleNode?.meta.span.start.line).toBeGreaterThanOrEqual(1);
+    expect(moduleNode?.meta.span.start.col).toBeGreaterThanOrEqual(0);
+  });
+
+  it("script node span is preserved after normalize", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hello</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const parsedScript = (qast.children[0].children[0] as QAst).children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const normalized = normalizeQast(qast);
+    const normScript = normalized.children[0].children[0].children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    expect(normScript.meta.span.offsets.start).toBe(
+      parsedScript.meta.span.offsets.start,
+    );
+    expect(normScript.meta.span.offsets.end).toBe(
+      parsedScript.meta.span.offsets.end,
+    );
+  });
+
+  it("if node span is preserved through normalize", () => {
+    const src = `<module name="M"><script name="s1"><if when="x"><text>yes</text></if></script></module>`;
+    const cst = parseXml(src);
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+
+    // Recursively find a node by kind in the tree
+    function findByKind(node: QAst, kind: string): QAst | undefined {
+      if (node.kind === kind) return node;
+      for (const child of node.children) {
+        const found = findByKind(child, kind);
+        if (found) return found;
+      }
+      return undefined;
+    }
+
+    const parsedIf = findByKind(qast, QAST_KIND.IF)!;
+    const normIf = findByKind(normalized, QAST_KIND.IF)!;
+    expect(normIf).toBeDefined();
+    expect(normIf.meta.span.offsets.start).toBe(
+      parsedIf.meta.span.offsets.start,
+    );
+    expect(normIf.meta.span.offsets.end).toBe(parsedIf.meta.span.offsets.end);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Positive: expansion-origin metadata is preserved through normalize
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: expansion-origin metadata is preserved", () => {
+  it("origin is absent on source nodes (default = source)", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hi</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const normalized = normalizeQast(qast);
+    // Source nodes have no origin field (treated as { _tag: "source" })
+    function checkNoOrigin(node: QAst): void {
+      expect(
+        node.meta.origin,
+        `${node.kind} should have no origin`,
+      ).toBeUndefined();
+      for (const child of node.children) {
+        checkNoOrigin(child);
+      }
+    }
+    checkNoOrigin(normalized);
+  });
+
+  it("macro origin is preserved on a single node through normalize", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hi</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    // Inject a macro origin onto the script node using injectOriginDeep
+    const macroOrigin: OriginMacro = {
+      _tag: "macro",
+      macroName: "__using__",
+      callSite: { line: 1, col: 10, offset: 10 },
+    };
+    const withOrigin = injectOriginDeep(qast, macroOrigin);
+    const normalized = normalizeQast(withOrigin);
+    // Traverse: file → compile_block → module → script
+    const compileBlock = normalized.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const normScript = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    );
+    expect(normScript?.meta.origin).toBeDefined();
+    expect((normScript?.meta.origin as OriginMacro)._tag).toBe("macro");
+    expect((normScript?.meta.origin as OriginMacro).macroName).toBe(
+      "__using__",
+    );
+  });
+
+  it("compiler origin is preserved on a single node through normalize", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hi</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    // Inject a compiler origin onto the text node
+    const compilerOrigin: OriginCompiler = {
+      _tag: "compiler",
+      reason: "synthetic wrapper",
+    };
+    const withOrigin = injectOriginDeep(qast, compilerOrigin);
+    const normalized = normalizeQast(withOrigin);
+    // Traverse: file → compile_block → module → script → text
+    const compileBlock = normalized.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const normText = scriptNode.children.find((c) => c.kind === QAST_KIND.TEXT);
+    expect(normText?.meta.origin).toBeDefined();
+    expect((normText?.meta.origin as OriginCompiler)._tag).toBe("compiler");
+    expect((normText?.meta.origin as OriginCompiler).reason).toBe(
+      "synthetic wrapper",
+    );
+  });
+
+  it("origin is preserved recursively through normalize on a deep tree", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><while when="true"><if when="x"><text>hi</text></if></while></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    // Inject macro origin onto all nodes
+    const macroOrigin: OriginMacro = {
+      _tag: "macro",
+      macroName: "choice",
+      callSite: { line: 5, col: 3, offset: 30 },
+    };
+    const withOrigin = injectOriginDeep(qast, macroOrigin);
+    const normalized = normalizeQast(withOrigin);
+    // Walk normalized tree and verify all nodes have macro origin
+    function checkMacroOrigin(node: QAst): void {
+      expect(
+        node.meta.origin,
+        `${node.kind} should preserve macro origin`,
+      ).toBeDefined();
+      expect((node.meta.origin as OriginMacro)._tag).toBe("macro");
+      for (const child of node.children) {
+        checkMacroOrigin(child);
+      }
+    }
+    checkMacroOrigin(normalized);
+  });
+
+  it("normalized file node has meta with origin", () => {
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>hi</text></script></module>`,
+    );
+    const qast = lowerFile(cst);
+    const normFile = normalizeQast(qast);
+    // The file node should have meta with span (origin is undefined = source)
+    expect(normFile.meta.span).toBeDefined();
+    expect(normFile.meta.span.offsets).toBeDefined();
   });
 });

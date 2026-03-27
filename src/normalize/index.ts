@@ -31,8 +31,9 @@ import {
   type Symbol,
   type AttrValue,
   type QCompileBlock,
+  type QMeta,
+  makeQMeta,
 } from "../qast/types.js";
-import type { SourceSpan } from "../utils/span.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Core normalize function
@@ -65,7 +66,7 @@ function normalizeNode(node: QAst): QAst {
         QAST_KIND.FILE,
         node.attrs,
         [normCb],
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -90,7 +91,7 @@ function normalizeNode(node: QAst): QAst {
         node.kind,
         mergedAttrs,
         normChildren,
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -103,7 +104,7 @@ function normalizeNode(node: QAst): QAst {
         node.kind,
         node.attrs,
         normChildren,
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -117,7 +118,7 @@ function normalizeNode(node: QAst): QAst {
         node.kind,
         node.attrs,
         normChildren,
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -132,7 +133,7 @@ function normalizeNode(node: QAst): QAst {
         node.kind,
         node.attrs,
         normChildren,
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -145,7 +146,7 @@ function normalizeNode(node: QAst): QAst {
         node.kind,
         node.attrs,
         normChildren,
-        node.meta.span,
+        node.meta,
       );
     }
 
@@ -189,7 +190,7 @@ function normalizeNode(node: QAst): QAst {
           node.kind,
           node.attrs,
           normChildren,
-          node.meta.span,
+          node.meta,
         );
       }
       // Leaf nodes pass through unchanged (attrs are already frozen).
@@ -235,7 +236,7 @@ function normalizeCompileBlock(block: QCompileBlock): QCompileBlock {
     block.kind,
     block.attrs,
     normChildren,
-    block.meta.span,
+    block.meta,
   ) as QCompileBlock;
 }
 
@@ -286,7 +287,7 @@ function makeNode<K extends QAstKind>(
   head: Symbol,
   attrs: ReadonlyMap<Symbol, AttrValue>,
   children: readonly QAst[],
-  span: SourceSpan,
+  meta: QMeta,
 ): QAst {
   return {
     id,
@@ -294,7 +295,7 @@ function makeNode<K extends QAstKind>(
     head,
     attrs: freezeAttrs(attrs),
     children: Object.freeze([...children]),
-    meta: { span },
+    meta: makeQMeta(meta.span, meta.origin),
   } as QAst;
 }
 

@@ -25,6 +25,7 @@ import {
   type Symbol,
   type AttrValue,
   type NodeId,
+  makeQMeta,
 } from "./types.js";
 import {
   isElement,
@@ -95,7 +96,7 @@ function makeNode<K extends QAstKind>(
       Object.freeze(new Map(Object.entries(attrs) as [Symbol, AttrValue][])),
     ),
     children: Object.freeze([...children]),
-    meta: { span },
+    meta: makeQMeta(span),
   } as QAst;
 }
 
@@ -390,7 +391,7 @@ export function lowerFile(doc: XmlDocument): QFile {
     head: QAST_KIND.COMPILE_BLOCK,
     attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
     children: Object.freeze(compileItems) as readonly QAst[],
-    meta: { span: fileSpan },
+    meta: makeQMeta(fileSpan),
   };
 
   return {
@@ -399,7 +400,7 @@ export function lowerFile(doc: XmlDocument): QFile {
     head: QAST_KIND.FILE,
     attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
     children: Object.freeze([compileBlock]) as readonly [QCompileBlock],
-    meta: { span: fileSpan },
+    meta: makeQMeta(fileSpan),
   };
 }
 

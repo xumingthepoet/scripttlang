@@ -21,6 +21,61 @@
 import type { SourceSpan } from "../utils/span.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Expansion origin — tracks where a QAST node came from
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Describes the origin of a QAST node — whether it came from source text,
+ * was produced by macro expansion, or was synthesized by the compiler.
+ *
+ * Per goal.txt §20.7 and §29.4, diagnostics must point back to the original
+ * source location for macro-generated nodes.  This metadata is threaded
+ * through the normalize and IR lowering passes so that every node carries
+ * sufficient provenance to trace its origin.
+ *
+ * The origin is stored in QMeta.origin.  When origin is absent, the node is
+ * treated as a direct source node (equivalent to { type: "source" }).
+ */
+export interface ExpansionOrigin {
+  /** Discriminator so the union is exhaustive. */
+  readonly _tag: "source" | "macro" | "compiler";
+}
+
+/** The node came directly from source text (no macro expansion). */
+export interface OriginSource extends ExpansionOrigin {
+  readonly _tag: "source";
+}
+
+/**
+ * The node was produced by macro expansion.
+ * `macroName` is the macro that produced this node (e.g. "__using__").
+ * `callSite` is the source span of the macro invocation site.
+ */
+export interface OriginMacro extends ExpansionOrigin {
+  readonly _tag: "macro";
+  /** Name of the macro that produced this node. */
+  readonly macroName: string;
+  /** Source span of the macro invocation site. */
+  readonly callSite: {
+    readonly line: number;
+    readonly col: number;
+    readonly offset: number;
+  };
+}
+
+/**
+ * The node was synthesized by the compiler (e.g. synthetic group wrappers,
+ * injected helper nodes, or compiler-generated code chunks).
+ */
+export interface OriginCompiler extends ExpansionOrigin {
+  readonly _tag: "compiler";
+  /** Human-readable description of why the compiler synthesized this node. */
+  readonly reason: string;
+}
+
+export type ExpansionOriginTag = "source" | "macro" | "compiler";
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Node identity
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -30,7 +85,25 @@ export type NodeId = number;
 
 /** Meta information attached to every QAST node. */
 export interface QMeta {
+  /** Source location of this node (line, col, offset range). */
   readonly span: SourceSpan;
+  /**
+   * Optional origin metadata: how this node came to exist.
+   * When absent, the node is a direct source node (equivalent to { _tag: "source" }).
+   *
+   * Threaded through normalize and IR lowering so that macro-generated nodes
+   * can be traced back to their call-site origin for diagnostics.
+   */
+  readonly origin?: ExpansionOrigin;
+}
+
+/**
+ * Construct a QMeta with span and optional origin.
+ * Prefer this helper over writing { span: ... } inline so that all meta
+ * objects follow the same shape.
+ */
+export function makeQMeta(span: SourceSpan, origin?: ExpansionOrigin): QMeta {
+  return origin ? Object.freeze({ span, origin }) : Object.freeze({ span });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -99,10 +99,11 @@ class IrEmitter {
     this.nextId++;
   }
 
-  /** Emit a label at the current instruction boundary and return its ID. */
-  emitLabel(): IrId {
+  /** Emit a label at the current instruction boundary and return its ID.
+   *  If span is provided, the label carries source location metadata. */
+  emitLabel(span?: IrSpan): IrId {
     const id = this.nextId;
-    this.instructions.push(makeLabel(id));
+    this.instructions.push(makeLabel(id, span));
     this.nextId++;
     return id;
   }
@@ -125,8 +126,8 @@ class IrEmitter {
 // Instruction factories (plain object literals with type assertions)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function makeLabel(id: IrId): IrLabel {
-  return { kind: "label", id, span: { line: 0, col: 0, offset: 0 } };
+function makeLabel(id: IrId, span?: IrSpan): IrLabel {
+  return { kind: "label", id, span: span ?? { line: 0, col: 0, offset: 0 } };
 }
 
 function makeText(
@@ -293,27 +294,29 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── If ───────────────────────────────────────────────────────────────
     case QAST_KIND.IF: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
-      const exitLabelId = emitter.emitLabel();
-      emitter.emit(makeIf(emitter.nextId, spanOf(node), when, exitLabelId));
+      const nodeSpan = spanOf(node);
+      const exitLabelId = emitter.emitLabel(nodeSpan);
+      emitter.emit(makeIf(emitter.nextId, nodeSpan, when, exitLabelId));
       lowerBody(node.children, emitter);
-      emitter.emitLabel();
+      emitter.emitLabel(nodeSpan);
       break;
     }
 
     // ── While ─────────────────────────────────────────────────────────────
     case QAST_KIND.WHILE: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
+      const nodeSpan = spanOf(node);
       const continueLabelId = emitter.nextId;
-      emitter.emitLabel(); // continue label
-      const exitLabelId = emitter.emitLabel(); // exit label
-      emitter.emit(makeIf(emitter.nextId, spanOf(node), when, exitLabelId));
+      emitter.emitLabel(nodeSpan); // continue label
+      const exitLabelId = emitter.emitLabel(nodeSpan); // exit label
+      emitter.emit(makeIf(emitter.nextId, nodeSpan, when, exitLabelId));
       emitter.pushLoop(exitLabelId);
       lowerBody(node.children, emitter);
       emitter.popLoop();
       emitter.emit(
-        makeGoto(emitter.nextId, spanOf(node), `__ir_label_${continueLabelId}`),
+        makeGoto(emitter.nextId, nodeSpan, `__ir_label_${continueLabelId}`),
       );
-      emitter.emitLabel();
+      emitter.emitLabel(nodeSpan);
       break;
     }
 
@@ -321,14 +324,15 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.FOR_EACH: {
       const as = (node.attrs.get("as") as string | undefined) ?? "";
       const from = (node.attrs.get("from") as string | undefined) ?? "[]";
-      const exitLabelId = emitter.emitLabel();
+      const nodeSpan = spanOf(node);
+      const exitLabelId = emitter.emitLabel(nodeSpan);
       emitter.emit(
-        makeForEach(emitter.nextId, spanOf(node), as, from, exitLabelId),
+        makeForEach(emitter.nextId, nodeSpan, as, from, exitLabelId),
       );
       emitter.pushLoop(exitLabelId);
       lowerBody(node.children, emitter);
       emitter.popLoop();
-      emitter.emitLabel();
+      emitter.emitLabel(nodeSpan);
       break;
     }
 
