@@ -1747,3 +1747,57 @@ Key architectural decisions
 - The name format is "module.function" / "module.script" (no leading # or @)
   — the prefix is implied by the node kind, not part of the stored name
 - Both nodes carry compiler origin and are frozen/immutable like all QAST nodes
+
+═══════════════════════════════════════════════════════════════════════
+Session 30 (2026-03-27) — Task 31: QCode (CodeChunk) opacity through pipeline
+═══════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 31: "Keep Rhai-derived code fragments opaque as CodeChunk
+  leaves instead of lowering them into a second internal AST."
+- Task 31 was a verification/invariant task: the behavior was already correctly
+  implemented in the codebase. The work involved adding comprehensive tests to
+  lock down and verify the invariants.
+- Added 29 new tests across two test files:
+  * src/eval/index.test.ts: 16 tests in "Task 31: QCode (CodeChunk) opacity"
+    — covers QCode structure, quote behavior, evalCode interface, escapeToAst,
+    normalize, and QAST layer invariants
+  * src/pipeline/pipeline.test.ts: 13 tests in same section
+    — covers pipeline integration: parsedAst, expandedAst, normalizedAst, IR stages
+- Key invariants verified (all now have test coverage):
+  * QCode node stores code as a string `text` attribute, never a parsed AST
+  * QCode.kind is always "code" (never "rhai_ast", "expr", "stmt")
+  * QCode is always a leaf (empty children array)
+  * QCode inside <quote> is NOT evaluated — quote captures it as data
+  * lowerQuote preserves QCode kind for all children (no re-evaluation)
+  * evalCode receives code string directly, not a pre-parsed AST object
+  * escapeToAst creates QCode nodes for scalar values, not Rhai-parsed AST
+  * normalize preserves QCode kind (code stays as leaf, not lowered)
+  * normalizeCodeSurface rewrites keywords but always returns a string
+  * QAST_KIND enum has no Rhai-internal AST kinds (no "rhai_ast" etc.)
+  * IR IrCode.code is always a string, never an object/array
+
+Verification recorded in this session
+- 2026-03-27: npm run lint -> passed (0 errors)
+- 2026-03-27: npm run format -> passed (Prettier verified)
+- 2026-03-27: npm run test -> passed (834 tests, 29 new + 805 baseline)
+- Task 31 marked as passing in feature_list.json
+
+Completion status
+- 31/200 tasks passing (tasks 1-31)
+
+Current worktree notes
+- Commit 852f8d4: Task 31: QCode (CodeChunk) opacity through pipeline
+- Clean git state after commit
+- Next task to implement: Task 32 (index 31)
+
+Key architectural decisions
+- QCode (kind="code") IS the CodeChunk form — code fragments stored as string
+  in the `text` attribute, never lowered to Rhai's internal AST
+- The evaluator's evalCode handler receives the code string directly;
+  Rhai's own internal AST (if any) is an implementation detail of the
+  evalCode handler, invisible at the QAST/IR layer
+- Text interpolation ${...} → QCode children in QText nodes; these are
+  runtime-executed when evaluating the text node, but stored as opaque
+  QCode leaves in the QAST (never pre-evaluated or parsed into a second AST)
+- No Rhai-internal AST kinds (rhai_ast, expr, stmt) ever appear in QAST_KIND
