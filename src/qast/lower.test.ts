@@ -1378,3 +1378,265 @@ describe("Task 22: lower module bodies", () => {
     expect(modC.children[0].kind).toBe(QAST_KIND.MACRO);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 23: Lower script bodies with all node types while preserving order
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerFile — script body lowering (Task 23)", () => {
+  it("lowers a script body with all 13 node types in exact source order", () => {
+    // The 13 node types: temp, text, code, if, while, break, continue,
+    // input, call, goto, return, end, group
+    const src = `<module name="M">
+      <script name="main">
+        <temp name="i" init="0"/>
+        <text>Hello</text>
+        <code>x = 1</code>
+        <if when="debug">
+          <text>debug mode</text>
+        </if>
+        <while when="running">
+          <text>loop</text>
+        </while>
+        <break/>
+        <continue/>
+        <input bind="name" prompt="Name:"/>
+        <call script="@M.helper"/>
+        <goto script="@M.next"/>
+        <return code="0"/>
+        <end/>
+        <group name="seq">
+          <text>seq1</text>
+          <text>seq2</text>
+        </group>
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.children.length).toBe(13);
+
+    // 0: temp
+    expect(script.children[0]!.kind).toBe(QAST_KIND.TEMP);
+    expect(attr(script.children[0], "name")).toBe("i");
+    expect(attr(script.children[0], "init")).toBe("0");
+
+    // 1: text
+    expect(script.children[1]!.kind).toBe(QAST_KIND.TEXT);
+    expect(attr(script.children[1], "text")).toBe("Hello");
+
+    // 2: code
+    expect(script.children[2]!.kind).toBe(QAST_KIND.CODE);
+    expect(attr(script.children[2], "text")).toBe("x = 1");
+
+    // 3: if
+    expect(script.children[3]!.kind).toBe(QAST_KIND.IF);
+    expect(attr(script.children[3], "when")).toBe("debug");
+    expect(script.children[3]!.children.length).toBe(1);
+
+    // 4: while
+    expect(script.children[4]!.kind).toBe(QAST_KIND.WHILE);
+    expect(attr(script.children[4], "when")).toBe("running");
+    expect(script.children[4]!.children.length).toBe(1);
+
+    // 5: break
+    expect(script.children[5]!.kind).toBe(QAST_KIND.BREAK);
+
+    // 6: continue
+    expect(script.children[6]!.kind).toBe(QAST_KIND.CONTINUE);
+
+    // 7: input
+    expect(script.children[7]!.kind).toBe(QAST_KIND.INPUT);
+    expect(attr(script.children[7], "bind")).toBe("name");
+    expect(attr(script.children[7], "prompt")).toBe("Name:");
+
+    // 8: call
+    expect(script.children[8]!.kind).toBe(QAST_KIND.CALL);
+    expect(attr(script.children[8], "script")).toBe("@M.helper");
+
+    // 9: goto
+    expect(script.children[9]!.kind).toBe(QAST_KIND.GOTO);
+    expect(attr(script.children[9], "script")).toBe("@M.next");
+
+    // 10: return
+    expect(script.children[10]!.kind).toBe(QAST_KIND.RETURN);
+    expect(attr(script.children[10], "code")).toBe("0");
+
+    // 11: end
+    expect(script.children[11]!.kind).toBe(QAST_KIND.END);
+
+    // 12: group
+    expect(script.children[12]!.kind).toBe(QAST_KIND.GROUP);
+    expect(attr(script.children[12], "name")).toBe("seq");
+    expect(script.children[12]!.children.length).toBe(2);
+    expect(script.children[12]!.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(script.children[12]!.children[1]!.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("preserves source order for script body children", () => {
+    const src = `<module name="M">
+      <script name="s">
+        <input bind="a"/>
+        <text>first</text>
+        <return code="1"/>
+        <text>second</text>
+        <goto script="@M.x"/>
+        <text>third</text>
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.children.length).toBe(6);
+    expect(script.children[0]!.kind).toBe(QAST_KIND.INPUT);
+    expect(script.children[1]!.kind).toBe(QAST_KIND.TEXT);
+    expect(script.children[2]!.kind).toBe(QAST_KIND.RETURN);
+    expect(script.children[3]!.kind).toBe(QAST_KIND.TEXT);
+    expect(script.children[4]!.kind).toBe(QAST_KIND.GOTO);
+    expect(script.children[5]!.kind).toBe(QAST_KIND.TEXT);
+    expect(attr(script.children[1], "text")).toBe("first");
+    expect(attr(script.children[3], "text")).toBe("second");
+    expect(attr(script.children[5], "text")).toBe("third");
+  });
+
+  it("lowers nested control flow inside script bodies correctly", () => {
+    const src = `<module name="M">
+      <script name="s">
+        <while when="true">
+          <if when="done">
+            <break/>
+          </if>
+          <if when="skip">
+            <continue/>
+          </if>
+          <for_each from="items" as="item">
+            <text>item: \${item}</text>
+          </for_each>
+        </while>
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.children.length).toBe(1);
+
+    const whileNode = script.children[0]!;
+    expect(whileNode.kind).toBe(QAST_KIND.WHILE);
+    expect(whileNode.children.length).toBe(3);
+
+    const outerIf = whileNode.children[0]!;
+    expect(outerIf.kind).toBe(QAST_KIND.IF);
+    expect(outerIf.children.length).toBe(1);
+    expect(outerIf.children[0]!.kind).toBe(QAST_KIND.BREAK);
+
+    const innerIf = whileNode.children[1]!;
+    expect(innerIf.kind).toBe(QAST_KIND.IF);
+    expect(innerIf.children.length).toBe(1);
+    expect(innerIf.children[0]!.kind).toBe(QAST_KIND.CONTINUE);
+
+    const forEach = whileNode.children[2]!;
+    expect(forEach.kind).toBe(QAST_KIND.FOR_EACH);
+    expect(forEach.children.length).toBe(1);
+    expect(forEach.children[0]!.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("handles empty script body without errors", () => {
+    const src = `<module name="M">
+      <script name="empty_script"/>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.children.length).toBe(0);
+  });
+
+  it("handles whitespace-only script body by filtering whitespace", () => {
+    const src = `<module name="M">
+      <script name="s">
+
+        <text>content</text>
+
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    // Only non-whitespace text element remains
+    expect(script.children.length).toBe(1);
+    expect(script.children[0]!.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("script body lowering is idempotent", () => {
+    const src = `<module name="M">
+      <script name="s">
+        <temp name="x"/>
+        <text>hello</text>
+        <input bind="n"/>
+      </script>
+    </module>`;
+    const doc1 = parseXml(src);
+    const doc2 = parseXml(src);
+    const qfile1 = lowerFile(doc1);
+    const qfile2 = lowerFile(doc2);
+
+    const s1 = qfile1.children[0].children[0].children[0];
+    const s2 = qfile2.children[0].children[0].children[0];
+
+    expect(s1.kind).toBe(s2.kind);
+    expect(s1.children.length).toBe(s2.children.length);
+    for (let i = 0; i < s1.children.length; i++) {
+      expect(s1.children[i]!.kind).toBe(s2.children[i]!.kind);
+    }
+  });
+
+  it("every node in a script body has canonical QAST shape", () => {
+    const src = `<module name="M">
+      <script name="s">
+        <temp name="t"/>
+        <text>hi</text>
+        <code>x</code>
+        <if when="c"><text>y</text></if>
+        <while when="w"><text>w</text></while>
+        <break/>
+        <continue/>
+        <input bind="n"/>
+        <call script="@M.f"/>
+        <goto script="@M.g"/>
+        <return code="0"/>
+        <end/>
+        <group><text>g</text></group>
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    function assertCanonical(node: QAst): void {
+      expect(typeof node.id).toBe("number");
+      expect(typeof node.kind).toBe("string");
+      expect(typeof node.head).toBe("string");
+      expect(node.attrs).toBeInstanceOf(Map);
+      expect(Array.isArray(node.children)).toBe(true);
+      expect(Object.isFrozen(node.children)).toBe(true);
+      expect(node.meta.span).toBeDefined();
+    }
+
+    function walk(node: QAst): void {
+      assertCanonical(node);
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(() => walk(script)).not.toThrow();
+  });
+});
