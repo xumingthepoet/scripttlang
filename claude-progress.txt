@@ -1281,3 +1281,52 @@ Current worktree notes
 - Next task to implement: Task 21 (index 20): "Quote/unquote: <quote> subtree
   becomes an Ast value; <unquote> inserts AST or escaped literal inside quote"
 
+
+═══════════════════════════════════════════════════════════════
+Session 21 (2026-03-27) — Task 21: mixed file fixture lowering
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 21: Lower a mixed file fixture with module, attr, temp,
+  code, if, while, break, continue, group, alias, import, require, and use
+  into canonical QAST.
+- Added 5 comprehensive tests in src/qast/lower.test.ts:
+  1. "lowers a mixed file fixture with all allowed file-top elements" — a single
+     12-element fixture covering every allowed file-top element type, verifying
+     kind, attrs, children, and source order
+  2. "preserves source order for mixed file elements" — verifies exact ordering
+  3. "mixed file with module containing mixed body is lowered correctly" —
+     file-top module with attr, var, temp, function, macro, script containing
+     text, input, if, while, for_each, group
+  4. "all nodes in mixed fixture have canonical shape" — verifies every node
+     in a 12-element fixture has id/kind/head/attrs/children/meta
+  5. "nested mixed fixture: outer module + inner module with all element types"
+     — 15-item inner module in outer module to verify deep nesting correctness
+- Task 20 completion note: the previous session's next-task reference was
+  incorrectly pointing to the quote/unquote task (index 20); Task 21 in
+  feature_list.json is the mixed file fixture lowering task.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (673 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 21 marked as passing in feature_list.json
+
+Completion status
+- 21/200 tasks passing (tasks 1-21)
+
+Current worktree notes
+- Commit 8037b8f: this session (Task 21: mixed file fixture lowering)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 22 (index 21): "Lower module bodies with nested
+  modules, vars, attrs, functions, macros, scripts, and compile-block nodes"
+
+Key architectural decisions made during this session
+- break and continue are accepted at file top level (they are file-top allowed
+  per FILE_TOP_ALLOWED set) even though they only make semantic sense inside
+  while/for_each — this is correct since compile block semantics handle them
+  at a different level; the lowering pass only checks file-top legality
+- Mixed fixture tests verify that compile block wrapping produces a single
+  COMPILE_BLOCK child on the QFile, with all source items as its children
+  in exact source order
+
