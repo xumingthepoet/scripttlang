@@ -4184,3 +4184,26 @@ Completion status: 98/203 tasks passing (task 97 completed)
 Verification:
 - npm run check: 1667 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 8)
+================================================
+
+Implemented Task 98: "Share evaluator semantics between REPL snippet execution and normal normalized-AST execution paths."
+
+The same evaluate() / evalSeq() core is used by both REPL and normal execution. Added three tests:
+
+1. "compile_block last-value semantics identical in REPL and normal paths"
+   - Same COMPILE_BLOCK evaluated via both paths, same last value
+
+2. "if/while/return semantics identical in REPL and normal paths"
+   - Same control-flow snippet returns same signal in both paths
+
+3. "REPL session accumulates definitions across snippets"
+   - Same evaluator core accumulates module definitions across multiple REPL snippets
+
+Tests: 1670 passing (up from 1667)
+Completion status: 99/203 tasks passing (task 98 completed)
+
+Verification:
+- npm run check: 1670 tests, 0 lint errors, 0 format errors
+- npm run build: clean
