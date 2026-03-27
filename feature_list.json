@@ -935,7 +935,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies execute code nodes against the shared Value and Env model in both compile and runtime phases."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -952,7 +952,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -962,7 +962,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies evaluate while nodes with shared semantics and a null result in compile-block value contexts."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

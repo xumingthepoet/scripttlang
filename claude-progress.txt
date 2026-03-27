@@ -3725,3 +3725,46 @@ Files changed:
 
 Commit: 59a89f4
 
+
+Session (2026-03-28, continued 9)
+================================================
+
+Tasks 73, 74, 75 completed.
+
+Task 73: Evaluate compile blocks with last-value semantics for code, if, while, and
+group in function, macro, and helper contexts.
+
+Task 74: Ignore the final value of file and module compile blocks while still
+applying their side effects.
+
+Task 75: Execute runtime script blocks sequentially without exposing group last-value
+semantics to script authors.
+
+Implementation notes (all via test verification — no code changes needed):
+- The evaluator already implements all these behaviors correctly:
+  - compile_block uses evalSeq for last-value semantics (returns last child's value)
+  - FUNCTION/MACRO bodies: evalSeq → last-value semantics ✓ (tested)
+  - <if>: returns taken branch's last value ✓ (tested)
+  - <while>/<for_each>: returns null (side effects only) ✓ (tested)
+  - <group>: returns last child's value ✓ (tested)
+  - FILE: explicitly returns vNull() (discards last value) ✓ (tested)
+  - MODULE: explicitly returns vNull() (discards last value) ✓ (tested)
+  - CALL/GOTO: return null/{type:'end'} (isolates script internals) ✓ (tested)
+
+Tests added (16 new tests in src/eval/index.test.ts):
+- Task 73: 9 tests for function/macro body last-value semantics
+- Task 74: 3 tests for FILE/MODULE value discard
+- Task 75: 4 tests for script isolation from group semantics
+
+Verification:
+- npm run check: 1579 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 76/202 tasks passing (tasks 73, 74, 75)
+
+Files changed:
+- src/eval/index.test.ts: +469 lines (16 new tests)
+- feature_list.json: Tasks 73, 74, 75 marked as true
+
+Commit: 10cb9fb
+

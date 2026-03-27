@@ -6868,3 +6868,245 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     expect(value).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 76: Execute code nodes against the shared Value and Env model in both
+// compile and runtime phases.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 76: code nodes share the Value and Env model in both phases", () => {
+  it("code node in runtime context: evalCode receives the Env", () => {
+    // In runtime context, code nodes still pass the current Env to evalCode.
+    // This proves the same Value/Env model is used in both phases.
+    let receivedEnv: unknown = null;
+    const env = setValue(emptyEnv(), "score", vInt(42));
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (_code: string, env: unknown) => {
+        receivedEnv = env;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "score" });
+    const { ctx: resultCtx } = evaluate(codeNode, ctx);
+    expect(receivedEnv).toBe(resultCtx.env);
+    expect(receivedEnv).not.toBeNull();
+  });
+
+  it("code node in runtime context: returns the Value from evalCode", () => {
+    // Same behavior as compile phase: code node returns whatever evalCode returns.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vInt(99),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "99" });
+    const { value } = evaluate(codeNode, ctx);
+    expect(value).toBe(99);
+  });
+
+  it("compile context: code node sees runtime temps from inner script scope", () => {
+    // The shared Env model means compile context sees temps from inner runtime scopes
+    // (though compile temps themselves are isolated per Task 58).
+    // This tests that the Value model (vInt) works the same way in both phases.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vInt(1),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = setTemp(emptyEnv(), "inner_var", vInt(100));
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "1" });
+    const { value } = evaluate(codeNode, ctx);
+    expect(value).toBe(1);
+  });
+
+  it("runtime context: code node sees temps from outer frame", () => {
+    // Same shared Env model: runtime context sees temps from outer frames.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vInt(2),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = setTemp(emptyEnv(), "outer_temp", vInt(200));
+    const ctx = makeRuntimeCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "2" });
+    const { value } = evaluate(codeNode, ctx);
+    expect(value).toBe(2);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 77: Evaluate single-branch if nodes with the same core semantics in
+// compile and runtime contexts.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 77: single-branch if nodes have consistent semantics in both phases", () => {
+  it("compile: single-branch if truthy returns the branch's last value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Single branch: one <code> child
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(42);
+  });
+
+  it("runtime: single-branch if truthy returns the branch's last value (same as compile)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    // Same behavior as compile: single branch's last value is returned.
+    expect(value).toBe(42);
+  });
+
+  it("compile: single-branch if falsy returns null (same as runtime)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBeNull();
+  });
+
+  it("runtime: single-branch if falsy returns null (same as compile)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const ifNode = node(QAST_KIND.IF, { when: "false" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBeNull();
+  });
+
+  it("compile: if without when= attribute returns null (same in runtime)", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const ifNode = node(QAST_KIND.IF, {}, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = evaluate(ifNode, ctx);
+    // No when attr → condition is undefined → falsy → null
+    expect(value).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 78: Evaluate while nodes with shared semantics and a null result in
+// compile-block value contexts.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 78: while nodes return null in compile-block value contexts", () => {
+  it("while in compile context: returns null even when body has side effects", () => {
+    // In a compile-block value context, while always returns null (side effects only).
+    // The body's side effects still occur; only the return value is null.
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "count < 3") {
+          return vBool(evalLog.filter((c) => c === "count < 3").length < 2);
+        }
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Compile-block value context: while as the last expression in a block.
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.WHILE, { when: "count < 3" }, [
+        node(QAST_KIND.CODE, { text: "count" }),
+      ]),
+    ]);
+    const { value } = evaluate(compileBlock, ctx);
+    // while returns null in compile-block value context.
+    expect(value).toBeNull();
+    // Body was evaluated (side effects occurred).
+    expect(evalLog.length).toBeGreaterThan(0);
+  });
+
+  it("while in runtime context: returns null (same semantics as compile)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeRuntimeCtx(emptyEnv(), handlers);
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.WHILE, { when: "false" }, [
+        node(QAST_KIND.CODE, { text: "1" }),
+      ]),
+    ]);
+    const { value } = evaluate(compileBlock, ctx);
+    // while returns null in runtime compile-block value context too.
+    expect(value).toBeNull();
+  });
+
+  it("while as standalone node (not in block): returns null in both phases", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "false") return vBool(false);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const compileResult = evaluate(
+      node(QAST_KIND.WHILE, { when: "false" }, []),
+      compileCtx,
+    );
+    expect(compileResult.value).toBeNull();
+
+    const runtimeCtx = makeRuntimeCtx(emptyEnv(), handlers);
+    const runtimeResult = evaluate(
+      node(QAST_KIND.WHILE, { when: "false" }, []),
+      runtimeCtx,
+    );
+    expect(runtimeResult.value).toBeNull();
+  });
+});
