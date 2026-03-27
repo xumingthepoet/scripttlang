@@ -701,3 +701,122 @@ describe("validateQast — nested structures", () => {
     expect(errors).toHaveLength(0);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 14: File top level rejects runtime-only nodes
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("validateQast: file top level rejects runtime-only nodes (Task 14)", () => {
+  // Each runtime-only node type (goal.txt §9.4) is not in FILE_TOP_ITEMS
+  // because file top level is a compile block (§7.3), which only allows
+  // §9.1/§9.2 items plus compile-block items.
+
+  it("rejects <text> as a direct child of file (runtime-only, not a compile-block item)", () => {
+    const cb = compileBlock([node(QAST_KIND.TEXT, {}, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("rejects <input> as a direct child of file (runtime-only)", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.INPUT, { bind: "x", prompt: "?" }, [], 1)],
+      0,
+    );
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.INPUT);
+  });
+
+  it("rejects <call> as a direct child of file (runtime-only)", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.CALL, { script: "@m.s" }, [], 1)],
+      0,
+    );
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.CALL);
+  });
+
+  it("rejects <goto> as a direct child of file (runtime-only)", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.GOTO, { script: "@m.t" }, [], 1)],
+      0,
+    );
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.GOTO);
+  });
+
+  it("rejects <return> as a direct child of file (runtime-only)", () => {
+    const cb = compileBlock([node(QAST_KIND.RETURN, { code: "42" }, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.RETURN);
+  });
+
+  it("rejects <end> as a direct child of file (runtime-only)", () => {
+    const cb = compileBlock([node(QAST_KIND.END, {}, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.END);
+  });
+
+  it("reports multiple file-top runtime-only violations simultaneously", () => {
+    const cb = compileBlock(
+      [
+        node(QAST_KIND.TEXT, {}, [], 1),
+        node(QAST_KIND.INPUT, { bind: "x", prompt: "?" }, [], 2),
+        node(QAST_KIND.CALL, { script: "@m.s" }, [], 3),
+      ],
+      0,
+    );
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(3);
+    const kinds = errors.map((e) => e.kind);
+    expect(kinds).toContain(QAST_KIND.TEXT);
+    expect(kinds).toContain(QAST_KIND.INPUT);
+    expect(kinds).toContain(QAST_KIND.CALL);
+  });
+
+  it("reports errors with source location for file-top violations", () => {
+    const cb = compileBlock([node(QAST_KIND.TEXT, {}, [], 5)], 0);
+    const file = qfile(cb);
+    const [error] = validateQast(file);
+    expect(error.span).toHaveProperty("line");
+    expect(error.span).toHaveProperty("col");
+    expect(error.message).toContain("not allowed inside");
+    expect(error.message).toContain("compile_block");
+  });
+
+  it("accepts <module> at file top (module is a §9.1/§9.2 file-top item)", () => {
+    const cb = compileBlock(
+      [mod("Game", [script("main", [node(QAST_KIND.TEXT)])])],
+      0,
+    );
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <temp> at file top (compile-block item)", () => {
+    const cb = compileBlock([node(QAST_KIND.TEMP, { name: "x" }, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <attr> at file top (file-top item, §7.4)", () => {
+    const cb = compileBlock([node(QAST_KIND.ATTR, { name: "v" }, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(0);
+  });
+});

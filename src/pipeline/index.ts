@@ -68,12 +68,7 @@ export function compileSource(
   try {
     cst = parseXml(source);
   } catch (err) {
-    diagnostics.push(
-      diagFromError(
-        err instanceof Error ? err : new Error(String(err)),
-        "error",
-      ),
-    );
+    diagnostics.push(diagFromError(err, "error"));
     // Cannot produce any artifacts without a valid CST.
     return emptyArtifacts(diagnostics);
   }
@@ -83,12 +78,7 @@ export function compileSource(
   try {
     parsedAst = lowerFile(cst);
   } catch (err) {
-    diagnostics.push(
-      diagFromError(
-        err instanceof Error ? err : new Error(String(err)),
-        "error",
-      ),
-    );
+    diagnostics.push(diagFromError(err, "error"));
     return {
       parsedAst: null,
       expandedAst: null,
@@ -120,12 +110,7 @@ export function compileSource(
   try {
     compileEnv = runCompileEvaluation(parsedAst);
   } catch (err) {
-    diagnostics.push(
-      diagFromError(
-        err instanceof Error ? err : new Error(String(err)),
-        "error",
-      ),
-    );
+    diagnostics.push(diagFromError(err, "error"));
     return {
       parsedAst,
       expandedAst: null,
@@ -148,12 +133,7 @@ export function compileSource(
   try {
     normalizedAst = normalizeQast(parsedAst);
   } catch (err) {
-    diagnostics.push(
-      diagFromError(
-        err instanceof Error ? err : new Error(String(err)),
-        "error",
-      ),
-    );
+    diagnostics.push(diagFromError(err, "error"));
     return {
       parsedAst,
       expandedAst,
@@ -169,12 +149,7 @@ export function compileSource(
   try {
     ir = lowerToIr(normalizedAst);
   } catch (err) {
-    diagnostics.push(
-      diagFromError(
-        err instanceof Error ? err : new Error(String(err)),
-        "error",
-      ),
-    );
+    diagnostics.push(diagFromError(err, "error"));
     return {
       parsedAst,
       expandedAst,

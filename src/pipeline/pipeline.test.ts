@@ -893,3 +893,94 @@ describe("compileSource: file-top attrs visible to following items and modules (
     ).toHaveLength(0);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 14: QAST structural validation rejects runtime-only nodes at file top level
+// Per goal.txt §7.1 and §9.1, file top is a compile block. Runtime-only nodes
+// (text, input, call, goto, return, end) are only valid inside <script> bodies.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: rejects runtime-only nodes at file top level (Task 14)", () => {
+  it("reports a diagnostic error for <text> at file top level", () => {
+    const result = compileSource(`<text>hello</text>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/text|compile_block|not allowed/i);
+  });
+
+  it("reports a diagnostic error for <input> at file top level", () => {
+    const result = compileSource(`<input bind="name" prompt="Name:"/>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/input|compile_block|not allowed/i);
+  });
+
+  it("reports a diagnostic error for <call> at file top level", () => {
+    const result = compileSource(`<call script="@M.s"/>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/call|compile_block|not allowed/i);
+  });
+
+  it("reports a diagnostic error for <goto> at file top level", () => {
+    const result = compileSource(`<goto script="@M.t"/>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/goto|compile_block|not allowed/i);
+  });
+
+  it("reports a diagnostic error for <return> at file top level", () => {
+    const result = compileSource(`<return code="42"/>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/return|compile_block|not allowed/i);
+  });
+
+  it("reports a diagnostic error for <end> at file top level", () => {
+    const result = compileSource(`<end/>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    const messages = errors.map((e) => e.message).join(" ");
+    expect(messages).toMatch(/end|compile_block|not allowed/i);
+  });
+
+  it("reports at least one error when multiple runtime-only nodes appear at file top", () => {
+    // Note: lowerFile throws on the first runtime-only element (stop-on-first).
+    // The key guarantee is that invalid source produces >= 1 error.
+    const result = compileSource(
+      `<text>hi</text><input bind="x" prompt="?"/><end/>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("error diagnostic includes line number for file-top violation", () => {
+    const result = compileSource(`<text>hello</text>`);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors[0]).toHaveProperty("line");
+    expect(typeof errors[0].line).toBe("number");
+  });
+
+  it("valid file with <text> inside a script inside a module compiles cleanly", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><text>hello</text></script></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("valid file with <input> inside a script compiles cleanly", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><input bind="n" prompt="?"/></script></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+});

@@ -176,15 +176,19 @@ export function validateQast(root: QAst): ValidationError[] {
 
 function walk(node: QAst, errors: ValidationError[]): void {
   switch (node.kind) {
-    // ── File: delegates to its compile block child ─────────────────────────
+    // ── File: validates its compile block children via FILE_TOP_ITEMS ────────
+    // NOTE: we deliberately do NOT call walk(topItems, errors) here. Calling
+    // walk would trigger the COMPILE_BLOCK case below, which would call
+    // validateCompileBlockItems on the SAME children — producing duplicate
+    // errors. Instead, we manually recurse into each child container directly.
     case QAST_KIND.FILE: {
-      // File's single child is a compile block; the compile block's children
-      // are file-top items (§9.1), which include both module-level declarations
-      // (§9.2) and compile block items (§9.3).
       const topItems = node.children[0];
       if (topItems) {
         validateFileTopItems(topItems, errors);
-        walk(topItems, errors);
+        // Recurse into container children without double-validating via COMPILE_BLOCK
+        for (const child of topItems.children) {
+          recurseChild(child, errors);
+        }
       }
       break;
     }
@@ -319,6 +323,36 @@ function validateFileTopItems(
       errors.push(
         disallowedChildInList(child, FILE_TOP_ITEMS, fileTopCompileBlock.kind),
       );
+    }
+  }
+}
+
+/** Recurse into a child without going through the full walk() dispatch.
+ *
+ * This is used by the FILE case to recurse into container children after
+ * validating them with FILE_TOP_ITEMS — bypassing the COMPILE_BLOCK case which
+ * would re-validate the same children with COMPILE_BLOCK_ITEMS (causing
+ * duplicate errors).
+ *
+ * Only container nodes with their own validation rules need recursion.
+ * Leaf nodes (temp, text, code, etc.) have no children to recurse into. */
+function recurseChild(child: QAst, errors: ValidationError[]): void {
+  switch (child.kind) {
+    // Container children that have their own validation rules
+    case QAST_KIND.MODULE:
+    case QAST_KIND.SCRIPT:
+    case QAST_KIND.FUNCTION:
+    case QAST_KIND.MACRO:
+    case QAST_KIND.IF:
+    case QAST_KIND.WHILE:
+    case QAST_KIND.FOR_EACH:
+    case QAST_KIND.INPUT: {
+      walk(child, errors);
+      break;
+    }
+    // Leaf / expression nodes: no container children to recurse into
+    default: {
+      break;
     }
   }
 }
