@@ -1908,3 +1908,56 @@ Key architectural decisions
   unchanged with text attr preserved
 - The normalize TEXT case's "no interpolation → pass through" branch (line 488-491)
   correctly preserves whitespace-only text without modification
+
+═══════════════════════════════════════════════════════════════
+Session 33 (2026-03-27) — Task 33: Preserve text tag attribute as raw string metadata
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 33: "Preserve the text tag attribute as raw string metadata
+  without compiler interpretation."
+- The behavior was ALREADY correct — no code changes needed. The work involved
+  adding comprehensive verification tests to lock down the invariants.
+- Added 8 new pipeline integration tests in src/pipeline/pipeline.test.ts
+  covering the full compile pipeline:
+  1. "literal text with tag: tag preserved in parsedAst, normalizedAst, and IrText"
+  2. "interpolated text with tag: tag preserved in parsedAst, normalizedAst, and IrText"
+  3. "tag is not subject to code-surface normalization (LTE → <=, LT → <, AND → &&)"
+  4. "tag with LT-like value is preserved exactly (not normalized to <)"
+  5. "tag with AND-like value is preserved exactly (not normalized to &&)"
+  6. "empty tag is preserved (tag='')"
+  7. "no tag attribute: tag is null in IrText (not an empty string)"
+  8. "text with tag and interpolation: tag is on parent TEXT, not on split children"
+- Strengthened existing normalize test "text node structure is preserved through
+  normalization" to explicitly assert textNode.attrs.get("tag") === "greeting".
+- Added 3 new normalize tests covering: tag on pure-literal text, tag on
+  interpolated text after split, and non-application of code-surface normalization.
+- Total new tests: 11 (8 pipeline + 3 normalize). Baseline: 851 → 862 tests.
+
+Verification recorded in this session
+- 2026-03-27: npm run lint -> passed (0 errors)
+- 2026-03-27: npm run format -> passed (Prettier verified)
+- 2026-03-27: npm run test -> passed (862 tests, 11 new + 851 baseline)
+- Task 33 marked as passing in feature_list.json
+
+Completion status
+- 34/200 tasks passing (tasks 1-33 all passing)
+
+Current worktree notes
+- Commit 3e4a09f: Task 33: preserve text tag attribute as raw string metadata
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 34 (index 33) — "Parse input bind, prompt, as,
+  and body into a canonical input node representation"
+
+Key architectural decisions
+- No code changes were needed — the behavior was already correct
+- <text tag="autosave">Hello</text>: lower.ts preserves all XML attrs (including tag)
+  as QAST attrs map; normalize TEXT case passes attrs through; IR lower reads
+  node.attrs.get("tag") and passes to makeText(); IrText carries tag field
+- <text tag="choice">Select: ${n}</text>: tag stays on parent TEXT node after
+  interpolation split; children are QTEXT (literal) and QCODE (expr) nodes
+  without individual tag attrs
+- Code-surface normalization (LTE→<=, LT→<, AND→&&) is NOT applied to tag values
+  — tag is raw string metadata for the host, not Rhai code
+- tag="" (empty string) is preserved as "" in IrText; absent tag is null
