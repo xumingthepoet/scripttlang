@@ -29,7 +29,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { QAST_KIND, isFRef, isScriptRef } from "../qast/types.js";
+import {
+  QAST_KIND,
+  isFRef,
+  isScriptRef,
+  makeQFRef,
+  makeQScriptRef,
+} from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { normalizeQast, normalizeCodeSurface } from "../normalize/index.js";
 import {
@@ -72,6 +78,8 @@ import {
   vMap,
   vFunctionRef,
   vScriptRef,
+  type VFunctionRef,
+  type VScriptRef,
 } from "../value/types.js";
 import { isAst } from "../value/types.js";
 import {
@@ -4880,5 +4888,145 @@ describe("Task 65 — file-top attrs visible, file-top temps withheld from modul
 
     // The temp's body (code "x") was evaluated while the temp was in scope
     expect(callLog).toContain("x");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 67 — forward references for remote function and script symbols
+// ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt §11.6 and Task 67: remote function references (#m.f) and script
+// references (@m.s) are forward references — the target module/symbol does NOT
+// need to be loaded or defined at compile time. Resolution is deferred to the
+// validation phase.
+//
+// Implementation:
+//   - QFRef nodes: evaluated at compile time → return vFunctionRef(module, name)
+//   - QScriptRef nodes: evaluated at compile time → return vScriptRef(module, name)
+//   - No target resolution is performed; the name is simply parsed and wrapped.
+//
+// This allows quoted code like:
+//   `#{ #Game.init() }` — the #Game.init function reference is a forward ref.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 67 — forward references for remote function/script symbols", () => {
+  it("QFRef node evaluates to vFunctionRef with correct module and name", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // Create a QFRef node: #Game.greet
+    const frefNode = makeQFRef(0, "Game.greet", SPAN);
+
+    const { value } = evaluate(frefNode, ctx);
+
+    expect((value as VFunctionRef).type).toBe("function_ref");
+    expect((value as VFunctionRef).module).toBe("Game");
+    expect((value as VFunctionRef).name).toBe("greet");
+  });
+
+  it("QScriptRef node evaluates to vScriptRef with correct module and name", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // Create a QScriptRef node: @Narrative.scene1
+    const srefNode = makeQScriptRef(0, "Narrative.scene1", SPAN);
+
+    const { value } = evaluate(srefNode, ctx);
+
+    expect((value as VScriptRef).type).toBe("script_ref");
+    expect((value as VScriptRef).module).toBe("Narrative");
+    expect((value as VScriptRef).name).toBe("scene1");
+  });
+
+  it("QFRef with no dot in name returns empty module", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // Edge case: no module prefix (bare function name)
+    const frefNode = makeQFRef(0, "standalone", SPAN);
+    const { value } = evaluate(frefNode, ctx);
+
+    expect((value as VFunctionRef).type).toBe("function_ref");
+    expect((value as VFunctionRef).module).toBe("");
+    expect((value as VFunctionRef).name).toBe("standalone");
+  });
+
+  it("QFRef evaluates without requiring the target module to be loaded (forward ref)", () => {
+    // This is the core forward-reference behavior: the evaluator does NOT
+    // attempt to resolve the target at compile time. The vFunctionRef is
+    // returned with the name intact, and resolution is deferred to validation.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    // Intentionally: NO module registered for "Game" — this is a forward reference
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const frefNode = makeQFRef(0, "Game.unloaded_fn", SPAN);
+
+    // Must NOT throw — forward references don't require the target to exist
+    const { value } = evaluate(frefNode, ctx);
+
+    expect((value as VFunctionRef).type).toBe("function_ref");
+    expect((value as VFunctionRef).module).toBe("Game");
+    expect((value as VFunctionRef).name).toBe("unloaded_fn");
+  });
+
+  it("QScriptRef evaluates without requiring the target module to be loaded (forward ref)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    // Intentionally: NO module registered — this is a forward reference
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const srefNode = makeQScriptRef(0, "Narrative.unloaded_scene", SPAN);
+
+    // Must NOT throw — forward references don't require the target to exist
+    const { value } = evaluate(srefNode, ctx);
+
+    expect((value as VScriptRef).type).toBe("script_ref");
+    expect((value as VScriptRef).module).toBe("Narrative");
+    expect((value as VScriptRef).name).toBe("unloaded_scene");
+  });
+
+  it("QFRef inside a module body is still a forward reference (module not required)", () => {
+    // Even when the QFRef appears inside a module body, it remains a forward
+    // reference — the target doesn't need to be pre-loaded.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <module name="M"><code text="#Utils.helper"/></module>
+    // The code node would try to resolve #Utils.helper — but since it's a
+    // forward reference, evaluation does not require Utils to be loaded.
+    // We test the QFRef evaluation directly.
+    const frefNode = makeQFRef(0, "Utils.helper", SPAN);
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [frefNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // Module is registered (no error during module eval)
+    expect(finalCtx.env.frames.length).toBe(2);
+    const modFrame = finalCtx.env.frames[1]!;
+    expect(modFrame.modules.has("M")).toBe(true);
   });
 });

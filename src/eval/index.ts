@@ -76,8 +76,16 @@ import {
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
-import { vNull, vString, vAst } from "../value/types.js";
 import {
+  vNull,
+  vString,
+  vAst,
+  vFunctionRef,
+  vScriptRef,
+} from "../value/types.js";
+import {
+  isFRef,
+  isScriptRef,
   makeQFRef,
   makeQScriptRef,
   type OriginCompiler,
@@ -771,6 +779,32 @@ export function evaluate(
     const code = (node.attrs.get("code") as string | undefined) ?? "null";
     const value = ctx.handlers.evalCode(code, ctx.env);
     return { value, ctx };
+  }
+
+  // ── fref: literal function reference (#m.f) — forward reference ───────────
+  // Per goal.txt §11.6 and Task 67: QFRef nodes represent forward references
+  // to remote functions. They are NOT executable code — they are literal data.
+  // The evaluator converts QFRef → vFunctionRef without requiring the target
+  // to exist at compile time. Resolution is deferred to the validation phase.
+  if (isFRef(node)) {
+    const name = (node.attrs.get("name") as string | undefined) ?? "";
+    const dot = name.indexOf(".");
+    const module = dot >= 0 ? name.slice(0, dot) : "";
+    const funcName = dot >= 0 ? name.slice(dot + 1) : name;
+    return { value: vFunctionRef(module, funcName), ctx };
+  }
+
+  // ── script_ref: literal script reference (@m.s) — forward reference ─────────
+  // Per goal.txt §11.6 and Task 67: QScriptRef nodes represent forward references
+  // to remote scripts. They are NOT executable code — they are literal data.
+  // The evaluator converts QScriptRef → vScriptRef without requiring the target
+  // to exist at compile time. Resolution is deferred to the validation phase.
+  if (isScriptRef(node)) {
+    const name = (node.attrs.get("name") as string | undefined) ?? "";
+    const dot = name.indexOf(".");
+    const module = dot >= 0 ? name.slice(0, dot) : "";
+    const scriptName = dot >= 0 ? name.slice(dot + 1) : name;
+    return { value: vScriptRef(module, scriptName), ctx };
   }
 
   // Fallback: unknown node kind — return null
