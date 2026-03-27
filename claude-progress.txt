@@ -2340,3 +2340,101 @@ Key architectural decisions
   a vocabulary for talking about node categories without creating new types.
 - getSpan() unifies access to span metadata across all node kinds with a
   consistent { line, col, offset, endOffset, sourceFile? } shape.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 42 (2026-03-27) — Task 41: preserve original source metadata on quoted nodes
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 41 (index 41): "Preserve original source metadata on quoted
+  nodes so macro-originated diagnostics can still point to XML source."
+- Key changes:
+  1. Added optional `callSite` field to `OriginCompiler` in src/qast/types.ts:
+     `{ _tag: "compiler", reason: string, callSite?: { line, col, offset } }`
+     This stores the XML source location of the `<quote>` block that produced
+     a compiler-generated node.
+  2. Added `extractCallSite()` helper in src/eval/index.ts that extracts
+     `{ line, col, offset }` from a QMeta's span.
+  3. Updated `lowerQuote()` to accept `quoteMeta: QMeta` parameter and extract
+     callSite from it, then pass it to all cloned children and unquote results.
+  4. Updated `cloneWithFreshIds()` to accept and embed `callSite` in the origin
+     of every cloned quoted node.
+  5. Updated `escapeToAst()` and `_makeEscapeNode()` to accept and embed
+     `callSite` in the origin of all escaped values (primitives, lists, maps,
+     QFRef, QScriptRef). VAst values pass through unchanged.
+  6. Updated `expandNode()` in src/pipeline/index.ts to pass `node.meta` when
+     calling `lowerQuote`.
+  7. Updated the GROUP wrapper node created by `lowerQuote` to also carry
+     `sourceFile` and `callSite` in its origin.
+  8. Added 8 new tests + callSite coverage in escapeToAst tests:
+     - callSite in escaped primitive origin
+     - callSite undefined when not provided (backward compat)
+     - callSite on escaped QFRef and QScriptRef
+     - quoted child gets callSite from quote block source
+     - unquote result gets callSite from quote block source
+     - deeply nested quoted child preserves callSite through recursion
+     - GROUP wrapper has callSite from quote block source
+     - graceful degradation when span has no offsets
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1098 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> same pre-existing errors (serialize.ts, ir/lower.ts)
+  — not introduced by this session's changes
+- Task 41 marked as passing in feature_list.json
+
+Completion status
+- 42/200 tasks passing (task 41 now passing)
+
+Current worktree notes
+- Commit a0fb705: Implement Task 41: preserve original source metadata on quoted nodes
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 42 (index 42) — see feature_list.json
+
+Key architectural decisions
+- callSite is optional on OriginCompiler so existing callers that don't pass it
+  (e.g. tests using the old signature) continue to work without changes.
+- extractCallSite() returns undefined when meta.span has no offsets, providing
+  graceful degradation for test fixtures with legacy META structure.
+- All three origin types (source/macro/compiler) remain as separate types per
+  goal.txt §20.7; callSite is only added to compiler origin since that's where
+  quote/unquote-generated nodes get their origin.
+- sourceFile is now also preserved on the GROUP wrapper node from lowerQuote,
+  alongside callSite and the quote span.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 43 (2026-03-27) — Task 43: reject unknown node names with syntax errors
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 43 (index 42): "Reject unknown node names with syntax errors
+  that report the offending tag and exact span."
+- Expanded test coverage in src/qast/lower.test.ts with 4 new tests:
+  1. Unknown element at file top level with tag name AND exact span (line, col, offset)
+  2. Unknown element inside module body with tag name AND exact span
+  3. Unknown element inside script body with tag name AND exact span
+  4. Unknown element at multi-line position to verify precise span tracking
+- The behavior was already present in lowerElement() (throws CompileError with
+  offending tag and span), but the test only checked the message, not the span.
+- Fixed test assertions to verify span.line, span.col, span.offset are all
+  present and correct for unknown element errors in all contexts.
+
+Verification recorded this session
+- 2026-03-27: npm run check -> 1101 tests, 0 lint errors, 0 format errors
+- npm run build -> passed
+- Task 43 marked as passing in feature_list.json
+
+Completion status
+- 43/200 tasks passing (task 43: reject unknown node names with exact span)
+
+Current worktree notes
+- Clean git state after this commit
+- No uncommitted changes
+- Next task to implement: Task 44 (index 43) — see feature_list.json
+
+Key observations
+- Unknown element rejection happens in two places:
+  * File top: caught by !FILE_TOP_ALLOWED.has(node.tag) in lowerFile()
+  * Inside elements: caught by !TAG_TO_QAST.get(el.tag) in lowerElement()
+- Both paths produce CompileError { message, span { line, col, offset } }
+- Span offsets are 0-based byte offsets from the start of the source string

@@ -394,13 +394,96 @@ describe("lowerFile", () => {
     }
   });
 
-  it("rejects unknown element at file top level", () => {
-    expect(() => lowerFile(parseXml(`<foobar/>`))).toThrow();
+  it("rejects unknown element at file top level with tag name and exact span", () => {
+    const src = `<foobar/>`;
+    const doc = parseXml(src);
+    expect(() => lowerFile(doc)).toThrow();
     try {
-      lowerFile(parseXml(`<foobar/>`));
+      lowerFile(doc);
     } catch (e: unknown) {
-      const err = e as { message: string };
+      const err = e as {
+        message: string;
+        span: { line: number; col: number; offset: number };
+      };
       expect(err.message).toMatch("<foobar>");
+      // Exact span fields must be present and correct for precise diagnostics
+      expect(err.span).toBeDefined();
+      expect(typeof err.span.line).toBe("number");
+      expect(typeof err.span.col).toBe("number");
+      expect(typeof err.span.offset).toBe("number");
+      // <foobar/> starts at line 1, col 0, offset 0
+      expect(err.span.line).toBe(1);
+      expect(err.span.col).toBe(0);
+      expect(err.span.offset).toBe(0);
+    }
+  });
+
+  it("rejects unknown element inside module with tag name and exact span", () => {
+    // Unknown element nested inside a module body also reports precise location
+    const src = `<module name="M"><badtag/></module>`;
+    const doc = parseXml(src);
+    expect(() => lowerFile(doc)).toThrow();
+    try {
+      lowerFile(doc);
+    } catch (e: unknown) {
+      const err = e as {
+        message: string;
+        span: { line: number; col: number; offset: number };
+      };
+      expect(err.message).toMatch("<badtag>");
+      expect(err.span).toBeDefined();
+      expect(typeof err.span.line).toBe("number");
+      expect(typeof err.span.col).toBe("number");
+      expect(typeof err.span.offset).toBe("number");
+      // <badtag/> is on line 1, col 17 (after <module name="M">)
+      expect(err.span.line).toBe(1);
+      expect(err.span.col).toBe(17);
+      expect(err.span.offset).toBe(17);
+    }
+  });
+
+  it("rejects unknown element inside script with tag name and exact span", () => {
+    // Unknown element inside a script body also reports precise location
+    // Wrap in module>compile_block since script is runtime-only at file top
+    const src = `<module name="M"><script name="S"><unknown_node/></script></module>`;
+    const doc = parseXml(src);
+    expect(() => lowerFile(doc)).toThrow();
+    try {
+      lowerFile(doc);
+    } catch (e: unknown) {
+      const err = e as {
+        message: string;
+        span: { line: number; col: number; offset: number };
+      };
+      expect(err.message).toMatch("<unknown_node>");
+      expect(err.span).toBeDefined();
+      expect(typeof err.span.line).toBe("number");
+      expect(typeof err.span.col).toBe("number");
+      expect(typeof err.span.offset).toBe("number");
+      // <unknown_node/> is on line 1, col 34 (after <module name="M"><script name="S">)
+      expect(err.span.line).toBe(1);
+      expect(err.span.col).toBe(34);
+      expect(err.span.offset).toBe(34);
+    }
+  });
+
+  it("rejects unknown element at multi-line position with exact span", () => {
+    // Verify span tracks correct position across lines
+    const src = `\n\n  <notanode/>`;
+    const doc = parseXml(src);
+    expect(() => lowerFile(doc)).toThrow();
+    try {
+      lowerFile(doc);
+    } catch (e: unknown) {
+      const err = e as {
+        message: string;
+        span: { line: number; col: number; offset: number };
+      };
+      expect(err.message).toMatch("<notanode>");
+      // After two newlines + two spaces: line 3, col 2, offset 5
+      expect(err.span.line).toBe(3);
+      expect(err.span.col).toBe(2);
+      expect(err.span.offset).toBe(4);
     }
   });
 
