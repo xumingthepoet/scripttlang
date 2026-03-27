@@ -2715,3 +2715,66 @@ Key architectural decisions
   already been stripped by the time it runs — they won't be accidentally collected.
 - The normalize module docstring was updated to list fref/script_ref in the
   "what is removed" section alongside alias/import/require/use.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 49 (2026-03-27) — Task 49: retain persist attrs as module metadata in downstream IR
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 49 (index 48): "Retain persist attrs as module metadata in normalized
+  AST and downstream IR metadata."
+- Added ModuleMeta interface and moduleMeta field to PipelineArtifacts in src/ir/types.ts.
+  Each ModuleMeta entry has { moduleName: string, attrs: readonly { name, value }[] }.
+- Added collectModuleMeta() and collectModuleMetaImpl() in src/pipeline/index.ts to walk
+  the normalized AST and extract __meta from each named MODULE node, producing the
+  moduleMeta[] artifact. FILE nodes are skipped (file-level attrs remain accessible
+  via normalizedAst FILE node's __meta).
+- Changed collectPersistAttrs() in src/normalize/index.ts: MODULE children are no longer
+  recursed into. Each MODULE has its own __meta set by normalizeModule (containing only
+  that module's direct attrs). This prevents double-counting in moduleMeta (a nested
+  module's attrs appear in the nested module's own moduleMeta entry, not bubbled up
+  to the parent module's entry).
+- Added 12 new tests in pipeline/pipeline.test.ts covering:
+  * moduleMeta field is present in pipeline artifacts
+  * Single module with persist attrs -> one moduleMeta entry
+  * Module without persist attrs -> excluded from moduleMeta
+  * Default mode (no mode) -> treated as persist and appears in moduleMeta
+  * Multiple modules -> multiple entries in source order
+  * Nested modules -> each appears separately with its own attrs (no bubble-up)
+  * mode=inline/compile attrs excluded from moduleMeta
+  * File-level attrs accessible via normalizedAst FILE node's __meta
+  * Empty moduleMeta when no persist attrs anywhere
+  * compile_block attrs appear in parent module's moduleMeta
+  * moduleMeta is frozen/immutable
+- Updated 3 existing normalize/index.test.ts tests: "persist attr inside nested module",
+  "persist attrs from multiple nesting levels", and 3 __meta order tests to reflect the
+  new "no bubble-up" behavior (each MODULE has its own __meta).
+- Updated 2 existing pipeline/pipeline.test.ts __meta ordering tests similarly.
+
+Verification recorded this session
+- 2026-03-27: npm run check -> 1243 tests (1231 existing + 12 new), 0 lint errors, 0 format errors
+- Task 49 marked as passing in feature_list.json
+
+Completion status
+- 49/200 tasks passing (task 49: retain persist attrs as module metadata)
+
+Current worktree notes
+- Commit 9944368: Implement Task 49: retain persist attrs as module metadata in normalized AST and downstream IR
+- Clean git state after this commit
+- No uncommitted changes
+- Next task to implement: Task 50 (index 49) — the next task in the list
+
+Key architectural decisions
+- moduleMeta in PipelineArtifacts: array of ModuleMeta records, one per named MODULE
+  that has at least one persist attr. Empty array if no module has persist attrs.
+- File-level persist attrs: accessible via normalizedAst FILE node's __meta (not in moduleMeta).
+  This keeps moduleMeta focused on actual named modules per goal.txt §24.
+- Each MODULE's __meta (set by normalizeModule) contains only that module's direct attrs
+  + attrs from nested compile_blocks (NOT attrs from nested MODULEs). Nested MODULE attrs
+  are in the nested module's own __meta. This design avoids double-counting: a nested
+  module's attrs appear exactly once in moduleMeta (under the nested module's entry).
+- moduleMeta entries are in source-file traversal order (pre-order of MODULE nodes).
+- collectModuleMetaImpl() is intentionally separate from collectPersistAttrs(): the former
+  extracts module metadata from normalized AST __meta attributes, the latter builds __meta
+  during the normalize pass. This separation keeps concerns clear.
+
