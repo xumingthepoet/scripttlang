@@ -791,26 +791,34 @@ export function evaluate(
     // Per goal.txt §14.3 and §19.6: text content may be a literal in the `text`
     // attr (simple case, no interpolations) or mixed QTEXT+QCODE children
     // (interpolation case).  Handle both forms.
+    // Per goal.txt §27 and Task 87: emit a text runtime event with the exact text
+    // payload and tag preserved from the normalized AST.
+    let textValue: string;
     if (node.children.length === 0) {
       // Simple literal text — use the `text` attr directly.
-      const literal = (node.attrs.get("text") as string | undefined) ?? "";
-      return { value: vString(literal), ctx };
-    }
-    // Has interpolation children: evaluate CODE children and concatenate with
-    // literal TEXT children.
-    let result = "";
-    for (const child of node.children) {
-      if (isCode(child)) {
-        const code = (child.attrs.get("text") as string | undefined) ?? "";
-        const codeVal = evalCodeWithSpan(code, ctx, child);
-        result += String(codeVal ?? "");
-      } else {
-        // Literal text segment — use the `text` attr value.
-        const literal = (child.attrs.get("text") as string | undefined) ?? "";
-        result += literal;
+      textValue = (node.attrs.get("text") as string | undefined) ?? "";
+    } else {
+      // Has interpolation children: evaluate CODE children and concatenate with
+      // literal TEXT children.
+      textValue = "";
+      for (const child of node.children) {
+        if (isCode(child)) {
+          const code = (child.attrs.get("text") as string | undefined) ?? "";
+          const codeVal = evalCodeWithSpan(code, ctx, child);
+          textValue += String(codeVal ?? "");
+        } else {
+          // Literal text segment — use the `text` attr value.
+          const literal = (child.attrs.get("text") as string | undefined) ?? "";
+          textValue += literal;
+        }
       }
     }
-    return { value: vString(result), ctx };
+    // Per goal.txt §27: emit Text { text, tag } runtime event.
+    // The tag (e.g. "autosave") is preserved from the normalized AST and passed
+    // to the host handler so it can interpret the tag (e.g. trigger save API).
+    const tag = node.attrs.get("tag") as string | undefined;
+    ctx.handlers.emitText?.(textValue, tag, ctx.env);
+    return { value: vString(textValue), ctx };
   }
 
   // ── input (runtime only) ───────────────────────────────────────────────

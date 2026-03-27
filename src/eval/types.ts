@@ -219,6 +219,22 @@ export interface EvalHandlers {
    * @returns The resolved absolute module name, or undefined if not found.
    */
   readonly resolveModule: (name: string, env: Env) => string | undefined;
+
+  /**
+   * Emit a text runtime event with the exact text payload and tag.
+   *
+   * Called by the evaluator when processing a TEXT node.  The handler receives
+   * the exact text content and tag (e.g. "autosave") from the QAST and
+   * emits the corresponding TextEvent to the host.
+   *
+   * Per goal.txt §27: Text { text, tag } is the core runtime VM event.
+   * Per goal.txt §26.4: autosave is triggered by an empty text tag='autosave'.
+   *
+   * @param text  The exact text content (already evaluated from interpolations).
+   * @param tag   Optional tag from the TEXT node's `tag` attribute (e.g. "autosave").
+   * @param env   The current lexical environment (for context lookups).
+   */
+  readonly emitText?: (text: string, tag: string | undefined, env: Env) => void;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -8249,3 +8249,103 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 87: emit text runtime events with exact text payload and tag payload
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 87: emitText — text runtime events", () => {
+  it("TEXT node calls emitText with exact text content", () => {
+    // Track emitText calls.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const textNode = node(QAST_KIND.TEXT, { text: "hello world" });
+    const { value } = evaluate(textNode, ctx);
+
+    // Evaluator returned vString and emitted the event.
+    expect(value).toBe("hello world");
+    expect(events).toEqual([{ text: "hello world", tag: undefined }]);
+  });
+
+  it("TEXT node calls emitText with tag preserved from normalized AST", () => {
+    // Per goal.txt §27 and Task 87: tag payload is preserved from the normalized AST.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const textNode = node(QAST_KIND.TEXT, { text: "", tag: "autosave" });
+    const { value } = evaluate(textNode, ctx);
+
+    // Empty text with autosave tag — host should call save API.
+    expect(value).toBe("");
+    expect(events).toEqual([{ text: "", tag: "autosave" }]);
+  });
+
+  it("TEXT with interpolation calls emitText with exact evaluated text", () => {
+    // Interpolated text: evaluator evaluates CODE children and concatenates.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "name") return "Alice";
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    // Simulate normalized AST: TEXT node with literal + CODE children.
+    // In the evaluator, interpolation children are processed in order.
+    // After normalization: children = [TEXT("Hello "), CODE("name"), TEXT("!")]
+    const literalChild = node(QAST_KIND.TEXT, { text: "Hello " });
+    const codeChild = node(QAST_KIND.CODE, { text: "name" });
+    const textNode = node(QAST_KIND.TEXT, { text: "" }, [
+      literalChild,
+      codeChild,
+    ]);
+    const { value } = evaluate(textNode, ctx);
+
+    expect(value).toBe("Hello Alice");
+    expect(events).toEqual([{ text: "Hello Alice", tag: undefined }]);
+  });
+
+  it("emitText is optional — TEXT node works without emitText handler", () => {
+    // Per goal.txt: emitText is optional. Evaluator must not throw when emitText is absent.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      // emitText intentionally omitted
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const textNode = node(QAST_KIND.TEXT, { text: "hello" });
+    const { value } = evaluate(textNode, ctx);
+
+    // Should not throw; TEXT still returns the correct value.
+    expect(value).toBe("hello");
+  });
+});
