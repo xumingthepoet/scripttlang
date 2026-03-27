@@ -2825,3 +2825,12 @@ Current worktree notes
 - Clean git state after implementing Task 50
 - No uncommitted changes
 - Next task to implement: Task 51 (index 50) — the next task in the list
+
+Files changed this session
+- src/normalize/view.ts: Added NormalizedAstValidation interface, validateNormalizedAst(),
+  allTargetsResolve(), fixed isNormalizedCoreNode() to include isCode()
+- src/normalize/index.test.ts: Added 11 new tests for Task 50
+- feature_list.json: Task 50 marked as passing
+- claude-progress.txt: This session record
+
+Commit: e545e94 - Implement Task 50: guarantee normalized AST contains only core nodes and resolved names
