@@ -2011,3 +2011,49 @@ Key architectural decisions
   (primitive) not uppercase `Symbol` (wrapper type) — auto-fixed by eslint --fix
 
 ═══════════════════════════════════════════════════════════════════════════════
+═══════════════════════════════════════════════════════════════════════════════
+Session 35 (2026-03-27) — Task 36: consistent block forms for if/while/group/break/continue
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 36 (index 35): "Lower if, while, group, break, and continue
+  into consistent block forms in both compile and runtime contexts."
+- Added 29 evaluator tests (src/eval/index.test.ts) proving the evaluator core
+  handles if/while/group/break/continue identically in compile and runtime phases.
+  Key test sections:
+  * eval — if in compile and runtime contexts (consistent block form)
+  * eval — while in compile and runtime contexts (consistent block form)
+  * eval — group in compile and runtime contexts (consistent block form)
+  * eval — break in compile and runtime contexts (consistent block form)
+  * eval — continue in compile and runtime contexts (consistent block form)
+  * eval — break/continue scope boundary in both phases
+  * eval — QAST block semantics: consistent if/while behavior across phases
+- Added 18 IR lowering tests (src/ir/ir.test.ts) verifying consistent block
+  forms in compile blocks inside scripts:
+  * Control flow (if/while/break/continue) inside compile_block inside script
+  * Compile vs runtime context equivalence (same IR instruction sequence)
+  * Instruction spans preserved in compile block contexts
+- Introduced makeNumericTracingHandlers() helper to support numeric code test
+  cases without disrupting existing tests that rely on makeTracingHandlers().
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (916 tests, 0 lint errors, 0 format errors)
+- Task 36 marked as passing in feature_list.json
+
+Completion status
+- 36/200 tasks passing (tasks 1-36 all passing)
+
+Current worktree notes
+- Commit 03d6154: Implement Task 36: consistent block forms for if/while/group/break/continue
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 37 (index 36) — see feature_list.json
+
+Key architectural decisions
+- The evaluator core already correctly handles if/while/group/break/continue
+  consistently across compile and runtime phases via COMPILE_CAPABILITIES vs
+  RUNTIME_CAPABILITIES (same evaluate() code path, different capability sets).
+- The IR lowering already produces consistent instruction sequences for control
+  flow nodes whether they appear in script bodies or compile blocks inside scripts.
+- Task 36 is primarily a verification task: demonstrating with tests that the
+  consistency guarantee holds for all these node types in all relevant contexts.
