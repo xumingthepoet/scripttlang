@@ -140,7 +140,9 @@ describe("validateQast — positive cases", () => {
     expect(errors).toHaveLength(0);
   });
 
-  it("returns no errors for a module with all allowed children", () => {
+  it("returns no errors for a module with all allowed children (including compile-block items)", () => {
+    // Per goal.txt §9.2, module children include compile-block nodes: temp, code,
+    // if, while, for_each, break, continue, group (not just <compile_block> wrapper)
     const m = mod(
       "Game",
       [
@@ -155,6 +157,15 @@ describe("validateQast — positive cases", () => {
         node(QAST_KIND.MACRO, { name: "build" }),
         node(QAST_KIND.SCRIPT, { name: "main" }),
         compileBlock([], 11),
+        // compile-block items are now valid directly inside module
+        node(QAST_KIND.TEMP, { name: "x" }),
+        node(QAST_KIND.CODE, { text: "1" }),
+        node(QAST_KIND.IF, { when: "true" }),
+        node(QAST_KIND.WHILE, { when: "false" }),
+        node(QAST_KIND.FOR_EACH, { as: "item", from: "[]" }),
+        node(QAST_KIND.BREAK),
+        node(QAST_KIND.CONTINUE),
+        node(QAST_KIND.GROUP),
       ],
       0,
     );
@@ -361,44 +372,85 @@ describe("validateQast — negative cases", () => {
 
   // ── Module violations ───────────────────────────────────────────────────
 
-  it("rejects <if> as direct child of module (compile block item, not module child)", () => {
-    const m = mod("Game", [node(QAST_KIND.IF, { when: "true" }, [], 0)], 0);
-    const errors = validateQast(m);
-    expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.IF);
-    expect(errors[0].message).toContain("not allowed inside <module>");
-  });
-
-  it("rejects <temp> as direct child of module", () => {
-    const m = mod("Game", [node(QAST_KIND.TEMP, { name: "x" }, [], 0)], 0);
-    const errors = validateQast(m);
-    expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.TEMP);
-  });
-
-  it("rejects <code> as direct child of module", () => {
-    const m = mod("Game", [node(QAST_KIND.CODE, { text: "1+1" }, [], 0)], 0);
-    const errors = validateQast(m);
-    expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.CODE);
-  });
-
-  it("rejects <text> as direct child of module", () => {
+  it("rejects <text> as direct child of module (runtime-only, not a compile-block item)", () => {
     const m = mod("Game", [node(QAST_KIND.TEXT, {}, [], 0)], 0);
     const errors = validateQast(m);
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe(QAST_KIND.TEXT);
   });
 
-  it("rejects <while> as direct child of module", () => {
-    const m = mod("Game", [node(QAST_KIND.WHILE, { when: "true" }, [], 0)], 0);
-    const errors = validateQast(m);
-    expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.WHILE);
-  });
-
   it("accepts <script> as direct child of module", () => {
     const m = mod("Game", [script("main", [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Compile-block items as direct module children (goal.txt §9.2) ──────────
+  // Per task 13: module bodies can mix compile-block nodes directly, without
+  // requiring an explicit <compile_block> wrapper.  These items are handled
+  // by evalSeq in the module evaluator just like they would be in a compile block.
+
+  it("accepts <temp> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [node(QAST_KIND.TEMP, { name: "x" }, [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <code> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [node(QAST_KIND.CODE, { text: "1+1" }, [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <if> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [node(QAST_KIND.IF, { when: "true" }, [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <while> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [node(QAST_KIND.WHILE, { when: "false" }, [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <for_each> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [
+      node(QAST_KIND.FOR_EACH, { as: "item", from: "[]" }, [], 0),
+    ]);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <group> as direct child of module (compile-block item)", () => {
+    const m = mod("Game", [node(QAST_KIND.GROUP, {}, [], 0)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a module with all compile-block items and directives mixed", () => {
+    // Full mix of submodules, directives, attrs, vars, functions, macros,
+    // scripts, and compile-block nodes per goal.txt §9.2
+    const m = mod(
+      "Game",
+      [
+        node(QAST_KIND.MODULE, { name: "Inner" }), // submodule
+        node(QAST_KIND.ALIAS, { as: "U", from: "Utils" }), // directive
+        node(QAST_KIND.ATTR, { name: "version" }), // attr
+        node(QAST_KIND.VAR, { name: "score" }), // var
+        node(QAST_KIND.FUNCTION, { name: "init" }), // function
+        node(QAST_KIND.MACRO, { name: "build" }), // macro
+        node(QAST_KIND.SCRIPT, { name: "main" }), // script
+        node(QAST_KIND.TEMP, { name: "tmp" }), // compile-block item
+        node(QAST_KIND.CODE, { text: "1" }), // compile-block item
+        node(QAST_KIND.IF, { when: "true" }), // compile-block item
+        node(QAST_KIND.WHILE, { when: "false" }), // compile-block item
+        node(QAST_KIND.FOR_EACH, { as: "i", from: "[]" }), // compile-block item
+        node(QAST_KIND.GROUP), // compile-block item
+        compileBlock([], 14), // compile_block wrapper
+      ],
+      0,
+    );
     const errors = validateQast(m);
     expect(errors).toHaveLength(0);
   });
@@ -491,22 +543,21 @@ describe("validateQast — negative cases", () => {
 
   // ── Multiple errors ────────────────────────────────────────────────────
 
-  it("reports all violations in a module with multiple bad children", () => {
+  it("reports violations for runtime-only items as direct children of module", () => {
+    // TEMP, IF, WHILE, etc. are now valid module children (compile-block items).
+    // Only runtime-only items (text, input, call, goto, return, end) are rejected.
     const m = mod(
       "Game",
       [
-        node(QAST_KIND.TEMP, { name: "x" }, [], 0),
-        node(QAST_KIND.IF, { when: "true" }, [], 1),
-        node(QAST_KIND.TEXT, {}, [], 2),
+        node(QAST_KIND.TEMP, { name: "x" }, [], 0), // valid (compile-block item)
+        node(QAST_KIND.IF, { when: "true" }, [], 1), // valid (compile-block item)
+        node(QAST_KIND.TEXT, {}, [], 2), // invalid (runtime-only)
       ],
       0,
     );
     const errors = validateQast(m);
-    expect(errors).toHaveLength(3);
-    const kinds = errors.map((e) => e.kind);
-    expect(kinds).toContain(QAST_KIND.TEMP);
-    expect(kinds).toContain(QAST_KIND.IF);
-    expect(kinds).toContain(QAST_KIND.TEXT);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.TEXT);
   });
 
   it("reports errors for all violations inside a compile block with many bad items", () => {
@@ -619,27 +670,25 @@ describe("validateQast — nested structures", () => {
     expect(errors[0].kind).toBe(QAST_KIND.FUNCTION);
   });
 
-  it("catches violations in nested if inside module (if is compile block item)", () => {
-    const ifNode = node(
-      QAST_KIND.IF,
-      { when: "true" },
-      [node(QAST_KIND.CODE, { text: "1" }, [], 1)],
-      0,
-    );
-    const m = mod("Game", [ifNode], 0);
+  it("rejects <text> as direct child of module (runtime-only item)", () => {
+    // IF is now a valid module child (compile-block item), but TEXT is still not.
+    const textNode = node(QAST_KIND.TEXT, {}, [], 0);
+    const m = mod("Game", [textNode], 0);
     const errors = validateQast(m);
     expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.IF);
+    expect(errors[0].kind).toBe(QAST_KIND.TEXT);
   });
 
-  it("reports multiple errors across nested containers", () => {
+  it("reports errors across nested containers: temp valid, text inside compile_block invalid", () => {
+    // TEMP is now valid inside module. Only TEXT inside the nested compile_block is invalid.
     const cb = compileBlock([node(QAST_KIND.TEXT, {}, [], 2)], 1);
     const m = mod("Game", [node(QAST_KIND.TEMP, { name: "x" }, [], 0), cb], 0);
     const errors = validateQast(m);
-    expect(errors).toHaveLength(2);
+    expect(errors).toHaveLength(1);
     const kinds = errors.map((e) => e.kind);
-    expect(kinds).toContain(QAST_KIND.TEMP);
     expect(kinds).toContain(QAST_KIND.TEXT);
+    // TEMP is no longer an error
+    expect(kinds).not.toContain(QAST_KIND.TEMP);
   });
 
   it("accepts a script inside a module inside a compile block inside a module", () => {

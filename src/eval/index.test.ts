@@ -23,6 +23,9 @@
  *   - module/script/function/macro registration: stores definitions in Env
  *   - alias/import/require: modify Env at compile time
  *   - EvalCtx is frozen (immutable)
+ *
+ * NOTE: evaluate() returns { value, ctx } so callers must extract .value.
+ * The ctx.env field reflects the environment state after evaluation.
  */
 
 import { describe, expect, it } from "vitest";
@@ -100,33 +103,24 @@ describe("makeCompileCtx / makeMacroCtx / makeRuntimeCtx", () => {
     const env = emptyEnv();
     const ctx = makeCompileCtx(env, makeNoopHandlers());
     expect(ctx.phase).toBe(PHASE.COMPILE);
+    expect(ctx.capabilities).toBe(COMPILE_CAPABILITIES);
   });
 
   it("makeMacroCtx sets phase to macro", () => {
     const env = emptyEnv();
     const ctx = makeMacroCtx(env, makeNoopHandlers());
     expect(ctx.phase).toBe(PHASE.MACRO);
+    expect(ctx.capabilities).toBe(MACRO_CAPABILITIES);
   });
 
   it("makeRuntimeCtx sets phase to runtime", () => {
     const env = emptyEnv();
     const ctx = makeRuntimeCtx(env, makeNoopHandlers());
     expect(ctx.phase).toBe(PHASE.RUNTIME);
+    expect(ctx.capabilities).toBe(RUNTIME_CAPABILITIES);
   });
 
-  it("all three phases share the same EvalCtx structure (same keys)", () => {
-    const env = emptyEnv();
-    const compile = makeCompileCtx(env, makeNoopHandlers());
-    const macro = makeMacroCtx(env, makeNoopHandlers());
-    const runtime = makeRuntimeCtx(env, makeNoopHandlers());
-
-    const keys = (o: object) => Object.keys(o as object).sort();
-    expect(keys(compile)).toEqual(keys(macro));
-    expect(keys(macro)).toEqual(keys(runtime));
-    expect(keys(compile)).toEqual(["capabilities", "env", "handlers", "phase"]);
-  });
-
-  it("capabilities differ between phases", () => {
+  it("three phases differ only by phase, capabilities, and handlers", () => {
     const env = emptyEnv();
     const compile = makeCompileCtx(env, makeNoopHandlers());
     const macro = makeMacroCtx(env, makeNoopHandlers());
@@ -290,8 +284,8 @@ describe("eval — compile_block", () => {
     const codeNode = node(QAST_KIND.CODE, { text: "42" });
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [codeNode]);
 
-    const result = evaluate(block, ctx);
-    expect(result).toBe(42);
+    const { value } = evaluate(block, ctx);
+    expect(value).toBe(42);
     expect(calls).toEqual(["42"]);
   });
 
@@ -303,21 +297,21 @@ describe("eval — compile_block", () => {
     const code2 = node(QAST_KIND.CODE, { text: "3" });
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [code1, ret, code2]);
 
-    const result = evaluate(block, ctx);
+    const { value } = evaluate(block, ctx);
     // return signal propagates immediately, stopping evaluation
-    expect(isSignal(result)).toBe(true);
-    if (isSignal(result)) {
-      expect(result.type).toBe("return");
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
       // makeTracingHandlers returns vNull() for unknown codes like "2"
-      expect(result.value).toBe(vNull());
+      expect(value.value).toBe(vNull());
     }
   });
 
   it("empty compile block returns null", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, []);
-    const result = evaluate(block, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(block, ctx);
+    expect(value).toBe(vNull());
   });
 });
 
@@ -331,10 +325,10 @@ describe("eval — code", () => {
     const ctx = makeCompileCtx(emptyEnv(), handlers);
 
     const codeNode = node(QAST_KIND.CODE, { text: "1 + 1" });
-    const result = evaluate(codeNode, ctx);
+    const { value } = evaluate(codeNode, ctx);
 
     expect(calls).toEqual(["1 + 1"]);
-    expect(result).toEqual(vList([1, 1])); // vList([1, 1])
+    expect(value).toEqual(vList([1, 1])); // vList([1, 1])
   });
 
   it("passes the current env to evalCode", () => {
@@ -349,8 +343,11 @@ describe("eval — code", () => {
       resolveModule: () => undefined,
     });
     const ctx = makeCompileCtx(env, handlers);
-    evaluate(node(QAST_KIND.CODE, { text: "x" }), ctx);
-    expect(receivedEnv).toBe(env);
+    const { ctx: resultCtx } = evaluate(
+      node(QAST_KIND.CODE, { text: "x" }),
+      ctx,
+    );
+    expect(receivedEnv).toBe(resultCtx.env);
   });
 });
 
@@ -365,8 +362,8 @@ describe("eval — if", () => {
     const inner = node(QAST_KIND.CODE, { text: "42" });
     const ifNode = node(QAST_KIND.IF, { when: "true" }, [inner]);
 
-    const result = evaluate(ifNode, ctx);
-    expect(result).toBe(42);
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(42);
   });
 
   it("returns null when condition is falsy", () => {
@@ -375,8 +372,8 @@ describe("eval — if", () => {
     const inner = node(QAST_KIND.CODE, { text: "42" });
     const ifNode = node(QAST_KIND.IF, { when: "false" }, [inner]);
 
-    const result = evaluate(ifNode, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(ifNode, ctx);
+    expect(value).toBe(vNull());
   });
 
   it("evaluates condition using evalCode handler", () => {
@@ -407,17 +404,17 @@ describe("eval — while", () => {
     });
     const ctx = makeCompileCtx(emptyEnv(), handlers);
     const whileNode = node(QAST_KIND.WHILE, { when: "true" }, []);
-    const result = evaluate(whileNode, ctx);
+    const { value } = evaluate(whileNode, ctx);
     expect(counter).toBe(3); // true, true, false → 2 loops
-    expect(result).toBe(vNull());
+    expect(value).toBe(vNull());
   });
 
   it("returns null immediately if condition is falsy on first check", () => {
     const { handlers, calls } = makeTracingHandlers();
     const ctx = makeCompileCtx(emptyEnv(), handlers);
     const whileNode = node(QAST_KIND.WHILE, { when: "false" }, []);
-    const result = evaluate(whileNode, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(whileNode, ctx);
+    expect(value).toBe(vNull());
     expect(calls).toEqual(["false"]);
   });
 
@@ -427,8 +424,8 @@ describe("eval — while", () => {
     const breakNode = node(QAST_KIND.BREAK, {});
     const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
 
-    const result = evaluate(whileNode, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(whileNode, ctx);
+    expect(value).toBe(vNull());
   });
 
   it("return signal propagates out of while loop", () => {
@@ -437,11 +434,11 @@ describe("eval — while", () => {
     const retNode = node(QAST_KIND.RETURN, { code: "42" });
     const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [retNode]);
 
-    const result = evaluate(whileNode, ctx);
-    expect(isSignal(result)).toBe(true);
-    if (isSignal(result)) {
-      expect(result.type).toBe("return");
-      expect(result.value).toBe(42);
+    const { value } = evaluate(whileNode, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      expect(value.value).toBe(42);
     }
   });
 });
@@ -457,10 +454,10 @@ describe("eval — control-flow signals", () => {
     // break must be inside a loop to succeed; wrap in a while
     const breakNode = node(QAST_KIND.BREAK, {});
     const whileNode = node(QAST_KIND.WHILE, { when: "true" }, [breakNode]);
-    const result = evaluate(whileNode, ctx);
+    const { value } = evaluate(whileNode, ctx);
     // break exits the while, which returns null (break is a signal absorbed by the loop)
-    expect(isSignal(result)).toBe(false);
-    expect(result).toBe(vNull());
+    expect(isSignal(value)).toBe(false);
+    expect(value).toBe(vNull());
   });
 
   it("break throws when outside a loop", () => {
@@ -473,9 +470,9 @@ describe("eval — control-flow signals", () => {
     const env = pushFrame(emptyEnv(), "loop");
     const ctx = makeCompileCtx(env, makeNoopHandlers());
     const n = node(QAST_KIND.CONTINUE, {});
-    const result = evaluate(n, ctx);
-    expect(isSignal(result)).toBe(true);
-    if (isSignal(result)) expect(result.type).toBe("continue");
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("continue");
   });
 
   it("continue throws when outside a loop", () => {
@@ -488,28 +485,28 @@ describe("eval — control-flow signals", () => {
     const { handlers } = makeTracingHandlers();
     const ctx = makeCompileCtx(emptyEnv(), handlers);
     const n = node(QAST_KIND.RETURN, { code: `"hello"` });
-    const result = evaluate(n, ctx);
-    expect(isSignal(result)).toBe(true);
-    if (isSignal(result)) {
-      expect(result.type).toBe("return");
-      expect(result.value).toBe("hello");
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      expect(value.value).toBe("hello");
     }
   });
 
   it("end returns an end signal", () => {
     const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.END, {});
-    const result = evaluate(n, ctx);
-    expect(isSignal(result)).toBe(true);
-    if (isSignal(result)) expect(result.type).toBe("end");
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
   });
 
   it("signalValue extracts value from return signal", () => {
     const { handlers } = makeTracingHandlers();
     const ctx = makeCompileCtx(emptyEnv(), handlers);
     const n = node(QAST_KIND.RETURN, { code: "42" });
-    const result = evaluate(n, ctx);
-    expect(signalValue(result)).toBe(42);
+    const { value } = evaluate(n, ctx);
+    expect(signalValue(value)).toBe(42);
   });
 
   it("signalValue returns value as-is for non-signals", () => {
@@ -529,9 +526,9 @@ describe("eval — module", () => {
     const innerCode = node(QAST_KIND.CODE, { text: "1" });
     const mod = node(QAST_KIND.MODULE, { name: "Game" }, [innerCode]);
 
-    const result = evaluate(mod, ctx);
+    const { value } = evaluate(mod, ctx);
     // module returns null (file/module body final value is ignored)
-    expect(result).toBe(vNull());
+    expect(value).toBe(vNull());
     // code inside module was evaluated
     expect((handlers as { calls?: string[] }).calls).toEqual(["1"]);
   });
@@ -557,13 +554,15 @@ describe("eval — alias directive", () => {
   it("returns null", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.ALIAS, { as: "G", from: "Game" });
-    expect(evaluate(n, ctx)).toBe(vNull());
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
   });
 
   it("returns null for alias without required attrs", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.ALIAS, {});
-    expect(evaluate(n, ctx)).toBe(vNull());
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
   });
 });
 
@@ -581,7 +580,8 @@ describe("eval — require directive", () => {
   it("returns null", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node(QAST_KIND.REQUIRE, { module: "Macros" });
-    expect(evaluate(n, ctx)).toBe(vNull());
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
   });
 });
 
@@ -626,9 +626,9 @@ describe("eval — script", () => {
     const textNode = node(QAST_KIND.TEXT, {}, []);
     const script = node(QAST_KIND.SCRIPT, { name: "start" }, [textNode]);
 
-    const result = evaluate(script, ctx);
+    const { value } = evaluate(script, ctx);
     // Script body NOT executed in compile phase
-    expect(result).toBe(vNull());
+    expect(value).toBe(vNull());
     // No text-capability check triggered (script not executed)
     expect((handlers as { calls?: string[] }).calls ?? []).toEqual([]);
   });
@@ -639,8 +639,8 @@ describe("eval — script", () => {
     const textNode = node(QAST_KIND.TEXT, {}, []);
     const script = node(QAST_KIND.SCRIPT, { name: "start" }, [textNode]);
 
-    const result = evaluate(script, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(script, ctx);
+    expect(value).toBe(vNull());
     // Text node was evaluated (no throw = capability allowed)
     expect((handlers as { calls?: string[] }).calls ?? []).toEqual([]);
   });
@@ -658,10 +658,10 @@ describe("eval — file", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [code]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    const result = evaluate(file, ctx);
+    const { value } = evaluate(file, ctx);
     // Per goal.txt §22.3: file body final value is ignored by caller.
     // The pipeline does not use the FILE return value.
-    expect(result).toBe(vNull());
+    expect(value).toBe(vNull());
     // The CODE node was evaluated and handlers.evalCode was called.
     expect((handlers as { calls?: string[] }).calls ?? []).toEqual(["42"]);
   });
@@ -689,12 +689,12 @@ describe("eval — attr declaration", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The attr "version" should be bound in the current frame's values.
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.values.has("version")).toBe(true);
-    expect(frame.values.get("version")).toBe(42);
+    // The attr "version" should be bound in the FILE frame's values.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.has("version")).toBe(true);
+    expect(fileFrame.values.get("version")).toBe(42);
   });
 
   it("evaluates value expression via handlers.evalCode", () => {
@@ -715,11 +715,11 @@ describe("eval — attr declaration", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     expect(capturedCode).toBe('"hello"');
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.values.get("greeting")).toBe("hello");
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.get("greeting")).toBe("hello");
   });
 
   it("uses null when value attribute is absent", () => {
@@ -737,18 +737,18 @@ describe("eval — attr declaration", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     expect(capturedCode).toBe("null");
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.values.get("no_value")).toBe(vNull());
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.get("no_value")).toBe(vNull());
   });
 
   it("returns null", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const attrNode = node(QAST_KIND.ATTR, { name: "x", value: "1" });
-    const result = evaluate(attrNode, ctx);
-    expect(result).toBe(vNull());
+    const { value } = evaluate(attrNode, ctx);
+    expect(value).toBe(vNull());
   });
 
   it("does not throw in compile phase", () => {
@@ -784,12 +784,12 @@ describe("eval — attr declaration", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode, codeNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // The attr "title" is stored in the FILE frame's values.
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.values.has("title")).toBe(true);
-    expect(frame.values.get("title")).toBe("Story Title");
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.has("title")).toBe(true);
+    expect(fileFrame.values.get("title")).toBe("Story Title");
   });
 
   it("is visible to following module (frame-chain lookup)", () => {
@@ -818,11 +818,11 @@ describe("eval — attr declaration", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode, modNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Frames: [FILE-frame (has app_name="MyApp"), MODULE-App-frame]
-    expect(ctx.env.frames.length).toBe(2);
-    const fileFrame = ctx.env.frames[0]!;
+    expect(finalCtx.env.frames.length).toBe(2);
+    const fileFrame = finalCtx.env.frames[0]!;
     expect(fileFrame.values.has("app_name")).toBe(true);
     expect(fileFrame.values.get("app_name")).toBe("MyApp");
   });
@@ -839,12 +839,12 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The alias should be registered in the current frame's modules.
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.modules.has("X")).toBe(true);
-    const entry = frame.modules.get("X")!;
+    // The alias should be registered in the FILE frame's modules.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.modules.has("X")).toBe(true);
+    const entry = fileFrame.modules.get("X")!;
     expect("from" in entry && entry.from).toBe("M");
   });
 
@@ -854,11 +854,11 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fnNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The function should be registered in the current frame's callables.
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.callables.has("greet")).toBe(true);
+    // The function should be registered in the FILE frame's callables.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.callables.has("greet")).toBe(true);
   });
 
   it("macro registered in file top is visible in ctx.env after evaluation", () => {
@@ -867,10 +867,10 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [macroNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.callables.has("transform")).toBe(true);
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.callables.has("transform")).toBe(true);
   });
 
   it("module registered in file top is visible in ctx.env after evaluation", () => {
@@ -879,10 +879,10 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.modules.has("Game")).toBe(true);
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.modules.has("Game")).toBe(true);
   });
 
   it("script registered in file top is visible in ctx.env after evaluation", () => {
@@ -891,10 +891,10 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [scriptNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Scripts are registered in the innermost frame (a SCRIPT frame is pushed).
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    const frame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
     expect(frame.callables.has("start")).toBe(true);
   });
 
@@ -905,12 +905,12 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode, fnNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // Both should be registered in the same frame.
-    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
-    expect(frame.modules.has("A")).toBe(true);
-    expect(frame.callables.has("foo")).toBe(true);
+    // Both should be registered in the FILE frame.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.modules.has("A")).toBe(true);
+    expect(fileFrame.callables.has("foo")).toBe(true);
   });
 
   it("module body items are evaluated sequentially with visibility", () => {
@@ -924,12 +924,12 @@ describe("eval — file top-level sequential visibility", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // The module should have its own frame with both alias and function.
     // Modules get their own frame pushed during evaluation.
-    // We check the module frame (second from end).
-    const moduleFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    // Frame structure: [FILE, MODULE-Utils]
+    const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
     expect(moduleFrame.modules.has("Lib")).toBe(true);
     expect(moduleFrame.callables.has("bar")).toBe(true);
   });
@@ -976,13 +976,13 @@ describe("eval — file-top temp scoping (Task 12)", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [tempX, mod]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // compileEnv should have FILE frame + MODULE-M frame
-    expect(ctx.env.frames.length).toBe(2);
+    expect(finalCtx.env.frames.length).toBe(2);
     // file-top temp is NOT in compileEnv (it's in the discarded COMPILE_BLOCK)
     // getValue would return undefined since the COMPILE_BLOCK was discarded
-    const modFrame = ctx.env.frames[1]!;
+    const modFrame = finalCtx.env.frames[1]!;
     expect(modFrame.values.has("file_temp")).toBe(false);
   });
 
@@ -1033,12 +1033,12 @@ describe("eval — file-top temp scoping (Task 12)", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Module-body temp IS visible inside the module (same compile block scope)
     expect(values).toContain("module_temp");
     // compileEnv should have FILE frame + MODULE-M frame
-    expect(ctx.env.frames.length).toBe(2);
+    expect(finalCtx.env.frames.length).toBe(2);
   });
 
   it("file-top attr IS visible inside module body (FILE frame is not discarded)", () => {
@@ -1056,14 +1056,14 @@ describe("eval — file-top temp scoping (Task 12)", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attr, mod]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Attr is in FILE frame, module is in MODULE frame
-    expect(ctx.env.frames.length).toBe(2);
-    const fileFrame = ctx.env.frames[0]!;
+    expect(finalCtx.env.frames.length).toBe(2);
+    const fileFrame = finalCtx.env.frames[0]!;
     expect(fileFrame.values.has("app_name")).toBe(true);
     // Module is registered
-    const modFrame = ctx.env.frames[1]!;
+    const modFrame = finalCtx.env.frames[1]!;
     expect(modFrame.modules.has("M")).toBe(true);
   });
 });
@@ -1087,14 +1087,14 @@ describe("eval — multiple top-level modules at file top", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Frame stack: [FILE-frame, MODULE-Alpha-frame, MODULE-Beta-frame]
-    expect(ctx.env.frames.length).toBe(3);
+    expect(finalCtx.env.frames.length).toBe(3);
     // Module Alpha is in its own frame (frames[1])
-    expect(ctx.env.frames[1]!.modules.has("Alpha")).toBe(true);
+    expect(finalCtx.env.frames[1]!.modules.has("Alpha")).toBe(true);
     // Module Beta is in its own frame (frames[2], the last frame)
-    const lastFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    const lastFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
     expect(lastFrame.modules.has("Beta")).toBe(true);
   });
 
@@ -1105,12 +1105,12 @@ describe("eval — multiple top-level modules at file top", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Structure: [FILE-frame, MODULE-A-frame, MODULE-B-frame]
-    expect(ctx.env.frames.length).toBe(3);
-    expect(ctx.env.frames[1]!.modules.has("A")).toBe(true);
-    expect(ctx.env.frames[2]!.modules.has("B")).toBe(true);
+    expect(finalCtx.env.frames.length).toBe(3);
+    expect(finalCtx.env.frames[1]!.modules.has("A")).toBe(true);
+    expect(finalCtx.env.frames[2]!.modules.has("B")).toBe(true);
   });
 
   it("three top-level modules all register correctly", () => {
@@ -1121,13 +1121,13 @@ describe("eval — multiple top-level modules at file top", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB, modC]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Frame stack: [FILE, MODULE-First, MODULE-Second, MODULE-Third]
-    expect(ctx.env.frames.length).toBe(4);
-    expect(ctx.env.frames[1]!.modules.has("First")).toBe(true);
-    expect(ctx.env.frames[2]!.modules.has("Second")).toBe(true);
-    expect(ctx.env.frames[3]!.modules.has("Third")).toBe(true);
+    expect(finalCtx.env.frames.length).toBe(4);
+    expect(finalCtx.env.frames[1]!.modules.has("First")).toBe(true);
+    expect(finalCtx.env.frames[2]!.modules.has("Second")).toBe(true);
+    expect(finalCtx.env.frames[3]!.modules.has("Third")).toBe(true);
   });
 
   it("top-level modules with nested items register correctly", () => {
@@ -1140,16 +1140,16 @@ describe("eval — multiple top-level modules at file top", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [modA, modB]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Frames: [FILE, MODULE-Lib, MODULE-App]
-    expect(ctx.env.frames.length).toBe(3);
+    expect(finalCtx.env.frames.length).toBe(3);
     // Lib frame has helper function
-    const libFrame = ctx.env.frames[1]!;
+    const libFrame = finalCtx.env.frames[1]!;
     expect(libFrame.modules.has("Lib")).toBe(true);
     expect(libFrame.callables.has("helper")).toBe(true);
     // App frame has App module
-    const appFrame = ctx.env.frames[2]!;
+    const appFrame = finalCtx.env.frames[2]!;
     expect(appFrame.modules.has("App")).toBe(true);
   });
 
@@ -1160,13 +1160,13 @@ describe("eval — multiple top-level modules at file top", () => {
     const block = node(QAST_KIND.COMPILE_BLOCK, {}, [aliasNode, modNode]);
     const file = node(QAST_KIND.FILE, {}, [block]);
 
-    evaluate(file, ctx);
+    const { ctx: finalCtx } = evaluate(file, ctx);
 
     // Frames: [FILE (has alias L), MODULE-App]
-    expect(ctx.env.frames.length).toBe(2);
-    const rootFrame = ctx.env.frames[0]!;
+    expect(finalCtx.env.frames.length).toBe(2);
+    const rootFrame = finalCtx.env.frames[0]!;
     expect(rootFrame.modules.has("L")).toBe(true);
-    const appFrame = ctx.env.frames[1]!;
+    const appFrame = finalCtx.env.frames[1]!;
     expect(appFrame.modules.has("App")).toBe(true);
   });
 });
@@ -1180,6 +1180,7 @@ describe("eval — unknown node kind", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const n = node("__unknown_node_kind__" as QAst["kind"], {});
     expect(() => evaluate(n, ctx)).not.toThrow();
-    expect(evaluate(n, ctx)).toBe(vNull());
+    const { value } = evaluate(n, ctx);
+    expect(value).toBe(vNull());
   });
 });

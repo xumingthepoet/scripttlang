@@ -70,7 +70,13 @@ const SCRIPT_ITEMS = new Set<string>([
   QAST_KIND.GROUP,
 ]);
 
-/** Node kinds allowed as direct children of a module (goal.txt §9.2). */
+/** Node kinds allowed as direct children of a module (goal.txt §9.2).
+ *
+ * Per goal.txt §9.2, module children include "compile-block nodes" — meaning the
+ * individual compile-block items (temp, code, if, while, for_each, break, continue,
+ * group) as well as the compile_block wrapper itself.  This allows authors to write
+ * compile-block items directly inside a <module> body without wrapping them in an
+ * explicit <compile_block> element. */
 const MODULE_CHILDREN = new Set<string>([
   QAST_KIND.MODULE,
   QAST_KIND.ALIAS,
@@ -83,6 +89,15 @@ const MODULE_CHILDREN = new Set<string>([
   QAST_KIND.MACRO,
   QAST_KIND.SCRIPT,
   QAST_KIND.COMPILE_BLOCK,
+  // compile-block items are valid directly inside module bodies (goal.txt §9.2)
+  QAST_KIND.TEMP,
+  QAST_KIND.CODE,
+  QAST_KIND.IF,
+  QAST_KIND.WHILE,
+  QAST_KIND.FOR_EACH,
+  QAST_KIND.BREAK,
+  QAST_KIND.CONTINUE,
+  QAST_KIND.GROUP,
 ]);
 
 /** Node kinds allowed at file top level (union of §9.1 + §9.2).

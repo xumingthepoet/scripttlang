@@ -433,10 +433,14 @@ export function setCallerContext(env: Env, ref: ModuleRef | null): Env {
  *
  * This is a convenience that:
  *   1. Pushes a MODULE frame
- *   2. Registers the module definition
+ *   2. Registers the module definition in the new MODULE frame
  *   3. Sets currentModule to the new ModuleRef
  *
  * The returned Env is ready for expanding the module body.
+ *
+ * Module definitions are stored in the MODULE frame's namespace (frame.modules),
+ * not in the parent FILE frame.  This means that getModuleEntry() must search
+ * all MODULE frames (not FILE frames) for module definitions.
  */
 export function enterModule(env: Env, moduleRef: ModuleRef): Env {
   const withFrame = pushFrame(env, FRAME_TYPE.MODULE, moduleRef.name);

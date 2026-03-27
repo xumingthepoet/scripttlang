@@ -232,8 +232,8 @@ function runCompileEvaluation(parsedAst: QAst): Env {
     resolveModule: () => undefined,
   });
   const ctx = makeCompileCtx(env, handlers);
-  evaluate(parsedAst, ctx);
-  return ctx.env;
+  const { ctx: finalCtx } = evaluate(parsedAst, ctx);
+  return finalCtx.env;
 }
 
 /** Convert a caught error into a PipelineDiagnostic.

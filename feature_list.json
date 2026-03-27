@@ -169,7 +169,7 @@
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
       "Step 3: Assert that the observed result verifies allow module bodies to mix submodules, directives, attrs, vars, functions, macros, scripts, and compile-block nodes."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "core_model",

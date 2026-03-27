@@ -744,3 +744,133 @@ Key architectural decisions made during this session
 - Added QAST_KIND.ATTR to COMPILE_BLOCK_ITEMS to handle the file's implicit
   compile block wrapper from lowerFile — without this, validation would
   reject any <attr> at file top level.
+
+═══════════════════════════════════════════════════════════════
+Session 13 (2026-03-27) — File-top temp isolation (Task 12)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 12 (index 11): "Prevent file-top temps from leaking into
+  later module bodies or later file-level compile scopes."
+- This was a latent bug: FILE evaluation put ALL file-top children (including
+  temps) into the FILE frame. Modules enter MODULE frames on top of the FILE
+  frame, making file-top temps accidentally visible via the frame chain.
+
+Fix: FILE evaluation now runs in three phases:
+  1. Attrs → evaluated directly in FILE frame (must be visible to modules)
+  2. Compile-time items (temp, code, if, while, for_each, etc.) → wrapped in a
+     COMPILE_BLOCK frame that is discarded after FILE evaluation
+  3. Module-defining items (module, function, macro, script, alias, import,
+     require, use) → evaluated in FILE frame (must persist in compileEnv)
+
+Key insight: discarding the COMPILE_BLOCK frame drops all file-top temps
+while preserving module registrations (modules push MODULE frames that are
+kept above the FILE frame, not inside COMPILE_BLOCK).
+
+Changes:
+- src/eval/index.ts: Added import of enterCompileBlock. FILE evaluation now
+  categorizes children into attr/moduleDefining/compileTime groups, processes
+  in three phases, discards COMPILE_BLOCK frame after Phase 2.
+- src/eval/index.test.ts: Added 4 new tests for file-top temp scoping.
+  Updated FILE evaluation test to expect vNull() (goal.txt §22.3).
+- src/pipeline/pipeline.test.ts: Strengthened temp-leak test with explicit
+  assertions for frame count, frame types, and temp absence.
+- feature_list.json: Marked Task 12 as passing.
+
+Verification recorded in this session
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run test -> 522 tests pass (was 518 before)
+- 2026-03-27: npm run lint -> 0 errors
+- 2026-03-27: npm run format -> all files use Prettier style
+
+Completion status
+- 12/200 tasks passing (tasks 1-12: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations,
+  file-top attr visibility, file-top temp isolation)
+
+Current worktree notes
+- Clean git state after commit 39cbf33
+- No uncommitted changes
+- Next task to implement: Task 13 (index 12): "Allow module bodies to mix
+  submodules, directives, attrs, vars, functions, macros, scripts, and
+  compile block nodes in any order."
+
+Key architectural decisions made during this session
+- Three-phase FILE evaluation: attrs (FILE frame), compile-time items
+  (COMPILE_BLOCK frame, discarded), module-defining items (FILE frame, kept).
+  This cleanly separates the three concerns:
+  (a) attrs visible to modules, (b) temps isolated from modules,
+  (c) module registrations persist in compileEnv.
+- enterCompileBlock is used to create a fresh COMPILE_BLOCK frame for
+  compile-time items, which is discarded after FILE evaluation. This is
+  conceptually clean: the COMPILE_BLOCK represents compile-time-only scope.
+- File-top functions/macros/scripts are evaluated in the FILE frame (not in
+  COMPILE_BLOCK), matching the original behavior and keeping them accessible
+  to modules via the frame chain.
+- FILE evaluation returns vNull() (per goal.txt §22.3: file body final value
+  is ignored by caller). Updated the unit test to reflect this.
+
+═══════════════════════════════════════════════════════════════
+Session 14 (2026-03-27) — Complete Task 13: mixed module bodies
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Completed Task 13 (index 12): "Allow module bodies to mix submodules,
+  directives, attrs, vars, functions, macros, scripts, and compile-block
+  nodes in any order" (goal.txt §9.2).
+- Fixed the { value, ctx } return type work started in the previous session:
+  evaluate() now consistently returns { value, ctx } for proper immutable
+  context propagation. All 62 test failures from the uncommitted changes
+  were resolved.
+- Also fixed module registration: modules are now registered in the FILE frame
+  (for top-level discoverability) AND in their MODULE frame (for scope
+  tracking), by calling registerModule() before enterModule().
+
+Changes made
+- src/eval/index.ts:
+  - Return type changed from Value|EvalSignal to { value, ctx }
+  - All node handlers updated to return { value, ctx }
+  - evalSeq updated to return { value, ctx } with proper context chaining
+  - evalSeq: simplified from mutation-based to immutable context passing
+  - FILE evaluation: phases 1/2/3 now update ctx reference, preserving
+    immutability. Phase 2 frame preservation uses returned finalCtx.
+  - Module evaluator: calls registerModule() BEFORE enterModule() so module
+    is in both FILE frame and MODULE frame
+  - All directive handlers (alias, import, require, use) updated to return
+    { value, ctx } with new env
+- src/pipeline/index.ts:
+  - runCompileEvaluation: captures { ctx: finalCtx } from evaluate() and
+    returns finalCtx.env (was returning stale ctx.env before fix)
+- src/validate/index.ts:
+  - MODULE_CHILDREN expanded to include compile-block items (TEMP, CODE, IF,
+    WHILE, FOR_EACH, BREAK, CONTINUE, GROUP) per goal.txt §9.2
+- src/validate/index.test.ts: updated test names and added compile-block
+  items to module children positive test
+- src/eval/index.test.ts: fully updated all evaluate() call sites to
+  extract .value. Tests that check ctx.env after evaluate() now use
+  finalCtx.env from the returned context.
+- src/pipeline/pipeline.test.ts: added Task 13 tests (mixed module bodies)
+- src/env/index.ts: reverted enterModule change (modules stay in MODULE
+  frame); added registerModuleInParentFrame helper (reverted after use)
+
+Verification recorded in this session
+- 2026-03-27: npm run build -> passed
+- 2026-03-27: npm run lint -> 0 errors
+- 2026-03-27: npm run format -> all files use Prettier style
+- 2026-03-27: npm run test -> 531 tests pass (was 469 before fixes,
+  62 failing after uncommitted changes, now 531 passing)
+
+Completion status
+- 13/200 tasks passing (tasks 1-13: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model,
+  phase-aware EvalCtx, QAST structural validation, artifact pipeline,
+  file top-level compile block execution, multiple top-level module
+  declarations, file-top attr visibility, file-top temp isolation,
+  mixed module bodies)
+
+Current worktree notes
+- All uncommitted changes from previous session have been fixed and verified
+- Next task to implement: Task 14 (index 13): "QAST structural validation
+  rejects runtime-only nodes at file top level"

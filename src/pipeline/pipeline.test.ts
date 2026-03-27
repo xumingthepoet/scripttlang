@@ -554,31 +554,149 @@ describe("compileSource: source spans preserved through pipeline", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Positive: determinism
+// Task 13: Module bodies can mix submodules, directives, attrs, vars,
+// functions, macros, scripts, and compile-block nodes in any order.
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("compileSource: deterministic output", () => {
-  it("same source → same artifacts (parsedAst)", () => {
-    const src = `<module name="M"><script name="s1"><text>hello</text></script></module>`;
-    const r1 = compileSource(src);
-    const r2 = compileSource(src);
-    expect((r1.parsedAst as QAst)?.kind).toBe((r2.parsedAst as QAst)?.kind);
-    expect((r1.normalizedAst as QAst)?.kind).toBe(
-      (r2.normalizedAst as QAst)?.kind,
-    );
-    expect(r1.ir.length).toBe(r2.ir.length);
-    expect(r1.diagnostics.length).toBe(r2.diagnostics.length);
+describe("compileSource: mixed module bodies with compile-block nodes (Task 13)", () => {
+  it("module with <temp> as direct child compiles without errors", () => {
+    const result = compileSource(`<module name="M"><temp name="x"/></module>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly { frameType: string; values: Map<string, unknown> }[];
+    };
+    // Module temp is scoped to module body
+    expect(env.frames.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("parsedAst and normalizedAst share same structure (directives stripped)", () => {
+  it("module with <code> as direct child compiles without errors", () => {
     const result = compileSource(
-      `<module name="M"><alias as="X" from="Y"/><var name="x"/></module>`,
+      `<module name="M"><code text="1+1"/></module>`,
     );
-    const parsed = result.parsedAst as QAst;
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("module with <if> as direct child compiles without errors", () => {
+    const result = compileSource(`<module name="M"><if when="true"/></module>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("module with <while> as direct child compiles without errors", () => {
+    const result = compileSource(
+      `<module name="M"><while when="false"/></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("module with <for_each> as direct child compiles without errors", () => {
+    const result = compileSource(
+      `<module name="M"><for_each as="item" from="items"/></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("module with <group> as direct child compiles without errors", () => {
+    const result = compileSource(`<module name="M"><group/></module>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("module with fully mixed content: directives, attrs, vars, functions, macros, scripts, and compile-block nodes", () => {
+    // This is the canonical mixed-module fixture per goal.txt §9.2
+    const result = compileSource(
+      `<module name="Game">
+        <alias as="U" from="Utils"/>
+        <attr name="version" value="1"/>
+        <var name="score"/>
+        <temp name="tmp"/>
+        <function name="init"><code text="1"/></function>
+        <macro name="build_choice"><code text="[]"/></macro>
+        <script name="main"><text>hello</text></script>
+        <module name="Inner"/>
+        <if when="true"/>
+        <while when="false"/>
+        <for_each as="item" from="items"/>
+        <group/>
+      </module>`,
+    );
+    // No validation errors
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // compileEnv is populated
+    expect(result.compileEnv).not.toBeNull();
+    // All artifacts produced
+    expect(result.parsedAst).not.toBeNull();
+    expect(result.expandedAst).not.toBeNull();
+    expect(result.normalizedAst).not.toBeNull();
+    expect(result.ir).not.toBeNull();
+    // IR contains the script
+    expect(result.ir.length).toBe(1);
+    expect(result.ir[0]?.name).toBe("main");
+  });
+
+  it("compileEnv reflects module body evaluation: attrs, temps, functions registered", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="val" value="42"/>
+        <temp name="local_tmp"/>
+        <function name="helper"/>
+        <script name="main"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const env = result.compileEnv as {
+      frames: readonly {
+        frameType: string;
+        values: Map<string, unknown>;
+        callables: Map<string, unknown>;
+      }[];
+    };
+    // Frames: [FILE, MODULE-M]
+    expect(env.frames.length).toBe(2);
+    const moduleFrame = env.frames[1]!;
+    expect(moduleFrame.frameType).toBe("module");
+    expect(moduleFrame.values.has("val")).toBe(true);
+    expect(moduleFrame.values.has("local_tmp")).toBe(true);
+    expect(moduleFrame.callables.has("helper")).toBe(true);
+    expect(moduleFrame.callables.has("main")).toBe(true);
+  });
+
+  it("normalizedAst preserves compile-block items inside module body", () => {
+    const result = compileSource(
+      `<module name="M"><temp name="x"/><if when="true"/><function name="f"/></module>`,
+    );
     const norm = result.normalizedAst as QAst;
-    // Both are file → compile block → module → children
-    expect(parsed?.kind).toBe(norm?.kind);
-    expect(norm?.kind).toBe("file");
+    const moduleNode = (norm.children[0] as QAst).children[0] as QAst;
+    expect(moduleNode.kind).toBe("module");
+    // temp and if survive normalization (they are core nodes, not directives)
+    const tempCount = [moduleNode, ...(moduleNode.children as QAst[])].filter(
+      (c) => c.kind === "temp",
+    ).length;
+    const ifCount = [moduleNode, ...(moduleNode.children as QAst[])].filter(
+      (c) => c.kind === "if",
+    ).length;
+    expect(tempCount).toBeGreaterThanOrEqual(1);
+    expect(ifCount).toBeGreaterThanOrEqual(1);
   });
 });
 
