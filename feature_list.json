@@ -915,7 +915,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies ignore the final value of file and module compile blocks while still applying their side effects."
     ],
-    "passes": true
+    "passes": false
   },
   {
     "category": "evaluator",
@@ -1009,7 +1009,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies execute function calls as Value-level computations that can be used from code, macros, and runtime expressions."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

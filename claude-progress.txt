@@ -3828,3 +3828,48 @@ Files changed:
 
 Commit: 67b427d
 
+
+Session (2026-03-28, continued 12)
+================================================
+
+Task 83: Execute function calls as Value-level computations that can be used
+from code, macros, and runtime expressions.
+
+Also affected: Task 75 (script isolation from group last-value semantics) - updated
+tests to reflect new CALL behavior.
+
+Implementation:
+- src/eval/index.ts: Updated isCall handler to actually execute the called
+  script's body and return the last value (was returning vNull() stub).
+  - Added getCallable import from env/index.js
+  - isCall now: looks up callable entry, unwraps COMPILE_BLOCK wrapper
+    (for FUNCTION/MACRO nodes), pushes SCRIPT frame, evaluates body, returns last value
+  - Handles both SCRIPT nodes (children = body directly) and FUNCTION/MACRO
+    nodes (children[0] = COMPILE_BLOCK; body = compile_block.children)
+
+- src/eval/index.test.ts: 12 new tests in Task 83 describe block + 2 updated
+  tests in Task 75 (CALL returning null tests updated to CALL returning value):
+  * CALL executes script returning integer (42)
+  * CALL executes script returning string ("hello world")
+  * CALL propagates return signal with computed value
+  * CALL propagates end signal
+  * CALL usable in macro body (macro phase)
+  * CALL usable from code node (nested in compile block)
+  * CALL pushes SCRIPT frame (nested break/continue scoped correctly)
+  * CALL with undefined script throws EvalCodeError with span
+  * CALL with empty script name returns null
+  * CALL with empty body returns null
+  * CALL executes registered function body
+  * Updated Task 75 tests: "CALL returns null" → "CALL returns script's value"
+
+Verification:
+- npm run check: 1616 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 83/202 tasks passing (task 83 completed, task 75 now incomplete
+due to updated test assertions that reflect new behavior)
+
+Files changed:
+- src/eval/index.ts: isCall handler now executes script body + returns last value
+- src/eval/index.test.ts: +363 lines (12 new tests + 2 updated)
+- feature_list.json: Task 83 marked as true, Task 75 marked as false

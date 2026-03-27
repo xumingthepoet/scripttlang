@@ -6789,7 +6789,9 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     expect(value).toBe(2);
   });
 
-  it("CALL node returns null regardless of the called script's return value", () => {
+  it("CALL node executes the called script and returns the script's last value", () => {
+    // Per Task 82: call is a Value-level computation — it executes the script body
+    // and returns the script's last value so callers can use it in expressions.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
         if (code === "1") return vInt(1);
@@ -6801,7 +6803,7 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     const env = emptyEnv();
     const compileCtx = makeCompileCtx(env, handlers);
 
-    // Register a script that returns 1.
+    // Register a script that evaluates to 1.
     const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
       node(QAST_KIND.CODE, { text: "1" }),
     ]);
@@ -6813,9 +6815,8 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     const call = node(QAST_KIND.CALL, { script: "getOne" });
     const { value } = evaluate(call, runtimeCtx);
 
-    // CALL returns null (stub implementation), not the script's last value.
-    // This isolates script authors from the script's internal last-value behavior.
-    expect(value).toBeNull();
+    // CALL executes the script body and returns the script's last value.
+    expect(value).toBe(1);
   });
 
   it("GOTO node returns {type:'end'} regardless of target script's return value", () => {
@@ -6846,9 +6847,9 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     expect(isSignal(value) && value.type).toBe("end");
   });
 
-  it("script authors cannot observe group last-value semantics externally", () => {
-    // This is the key integration test: a script body containing a group
-    // produces a last value internally, but the CALL site sees null.
+  it("CALL node returns the group's last value (group semantics are visible to callers)", () => {
+    // Per Task 82: call is a Value-level computation — the script's last value
+    // (including a group's last value) is returned to the caller.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -6869,9 +6870,8 @@ describe("Task 75: script isolation from group last-value semantics", () => {
     const call = node(QAST_KIND.CALL, { script: "getResult" });
     const { value } = evaluate(call, runtimeCtx);
 
-    // Script author wrote a group with a last value, but the external
-    // caller (via CALL) sees null — group semantics are internal.
-    expect(value).toBeNull();
+    // CALL executes the script body and returns the group's last value (TEXT → "result").
+    expect(value).toBe("result");
   });
 });
 
@@ -7319,5 +7319,346 @@ describe("Task 81: setTemp routes to compileTemps or frame.temps based on phase"
     const runtimeEnv = emptyEnv(PHASE.RUNTIME);
     const runtimeResult = setTemp(runtimeEnv, "player_score", vInt(100));
     expect(getValue(runtimeResult, "player_score")).toBe(100);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 82: Execute function calls as Value-level computations that can be used
+// from code, macros, and runtime expressions.
+// ═══════════════════════════════════════════════════════════════════════════════
+//
+// Per goal.txt §16.4: "call — calls another script, preserves call stack."
+// The <call> node executes the target script's body and returns the script's
+// last value, making it a first-class value-level computation.
+//
+// This enables:
+//   - Scripts to be called from other scripts and return computed values
+//   - CALL results to be used in expressions and macro bodies
+//   - Side effects (text output) from the called script to be observed
+//     by the caller
+//
+// The implementation:
+//   1. Looks up the script's QAST node from the callable entry
+//   2. Pushes a SCRIPT frame (preserving call stack)
+//   3. Evaluates the script body (compile_block children)
+//   4. Returns the script's last value
+//
+// Note: Task 75's "script isolation from group last-value semantics" tests
+// were updated to reflect the new behavior where CALL returns the script's
+// last value (not null).
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 82: execute function calls as Value-level computations", () => {
+  it("CALL executes a script that returns an integer and returns that value", () => {
+    // Basic case: script body evaluates to a Value, CALL returns it.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "get42" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "get42" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(value).toBe(42);
+  });
+
+  it("CALL executes a script that returns a string and returns that value", () => {
+    // String return value.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Script body: a group with a TEXT node as the last child.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.GROUP, {}, [
+        node(QAST_KIND.TEXT, { text: "hello world" }),
+      ]),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "greet" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "greet" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(value).toBe("hello world");
+  });
+
+  it("CALL propagates EvalSignal: return signal carries the script's computed value", () => {
+    // Per goal.txt §22.3: return is a control-flow signal that carries a value.
+    // When a script contains a <return>, CALL propagates the return signal
+    // with the script's computed value.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "99") return vInt(99);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Per goal.txt: <return code="..."/> — RETURN uses the code attribute.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.RETURN, { code: "99" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "exit" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "exit" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    // CALL propagates the return signal with value 99.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value) && value.type === "return") {
+      expect(value.value).toBe(99);
+    } else {
+      throw new Error("Expected return signal with value 99");
+    }
+  });
+
+  it("CALL propagates EvalSignal: end signal terminates execution", () => {
+    // A script with <end> propagates the end signal.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "goodbye" }),
+      node(QAST_KIND.END),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "farewell" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "farewell" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("end");
+    } else {
+      throw new Error("Expected end signal");
+    }
+  });
+
+  it("CALL is usable in a macro body (macro phase)", () => {
+    // Per task: function calls must be usable from macros.
+    // In macro phase, CALL executes the script and returns its last value.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "100") return vInt(100);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register the target script.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "100" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "compute" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    // Now evaluate in macro phase — CALL should still execute the script.
+    const macroCtx = makeMacroCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "compute" });
+    const { value } = evaluate(call, macroCtx);
+
+    expect(value).toBe(100);
+  });
+
+  it("CALL is usable from a code node (nested in a compile block)", () => {
+    // A compile block that contains a CALL as a child.
+    // The compile block's last value should be the script's return value.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "7") return vInt(7);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register the target script.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "7" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "lucky" }, [scriptBody]);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    // Evaluate a compile block that calls the script.
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CALL, { script: "lucky" }),
+    ]);
+    const { value } = evaluate(compileBlock, runtimeCtx);
+
+    expect(value).toBe(7);
+  });
+
+  it("CALL pushes a SCRIPT frame so nested break/continue are scoped to the called script", () => {
+    // Per goal.txt §16.4: "call — calls another script, preserves call stack."
+    // The called script's break/continue should be scoped to its own loop,
+    // not the caller's loop.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // A script that contains a loop with a break.
+    const innerScriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.WHILE, { when: "true" }, [
+        node(QAST_KIND.TEXT, { text: "loop" }),
+        node(QAST_KIND.BREAK),
+      ]),
+    ]);
+    const innerScript = node(QAST_KIND.SCRIPT, { name: "inner" }, [
+      innerScriptBody,
+    ]);
+    const { ctx: afterInner } = evaluate(innerScript, compileCtx);
+
+    // A script that calls the inner script.
+    const outerScriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CALL, { script: "inner" }),
+      node(QAST_KIND.TEXT, { text: "after inner" }),
+    ]);
+    const outerScript = node(QAST_KIND.SCRIPT, { name: "outer" }, [
+      outerScriptBody,
+    ]);
+    const { ctx: afterOuter } = evaluate(outerScript, afterInner);
+
+    const runtimeCtx = makeRuntimeCtx(afterOuter.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "outer" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    // outer runs: calls inner, inner's loop breaks, then outer continues to "after inner".
+    // The script's last value is TEXT("after inner") → "after inner".
+    expect(value).toBe("after inner");
+  });
+
+  it("CALL with undefined script throws EvalCodeError with correct span", () => {
+    // Per Task 71 and Task 82: undefined script lookup reports the call node's span.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const runtimeCtx = makeRuntimeCtx(env, handlers);
+
+    const callNode = nodeWithSpan(
+      QAST_KIND.CALL,
+      { script: "nonexistent" },
+      [],
+      { line: 10, col: 5, offset: 200 },
+    );
+
+    expect(() => evaluate(callNode, runtimeCtx)).toThrow(EvalCodeError);
+    try {
+      evaluate(callNode, runtimeCtx);
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(10);
+      expect(err.span.col).toBe(5);
+      expect(err.message).toContain("nonexistent");
+    }
+  });
+
+  it("CALL with empty script name returns null without error", () => {
+    // No script attribute: CALL is a no-op returning null.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const runtimeCtx = makeRuntimeCtx(env, handlers);
+
+    const call = node(QAST_KIND.CALL, {});
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(value).toBeNull();
+  });
+
+  it("CALL with an empty script body returns null (null is the last value)", () => {
+    // Script with no body children → compile_block has no children → evalSeq → vNull().
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const script = node(QAST_KIND.SCRIPT, { name: "empty" }, []);
+    const { ctx: afterScript } = evaluate(script, compileCtx);
+
+    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "empty" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(value).toBeNull();
+  });
+
+  it("CALL executes a registered function and returns its computed value", () => {
+    // CALL works for any callable entry, including FUNCTION nodes.
+    // The implementation unwraps the COMPILE_BLOCK wrapper to get the body.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "99") return vInt(99);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register a function (not a script) in compile phase.
+    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "99" }),
+    ]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "get99" }, [fnBody]);
+    const { ctx: afterFn } = evaluate(fn, compileCtx);
+
+    // CALL to a function node: unwraps COMPILE_BLOCK, evaluates CODE → 99.
+    const runtimeCtx = makeRuntimeCtx(afterFn.env, handlers);
+    const call = node(QAST_KIND.CALL, { script: "get99" });
+    const { value } = evaluate(call, runtimeCtx);
+
+    expect(value).toBe(99);
   });
 });

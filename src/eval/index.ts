@@ -75,6 +75,7 @@ import {
   isValueBound,
   isModuleBound,
   isCallableBound,
+  getCallable,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -834,7 +835,31 @@ export function evaluate(
         { line, col, offset },
       );
     }
-    return { value: vNull(), ctx };
+
+    // Look up the callable entry to retrieve the script's QAST node.
+    const entry = getCallable(ctx.env, script);
+    if (!entry) return { value: vNull(), ctx };
+    const scriptNode = entry.node;
+
+    // Determine the body to evaluate:
+    //   - SCRIPT node: children are the body directly
+    //   - FUNCTION/MACRO node: first child is a COMPILE_BLOCK; use its children
+    const bodyChildren =
+      scriptNode.children.length > 0 &&
+      scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+        ? (scriptNode.children[0] as QAst).children
+        : scriptNode.children;
+
+    // Push a SCRIPT frame for the call, then evaluate the script body.
+    // Per goal.txt: call preserves the call stack; script body executes and
+    // returns its last value as a Value-level computation.
+    const callEnv = enterScript(ctx.env, script);
+    const callCtx = { ...ctx, env: callEnv };
+    const { value: callResult, ctx: callResultCtx } = evalSeq(
+      bodyChildren,
+      callCtx,
+    );
+    return { value: callResult, ctx: callResultCtx };
   }
 
   // ── goto (runtime only) ──────────────────────────────────────────────────
