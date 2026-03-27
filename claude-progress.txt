@@ -2165,3 +2165,118 @@ Key architectural decisions
   the file's __meta.
 
 ═══════════════════════════════════════════════════════════════════════════════
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 39 (2026-03-27) — Task 38: represent var declarations as module-scoped runtime globals
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 38 (index 38): "Represent var declarations as module-scoped
+  runtime globals in canonical AST."
+- Fixed 4 bugs discovered during implementation:
+  1. qast/lower.ts: Added "var" to FILE_TOP_ALLOWED so var can appear at file
+     top level (matching goal.txt §11.3 and §9).
+  2. eval/index.ts FILE case: var was categorized as compileTimeItems → evaluated
+     in discarded COMPILE_BLOCK frame → binding lost. Fixed by adding Phase 1b:
+     var declarations evaluated directly in FILE frame (same as attr). This is
+     the correct behavior since var is a module-level runtime global that must
+     persist.
+  3. eval/index.ts var handler: was returning { value: vNull(), ctx } without
+     calling setValue(). Fixed to register the binding.
+  4. ir/lower.ts: ScriptUnit.varNames was always [] for all scripts. Fixed by
+     adding collectVarNames() which traverses the entire QAST tree (skipping
+     script bodies) and passes varNames to each ScriptUnit.
+
+Changes made:
+- src/qast/lower.ts: var in FILE_TOP_ALLOWED
+- src/eval/index.ts: Phase 1b for var + setValue in var handler
+- src/ir/lower.ts: collectVarNames + collectVarNamesImpl + lowerScript varNames
+- src/eval/index.test.ts: 6 new tests for var eval behavior
+- src/ir/ir.test.ts: 6 new tests for var in ScriptUnit.varNames
+- src/normalize/index.test.ts: 2 new tests for var normalization preservation
+- feature_list.json: task 38 marked as passing
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (958 tests, 0 lint errors, 0 format errors)
+- Task 38 marked as passing in feature_list.json
+
+Completion status
+- 39/200 tasks passing (task 38 now passing)
+
+Current worktree notes
+- Commit 7f0a54f: Implement Task 38: represent var declarations as module-scoped runtime globals
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 39 (index 39) — see feature_list.json
+
+Key architectural decisions
+- var is treated like attr in the FILE case: both are evaluated in the FILE
+  frame (Phase 1) so their bindings persist after the COMPILE_BLOCK discard step.
+  This is correct because attr is module-level and var is also module-level.
+- collectVarNames skips script bodies: var declarations only appear at
+  file/module level per goal.txt §9.2, never inside scripts.
+- All scripts in a file share the same varNames list (module-level globals
+  are shared across all scripts in the same module/file).
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 40 (2026-03-27) — Task 39: stable QAST JSON serializer
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 39 (index 39): "Provide a stable QAST JSON serializer
+  suitable for golden tests, macro inspection, and REPL views."
+- Built src/qast/serialize.ts: serializeQast() and serializeValue() functions.
+  Key design decisions:
+  * Map attrs → sorted plain objects (stable/deterministic output)
+  * VAst = QAst (type alias): cannot use isAst() type guard (checks v.ast?.kind
+    which throws on raw QAst). Used structural check instead: "kind" in value.
+  * SourceSpan uses nested { offsets, start, end } structure; serializer flattens
+    to flat JsonMeta.span with { offset, endOffset, line, col, endLine, endCol }.
+  * VMap serialized as entries array [{key, value}, ...] to match actual constructor.
+  * VFunctionRef/VScriptRef use { __type, module, name } to match actual shapes.
+- Built src/qast/serialize.test.ts: 60 tests covering all QAST node kinds,
+  meta/span shape, stability, JSON round-trip, all Value variants, edge cases.
+
+Changes made:
+- src/qast/serialize.ts: new file (QAST + Value serializer)
+- src/qast/serialize.test.ts: new file (60 tests)
+- feature_list.json: task 39 marked as passing
+
+Bugs fixed during implementation:
+- VAst = QAst type alias: isAst() checks v.ast?.kind which fails on raw QAst.
+  Fixed by using structural check "kind" in value before tagged-type checks.
+- SourceSpan structure: nested { offsets, start, end } vs flat { line, col }.
+  Fixed serializeMeta to use correct nested field paths.
+- VMap constructor: takes entries as tuples [[k,v], ...], not separate keys[]/values[].
+  Fixed tests to use correct tuple format.
+- VFunctionRef(module, name) vs (qualifiedName): fixed both constructor calls and
+  expected output shape.
+- Many test sources used <script>/<function>/<macro> at file top level (not allowed).
+  Fixed by wrapping in <module name="G">.
+- fref/script_ref are not real XML tags (not in TAG_TO_QAST). Constructed QAST
+  nodes directly via makeQFRef/makeQScriptRef instead.
+- span.col is 0-indexed: fixed test assertion from toBeGreaterThan(0) to
+  toBeGreaterThanOrEqual(0).
+- Duplicate export serializeValue: accidental second declaration removed.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1018 tests, 0 lint errors, 0 format errors)
+- Task 39 marked as passing in feature_list.json
+
+Completion status
+- 40/200 tasks passing (task 39 now passing)
+
+Current worktree notes
+- Commit 3b48b97: Implement Task 39: stable QAST JSON serializer for golden tests and REPL
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 40 (index 40) — see feature_list.json
+
+Key architectural decisions
+- VAst is a type alias (not a wrapper object), so detect by structural
+  property "kind" in value rather than a type tag.
+- VMap uses entries array format (not parallel keys/values) to match the
+  actual vMap() constructor signature.
+- SourceSpan serialization uses flat field layout for simplicity and stability,
+  mapping nested { offsets: {start,end}, start: {line,col}, end: {line,col} }
+  to flat { offset, endOffset, line, col, endLine, endCol }.
