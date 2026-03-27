@@ -29,7 +29,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { QAST_KIND } from "../qast/types.js";
+import { QAST_KIND, isFRef, isScriptRef } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { emptyEnv, pushFrame, setValue } from "../env/index.js";
 import {
@@ -1256,6 +1256,62 @@ describe("eval — quote", () => {
     expect(ast.children[0]!.attrs.get("text") as string).toBe("42");
   });
 
+  // Task 29/30: unquote of function_ref → QFRef (dedicated form, not QCODE)
+  it("unquote of function_ref produces QFRef (dedicated function reference form)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "fn_ref") return vFunctionRef("Game", "greet");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "fn_ref" });
+    const q = node(QAST_KIND.QUOTE, {}, [unq]);
+    const { value } = evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    expect(ast.children.length).toBe(1);
+    // QFRef is a dedicated form — not a QCODE node
+    const frefChild = ast.children[0]!;
+    expect(frefChild.kind).toBe(QAST_KIND.FREF);
+    expect(isFRef(frefChild)).toBe(true);
+    expect(frefChild.kind).not.toBe(QAST_KIND.CODE);
+    // Name is module-qualified
+    const frefAttrs = frefChild.attrs as ReadonlyMap<string, unknown>;
+    expect(frefAttrs.get("name")).toBe("Game.greet");
+  });
+
+  // Task 29/30: unquote of script_ref → QScriptRef (dedicated form, not QCODE)
+  it("unquote of script_ref produces QScriptRef (dedicated script reference form)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "scr_ref") return vScriptRef("Narrative", "scene1");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "scr_ref" });
+    const q = node(QAST_KIND.QUOTE, {}, [unq]);
+    const { value } = evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    expect(ast.children.length).toBe(1);
+    // QScriptRef is a dedicated form — not a QCODE node
+    const scriptRefChild = ast.children[0]!;
+    expect(scriptRefChild.kind).toBe(QAST_KIND.SCRIPT_REF);
+    expect(isScriptRef(scriptRefChild)).toBe(true);
+    expect(scriptRefChild.kind).not.toBe(QAST_KIND.CODE);
+    // Name is module-qualified
+    const scriptRefAttrs = scriptRefChild.attrs as ReadonlyMap<string, unknown>;
+    expect(scriptRefAttrs.get("name")).toBe("Narrative.scene1");
+  });
+
   it("quote preserves quoted node kinds and attributes", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const textNode = node(QAST_KIND.TEXT, { tag: "greeting" }, []);
@@ -1584,19 +1640,93 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
   });
 
   // ── function_ref ──────────────────────────────────────────────────────────
-  it("escapes a function_ref to QCODE with #module.name syntax", () => {
+  // Per goal.txt §11.6 and Task 30: function references use dedicated QFRef AST form.
+  // This distinguishes literal function references (inert data) from executable code,
+  // so quoted code is never auto-run.
+  it("escapes a function_ref to QFRef with kind='fref' and name attr", () => {
     const result = escapeToAst(vFunctionRef("Game", "greet"), ESCAPE_META, 0);
     expect(result).toHaveLength(1);
-    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    expect(escapeText(result[0])).toBe("#Game.greet");
+    expect(result[0]!.kind).toBe(QAST_KIND.FREF);
+    expect(isFRef(result[0]!)).toBe(true);
+    const frefNode = result[0]!;
+    const frefAttrs = frefNode.attrs as ReadonlyMap<string, unknown>;
+    expect(frefAttrs.get("name")).toBe("Game.greet");
+  });
+
+  it("QFRef is not a QCODE node — it is a dedicated function reference form", () => {
+    const result = escapeToAst(vFunctionRef("Utils", "helper"), ESCAPE_META, 0);
+    expect(result[0]!.kind).not.toBe(QAST_KIND.CODE);
+    expect(isFRef(result[0]!)).toBe(true);
+  });
+
+  it("QFRef carries compiler origin", () => {
+    const result = escapeToAst(vFunctionRef("M", "f"), ESCAPE_META, 0);
+    expect(result[0]!.meta.origin).toEqual(
+      expect.objectContaining({ _tag: "compiler", reason: "escape" }),
+    );
+  });
+
+  it("QFRef preserves source span", () => {
+    const result = escapeToAst(vFunctionRef("M", "f"), ESCAPE_META, 0);
+    expect(result[0]!.meta.span.start.line).toBe(1);
+    expect(result[0]!.meta.span.start.col).toBe(1);
+  });
+
+  it("QFRef has empty children", () => {
+    const result = escapeToAst(vFunctionRef("M", "f"), ESCAPE_META, 0);
+    expect(result[0]!.children).toHaveLength(0);
+  });
+
+  it("QFRef assigns correct ID", () => {
+    const result = escapeToAst(vFunctionRef("M", "f"), ESCAPE_META, 5);
+    expect(result[0]!.id).toBe(5);
   });
 
   // ── script_ref ──────────────────────────────────────────────────────────
-  it("escapes a script_ref to QCODE with @module.name syntax", () => {
+  // Per goal.txt §11.6 and Task 30: script references use dedicated QScriptRef AST form.
+  // This distinguishes literal script references (inert data) from executable code,
+  // so quoted code is never auto-run.
+  it("escapes a script_ref to QScriptRef with kind='script_ref' and name attr", () => {
     const result = escapeToAst(vScriptRef("Game", "start"), ESCAPE_META, 0);
     expect(result).toHaveLength(1);
-    expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    expect(escapeText(result[0])).toBe("@Game.start");
+    expect(result[0]!.kind).toBe(QAST_KIND.SCRIPT_REF);
+    expect(isScriptRef(result[0]!)).toBe(true);
+    const scriptRefNode = result[0]!;
+    const scriptRefAttrs = scriptRefNode.attrs as ReadonlyMap<string, unknown>;
+    expect(scriptRefAttrs.get("name")).toBe("Game.start");
+  });
+
+  it("QScriptRef is not a QCODE node — it is a dedicated script reference form", () => {
+    const result = escapeToAst(
+      vScriptRef("Narrative", "scene1"),
+      ESCAPE_META,
+      0,
+    );
+    expect(result[0]!.kind).not.toBe(QAST_KIND.CODE);
+    expect(isScriptRef(result[0]!)).toBe(true);
+  });
+
+  it("QScriptRef carries compiler origin", () => {
+    const result = escapeToAst(vScriptRef("M", "s"), ESCAPE_META, 0);
+    expect(result[0]!.meta.origin).toEqual(
+      expect.objectContaining({ _tag: "compiler", reason: "escape" }),
+    );
+  });
+
+  it("QScriptRef preserves source span", () => {
+    const result = escapeToAst(vScriptRef("M", "s"), ESCAPE_META, 0);
+    expect(result[0]!.meta.span.start.line).toBe(1);
+    expect(result[0]!.meta.span.start.col).toBe(1);
+  });
+
+  it("QScriptRef has empty children", () => {
+    const result = escapeToAst(vScriptRef("M", "s"), ESCAPE_META, 0);
+    expect(result[0]!.children).toHaveLength(0);
+  });
+
+  it("QScriptRef assigns correct ID", () => {
+    const result = escapeToAst(vScriptRef("M", "s"), ESCAPE_META, 7);
+    expect(result[0]!.id).toBe(7);
   });
 
   // ── VAst (QAST node) ────────────────────────────────────────────────────

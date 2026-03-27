@@ -121,6 +121,74 @@ export function makeQMeta(
   return origin ? Object.freeze({ span, origin }) : Object.freeze({ span });
 }
 
+/**
+ * Construct a QFRef (function reference) node.
+ *
+ * Per goal.txt §11.6 and Task 30: function references are dedicated AST forms
+ * so they are clearly inert data in quoted contexts, never executable code.
+ *
+ * @param id     Node ID (from the ID allocator)
+ * @param name   Module-qualified function name (e.g. "Game.foo")
+ * @param span   Source span
+ * @param sourceFile  Optional source file path
+ * @param origin Optional expansion origin
+ */
+export function makeQFRef(
+  id: NodeId,
+  name: string,
+  span: SourceSpan,
+  sourceFile?: string,
+  origin?: ExpansionOrigin,
+): QFRef {
+  const attrs: Record<Symbol, AttrValue> = { name };
+  return Object.freeze({
+    id,
+    kind: QAST_KIND.FREF,
+    head: QAST_KIND.FREF,
+    attrs: Object.freeze(
+      Object.freeze(new Map(Object.entries(attrs) as [Symbol, AttrValue][])),
+    ) as ReadonlyMap<Symbol, AttrValue> & {
+      get(k: "name"): string | undefined;
+    },
+    children: Object.freeze([]) as readonly QAst[],
+    meta: makeQMeta(span, sourceFile, origin),
+  }) as QFRef;
+}
+
+/**
+ * Construct a QScriptRef (script reference) node.
+ *
+ * Per goal.txt §11.6 and Task 30: script references are dedicated AST forms
+ * so they are clearly inert data in quoted contexts, never executable code.
+ *
+ * @param id     Node ID (from the ID allocator)
+ * @param name   Module-qualified script name (e.g. "Game.enter")
+ * @param span   Source span
+ * @param sourceFile  Optional source file path
+ * @param origin Optional expansion origin
+ */
+export function makeQScriptRef(
+  id: NodeId,
+  name: string,
+  span: SourceSpan,
+  sourceFile?: string,
+  origin?: ExpansionOrigin,
+): QScriptRef {
+  const attrs: Record<Symbol, AttrValue> = { name };
+  return Object.freeze({
+    id,
+    kind: QAST_KIND.SCRIPT_REF,
+    head: QAST_KIND.SCRIPT_REF,
+    attrs: Object.freeze(
+      Object.freeze(new Map(Object.entries(attrs) as [Symbol, AttrValue][])),
+    ) as ReadonlyMap<Symbol, AttrValue> & {
+      get(k: "name"): string | undefined;
+    },
+    children: Object.freeze([]) as readonly QAst[],
+    meta: makeQMeta(span, sourceFile, origin),
+  }) as QScriptRef;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Attribute values
 // ─────────────────────────────────────────────────────────────────────────────
@@ -192,6 +260,11 @@ export const QAST_KIND = {
   // Quote / unquote (macro system)
   QUOTE: "quote",
   UNQUOTE: "unquote",
+
+  // Function and script references — dedicated AST forms per Task 30
+  // These distinguish literal references from executable code nodes.
+  FREF: "fref",
+  SCRIPT_REF: "script_ref",
 } as const;
 
 export type QAstKind = (typeof QAST_KIND)[keyof typeof QAST_KIND];
@@ -457,6 +530,46 @@ export interface QUnquote extends QAstBase {
   };
 }
 
+/**
+ * A literal function reference node — represents `#module.function_name` as data.
+ *
+ * Per goal.txt §11.6 and Task 30: function references must be preserved as
+ * dedicated AST forms so that:
+ *   - Quoted function references are clearly inert data, never auto-run
+ *   - The Value layer (VFunctionRef) and AST layer (QFRef) are aligned
+ *
+ * A QFRef node carries the module-qualified name as a `name` attribute.
+ * It is NOT executable code — it is a literal reference that the evaluator
+ * treats as data (unlike QCode which is Rhai code text evaluated by evalCode).
+ */
+export interface QFRef extends QAstBase {
+  readonly kind: "fref";
+  /** The module-qualified function name (e.g. "Game.foo"). */
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "name"): string | undefined;
+  };
+}
+
+/**
+ * A literal script reference node — represents `@module.script_name` as data.
+ *
+ * Per goal.txt §11.6 and Task 30: script references must be preserved as
+ * dedicated AST forms so that:
+ *   - Quoted script references are clearly inert data, never auto-run
+ *   - The Value layer (VScriptRef) and AST layer (QScriptRef) are aligned
+ *
+ * A QScriptRef node carries the module-qualified name as a `name` attribute.
+ * It is NOT executable code — it is a literal reference that the evaluator
+ * treats as data (unlike QCode which is Rhai code text evaluated by evalCode).
+ */
+export interface QScriptRef extends QAstBase {
+  readonly kind: "script_ref";
+  /** The module-qualified script name (e.g. "Game.enter"). */
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "name"): string | undefined;
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Union type
 // ─────────────────────────────────────────────────────────────────────────────
@@ -489,7 +602,9 @@ export type QAst =
   | QUse
   | QCode
   | QQuote
-  | QUnquote;
+  | QUnquote
+  | QFRef
+  | QScriptRef;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Type guards
@@ -578,4 +693,10 @@ export function isQuote(n: QAst): n is QQuote {
 }
 export function isUnquote(n: QAst): n is QUnquote {
   return n.kind === QAST_KIND.UNQUOTE;
+}
+export function isFRef(n: QAst): n is QFRef {
+  return n.kind === QAST_KIND.FREF;
+}
+export function isScriptRef(n: QAst): n is QScriptRef {
+  return n.kind === QAST_KIND.SCRIPT_REF;
 }

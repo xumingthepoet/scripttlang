@@ -72,6 +72,11 @@ import {
 
 import type { Value } from "../value/types.js";
 import { vNull, vString, vAst } from "../value/types.js";
+import {
+  makeQFRef,
+  makeQScriptRef,
+  type OriginCompiler,
+} from "../qast/types.js";
 
 import type { EvalCtx, EvalSignal, EvalHandlers } from "./types.js";
 import { isSignal } from "./types.js";
@@ -768,12 +773,36 @@ export function escapeToAst(
       return [_makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta)];
     }
     if (obj.type === "function_ref") {
+      // Per goal.txt §11.6 and Task 30: use dedicated QFRef AST node form.
+      // This distinguishes literal function references (inert data) from
+      // executable code nodes, so quoted code is never auto-run.
       const fn = value as { module: string; name: string };
-      return [_makeEscapeNode(startId, `#${fn.module}.${fn.name}`, meta)];
+      const origin: OriginCompiler = { _tag: "compiler", reason: "escape" };
+      return [
+        makeQFRef(
+          startId,
+          `${fn.module}.${fn.name}`,
+          meta.span,
+          meta.sourceFile,
+          origin,
+        ),
+      ];
     }
     if (obj.type === "script_ref") {
+      // Per goal.txt §11.6 and Task 30: use dedicated QScriptRef AST node form.
+      // This distinguishes literal script references (inert data) from
+      // executable code nodes, so quoted code is never auto-run.
       const sr = value as { module: string; name: string };
-      return [_makeEscapeNode(startId, `@${sr.module}.${sr.name}`, meta)];
+      const origin: OriginCompiler = { _tag: "compiler", reason: "escape" };
+      return [
+        makeQScriptRef(
+          startId,
+          `${sr.module}.${sr.name}`,
+          meta.span,
+          meta.sourceFile,
+          origin,
+        ),
+      ];
     }
   }
 

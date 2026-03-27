@@ -364,7 +364,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies distinguish Ast values from executable script/function references so quoted code is never auto-run."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",
@@ -374,7 +374,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies preserve function refs like #m.foo and script refs like @m.s1 as dedicated AST and Value forms."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",
