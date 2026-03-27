@@ -2936,3 +2936,75 @@ Files changed this session
 - claude-progress.txt: This session record
 
 Commit: f8b31fb - Implement Task 51: lexical Env frames for all scope types
+
+═══════════════════════════════════════════════════════════════════
+Session: 2026-03-27 (continued)
+═══════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 52 (index 52 in feature_list.json): ordered value name resolution.
+  The Env model now uses four separate value namespaces (temps, args, attrs, vars)
+  with enforced lookup order per goal.txt §12.2: temp → args → visible attr → var.
+
+Key architectural decisions
+- Split EnvFrame.values into four maps: temps, args, attrs, vars
+- getValue() now searches: temps (all frames) → args (all frames) → attrs (all frames)
+  → vars (current module frame only)
+- Added specialized setters: setTemp, setArg, setAttr, setVar; setValue delegates to setTemp
+- eval/index.ts updated: attr uses setAttr, var uses setVar, temp/loop uses setTemp
+- vars are only resolved from the current MODULE frame (or FILE if no module active)
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1286 tests, 0 lint errors, 0 format errors)
+- Task 52 (index 52) marked as passing in feature_list.json
+
+Completion status
+- 53/200 tasks passing (task 52: value name resolution order)
+
+Files changed this session
+- src/env/types.ts: Split EnvFrame.values into temps/args/attrs/vars maps
+- src/env/index.ts: Ordered getValue(), add setTemp/setArg/setAttr/setVar
+- src/env/index.test.ts: 13 new Task 52 tests + namespace split tests
+- src/eval/index.ts: Use setAttr/setVar/setTemp instead of generic setValue
+- src/eval/index.test.ts: Update frame.values → frame.attrs/vars
+- src/pipeline/pipeline.test.ts: Update frame.values → frame.attrs/temps
+- feature_list.json: Task 52 marked as passing
+
+Commit: 4c9f4d4 - Implement Task 52: ordered value name resolution per goal.txt §12.2
+
+═══════════════════════════════════════════════════════════════════
+Session: 2026-03-27 (continued)
+═══════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 53 (index 53 in feature_list.json): ordered callable name resolution.
+  Resolution order per goal.txt §12.3: local function → imported function → remote #m.f.
+
+Key architectural decisions
+- Split EnvFrame.callables into two separate namespaces: locals (FUNCTION/MACRO)
+  and imports (IMPORTED_FUNCTION), enabling both to coexist under the same name
+  in the same frame without overwriting each other.
+- getCallable() implements innermost-frame-first with local-precedence-within-frame:
+  for each frame (innermost→outermost), check locals first, then imports.
+  Inner frames completely shadow outer frames per standard lexical scoping.
+- Local callable in any inner frame shadows imported callable in outer frames;
+  imported callable in an inner frame shadows local in outer frames (innermost wins).
+- getCallable returns undefined for remote #m.f names (those are handled by resolveRemote).
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1292 tests, 0 lint errors, 0 format errors)
+- Task 53 (index 53) marked as passing in feature_list.json
+
+Completion status
+- 54/202 tasks passing (task 53: ordered callable name resolution)
+
+Files changed this session
+- src/env/types.ts: Split callables into locals + imports maps
+- src/env/index.ts: Updated getCallable with two-phase lookup; updated
+  registerCallable→locals, registerImportedFunction→imports
+- src/env/index.test.ts: 6 new Task 53 tests; frame.callables → frame.locals
+- src/eval/index.test.ts: frame.callables → frame.locals
+- src/pipeline/pipeline.test.ts: frame.callables → frame.locals; type annotations updated
+- feature_list.json: Task 53 marked as passing
+
+Commit: 7282ee2 - Implement Task 53: ordered callable name resolution per goal.txt §12.3
