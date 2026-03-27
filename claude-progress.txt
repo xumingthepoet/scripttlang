@@ -3768,3 +3768,32 @@ Files changed:
 
 Commit: 10cb9fb
 
+
+Session (2026-03-28, continued 10)
+================================================
+
+Tasks 76, 77, 78 completed (verification-only, no code changes needed).
+
+Task 76: Execute code nodes against the shared Value and Env model in both compile
+and runtime phases.
+Task 77: Evaluate single-branch if nodes with the same core semantics in compile
+and runtime contexts.
+Task 78: Evaluate while nodes with shared semantics and a null result in compile-block
+value contexts.
+
+Implementation notes:
+- No code changes needed — evaluator already implements these behaviors correctly
+- 12 new tests in src/eval/index.test.ts verifying shared semantics
+
+Verification:
+- npm run check: 1591 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 79/202 tasks passing (tasks 76, 77, 78)
+
+Files changed:
+- src/eval/index.test.ts: +288 lines (12 new tests)
+- feature_list.json: Tasks 76, 77, 78 marked as true
+
+Commit: 473a1d1
+
