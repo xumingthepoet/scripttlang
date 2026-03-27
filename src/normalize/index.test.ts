@@ -42,6 +42,7 @@ import {
   type QAst,
   type OriginMacro,
   type OriginCompiler,
+  isReturn,
 } from "../qast/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -381,6 +382,113 @@ describe("normalize: nested structures", () => {
     expect(countNodes(result, "function")).toBe(1);
     expect(countNodes(result, "code")).toBe(1);
     expect(countNodes(result, "return")).toBe(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 36: Keep return code as a CodeChunk leaf until the relevant evaluation
+// or normalization stage consumes it.
+//
+// Per goal.txt §19.6, <return code="..."/> stores Rhai code as a string in the
+// `code` attribute.  The string is kept as a leaf (no children, no evaluation)
+// through:
+//   1. QAST lowering   — stored as raw string in attrs
+//   2. Normalization   — surface syntax normalized (e.g. 'x' → "x"), code stays
+//                        as a string in attrs (NOT evaluated)
+//   3. IR lowering     — carried as string in IrReturn.code
+//   4. Evaluation      — ctx.handlers.evalCode() consumes the code string here
+//
+// These tests verify the normalize stage keeps the code as a string leaf.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
+  /**
+   * Helper: find the first return node in a QAST subtree.
+   * Returns undefined if none found.
+   */
+  function findReturn(node: QAst): QAst | undefined {
+    if (isReturn(node)) return node;
+    for (const child of node.children) {
+      const found = findReturn(child);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  it("return code is preserved as a string leaf in attrs (not evaluated)", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <function name="f">
+          <return code="42"/>
+        </function>
+      </module>`,
+    );
+    const ret = findReturn(result);
+    expect(ret).toBeDefined();
+    expect(ret!.kind).toBe("return");
+    // code is a string — not yet evaluated
+    const code = ret!.attrs.get("code");
+    expect(typeof code).toBe("string");
+    expect(code).toBe("42");
+  });
+
+  it("return code with single-quoted string is normalized to double-quoted", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <function name="f">
+          <return code="'hello'"/>
+        </function>
+      </module>`,
+    );
+    const ret = findReturn(result);
+    expect(ret).toBeDefined();
+    const code = ret!.attrs.get("code") as string;
+    // normalizeCodeSurface converts single-quote string literals to double-quote
+    expect(code).toBe('"hello"');
+  });
+
+  it("return with no code attribute has no code key in attrs", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <function name="f">
+          <return/>
+        </function>
+      </module>`,
+    );
+    const ret = findReturn(result);
+    expect(ret).toBeDefined();
+    expect(ret!.attrs.get("code")).toBeUndefined();
+  });
+
+  it("return node is a leaf (empty children array)", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <function name="f">
+          <return code="x + 1"/>
+        </function>
+      </module>`,
+    );
+    const ret = findReturn(result);
+    expect(ret).toBeDefined();
+    expect(ret!.children.length).toBe(0);
+  });
+
+  it("normalizeCodeSurface normalizes LT, LTE, AND without evaluating", () => {
+    // LT → <, LTE → <=, AND → &&
+    const result = parseNormalize(
+      `<module name="M">
+        <function name="f">
+          <return code="a LT b AND c LTE d"/>
+        </function>
+      </module>`,
+    );
+    const ret = findReturn(result);
+    expect(ret).toBeDefined();
+    const code = ret!.attrs.get("code") as string;
+    // Surface normalizations applied; code is still a string, not evaluated
+    expect(code).toBe("a < b && c <= d");
+    // Still a string, not a Value
+    expect(typeof code).toBe("string");
   });
 });
 

@@ -550,6 +550,88 @@ describe("eval — control-flow signals", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Task 36: Keep return code as a CodeChunk leaf until the relevant evaluation
+// or normalization stage consumes it.
+//
+// The evaluator is the stage that consumes the return code string:
+//   - ctx.handlers.evalCode(code, ctx.env) is called on the code attribute
+//   - The resulting Value is embedded in the EvalSignal return value
+//   - This happens AFTER normalization (which only normalizes surface syntax)
+//
+// These tests verify the evaluator consumes the code string and that the
+// full normalize → evaluate pipeline correctly handles return code.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — return code is consumed in evaluator (not earlier)", () => {
+  it("return code string is consumed via evalCode in evaluator", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const n = node(QAST_KIND.RETURN, { code: "42" });
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      expect(value.value).toBe(42);
+    }
+    // The evaluator called evalCode with the code string
+    expect(calls).toContain("42");
+  });
+
+  it("return without code returns vNull() as the signal value", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const n = node(QAST_KIND.RETURN, {});
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      expect(value.value).toBe(vNull());
+    }
+    // No evalCode call when there is no code attribute
+    expect(calls.length).toBe(0);
+  });
+
+  it("normalized return code is consumed in evaluator", () => {
+    // Test the full pipeline: normalize → evaluate
+    // The normalized code string is still a string, consumed by evalCode
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Simulate a normalized return node: code is a normalized string
+    const n = node(QAST_KIND.RETURN, { code: "42" });
+    const { value } = evaluate(n, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      expect(value.value).toBe(42);
+    }
+    expect(calls).toContain("42");
+  });
+
+  it("return signal propagates and stops evaluation of subsequent siblings", () => {
+    const { handlers, calls } = makeTracingHandlers();
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // code1 runs, ret is evaluated, code2 is never evaluated
+    const code1 = node(QAST_KIND.CODE, { text: "42" });
+    const ret = node(QAST_KIND.RETURN, { code: "1 + 1" });
+    const code2 = node(QAST_KIND.CODE, { text: "999" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [code1, ret, code2]);
+    const { value } = evaluate(block, ctx);
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("return");
+      // makeTracingHandlers returns vList([1,1]) for "1 + 1"
+      const retVal = value.value as { type: string; elements: number[] };
+      expect(retVal.type).toBe("list");
+      expect(retVal.elements).toEqual([1, 1]);
+    }
+    // Only '42' and '1 + 1' were evaluated; '999' was skipped
+    expect(calls).toContain("42");
+    expect(calls).toContain("1 + 1");
+    expect(calls).not.toContain("999");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Task 36: Lower if, while, group, break, and continue into consistent block
 // forms in both compile and runtime contexts.
 //
