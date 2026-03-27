@@ -30,7 +30,11 @@
 import { describe, expect, it } from "vitest";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
-import { normalizeQast, normalizeCodeSurface } from "./index.js";
+import {
+  normalizeQast,
+  normalizeCodeSurface,
+  normalizeStringLiterals,
+} from "./index.js";
 import {
   QAST_KIND,
   makeQMeta,
@@ -701,10 +705,11 @@ describe("normalize: normalizeCodeSurface helper", () => {
     expect(normalizeCodeSurface("1 + 2")).toBe("1 + 2");
   });
 
-  it("LT inside quoted string is replaced (word boundary matches)", () => {
-    // Word boundary \b matches between quote (non-word) and L (word).
-    // So "LT" in a string literal IS matched by \bLT\b.
-    expect(normalizeCodeSurface('"LT"')).toBe('"<"');
+  it("LT inside double-quoted string is NOT replaced (strings are protected)", () => {
+    // The segment-based scan protects double-quoted strings from keyword replacement.
+    // normalizeCodeSurface scans strings FIRST, so "LT" is recognized as a string
+    // and protected from \bLT\b replacement.
+    expect(normalizeCodeSurface('"LT"')).toBe('"LT"');
   });
 
   it("multiple occurrences are all replaced", () => {
@@ -1273,5 +1278,283 @@ describe("normalize: text interpolation is a CodeChunk leaf", () => {
     expect(children[0]!.kind).toBe(QAST_KIND.CODE);
     expect(children[1]!.kind).toBe(QAST_KIND.TEXT);
     expect(children[1]!.attrs.get("text")).toBe("!");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// String literal normalization (goal.txt §13: reject char, normalize quotes)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: normalizeStringLiterals unit tests", () => {
+  // No strings → unchanged
+  it("no single-quoted strings → passes through unchanged", () => {
+    expect(normalizeStringLiterals("x + y")).toBe("x + y");
+    expect(normalizeStringLiterals("1 <= 10")).toBe("1 <= 10");
+    expect(normalizeStringLiterals('"already double"')).toBe(
+      '"already double"',
+    );
+  });
+
+  // Basic string normalization
+  it("single-quoted string → normalized to double-quoted", () => {
+    expect(normalizeStringLiterals("'hello'")).toBe('"hello"');
+    expect(normalizeStringLiterals("'world'")).toBe('"world"');
+  });
+
+  it("escaped single quote inside string: \\' → '", () => {
+    expect(normalizeStringLiterals("'it\\'s'")).toBe('"it\'s"');
+    expect(normalizeStringLiterals("'don\\'t'")).toBe('"don\'t"');
+  });
+
+  it("double-escape inside string preserved", () => {
+    // '\\' in a single-quoted string → preserved as '\\' in double-quoted
+    expect(normalizeStringLiterals("'a\\\\b'")).toBe('"a\\\\b"');
+  });
+
+  it("embedded double quote → rejected (cannot normalize to double-quoted form)", () => {
+    // Strings with embedded unescaped double quotes cannot be converted to
+    // double-quoted form without changing the value, so they are rejected.
+    expect(() => normalizeStringLiterals("'say \"hi\"'")).toThrow(
+      "string literal with embedded unescaped double quote cannot be normalized",
+    );
+  });
+
+  it("multiple single-quoted strings all normalized", () => {
+    // Use multi-char strings so neither is a char literal.
+    expect(normalizeStringLiterals("'hello' + 'world'")).toBe(
+      '"hello" + "world"',
+    );
+  });
+
+  it("single-quoted string mixed with code", () => {
+    expect(normalizeStringLiterals("print('hello')")).toBe('print("hello")');
+    expect(normalizeStringLiterals("if name == 'bob'")).toBe(
+      'if name == "bob"',
+    );
+  });
+
+  it("normalizeCodeSurface protects strings from keyword corruption", () => {
+    // normalizeCodeSurface scans strings FIRST, protecting them from \bLT\b and
+    // \bLTE\b replacement.  This test verifies the correct order of operations.
+    expect(normalizeCodeSurface("'LTE'")).toBe('"LTE"');
+    expect(normalizeCodeSurface("'LT'")).toBe('"LT"');
+    expect(normalizeCodeSurface("'AND'")).toBe('"AND"');
+  });
+
+  // Char literal rejection
+  it("char literal 'a' → throws", () => {
+    expect(() => normalizeStringLiterals("'a'")).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal 'x' → throws", () => {
+    expect(() => normalizeStringLiterals("'x'")).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal in expression → throws", () => {
+    expect(() => normalizeStringLiterals("'a' + 'b'")).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("escaped char '\\\\n' is NOT a char literal → allowed", () => {
+    // '\n' is a two-character string (backslash + n), not a single char
+    expect(normalizeStringLiterals("'\\n'")).toBe('"\\n"');
+  });
+
+  it("escaped char '\\\\t' is NOT a char literal → allowed", () => {
+    expect(normalizeStringLiterals("'\\t'")).toBe('"\\t"');
+  });
+
+  // Error cases
+  it("unterminated single-quoted string → throws", () => {
+    expect(() => normalizeStringLiterals("'unclosed")).toThrow(
+      "unterminated single-quoted string literal",
+    );
+  });
+
+  it("empty code → passes through", () => {
+    expect(normalizeStringLiterals("")).toBe("");
+  });
+
+  it("only double-quoted strings → unchanged", () => {
+    expect(normalizeStringLiterals('"hello"')).toBe('"hello"');
+    expect(normalizeStringLiterals('"say \\"hi\\""')).toBe('"say \\"hi\\""');
+  });
+});
+
+describe("normalize: char literal rejection in QCode nodes", () => {
+  it("char literal in code text → throws", () => {
+    const cst = parseXml(`<module name="M"><code text="'a'"/></module>`);
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal in if when → throws", () => {
+    const cst = parseXml(
+      `<module name="M"><if when="c == 'x'"><temp name="x"/></if></module>`,
+    );
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal in while when → throws", () => {
+    const cst = parseXml(
+      `<module name="M"><while when="c == 'q'"><code text="c"/></while></module>`,
+    );
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal in for_each from → throws", () => {
+    const cst = parseXml(
+      `<module name="M"><for_each as="c" from="chars('a')"><code text="c"/></for_each></module>`,
+    );
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
+  });
+
+  it("char literal in return code → throws", () => {
+    const cst = parseXml(
+      `<module name="M"><function name="f"><return code="'z'"/></function></module>`,
+    );
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
+  });
+});
+
+describe("normalize: string normalization in QCode nodes", () => {
+  function getCodeText(norm: QAst): string | undefined {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const codeNode = moduleNode.children.find((c) => c.kind === QAST_KIND.CODE);
+    return codeNode?.attrs.get("text") as string | undefined;
+  }
+
+  it("single-quoted string in code text → normalized to double-quoted", () => {
+    const cst = parseXml(`<module name="M"><code text="'hello'"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe('"hello"');
+  });
+
+  it("escaped single quote inside code text → unescaped", () => {
+    const cst = parseXml(`<module name="M"><code text="'it\\'s'"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe('"it\'s"');
+  });
+
+  it("LT keyword inside string is preserved (strings scanned before keyword replacement)", () => {
+    // normalizeCodeSurface scans strings FIRST, so 'LT' is recognized as a string
+    // and protected from \bLT\b replacement.  This is a key correctness property.
+    const cst = parseXml(`<module name="M"><code text="'LT'"/></module>`);
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe('"LT"');
+  });
+
+  it("multiple strings in code text all normalized", () => {
+    // Use multi-char strings so neither is a char literal.
+    const cst = parseXml(
+      `<module name="M"><code text="'hello' + 'world'"/></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getCodeText(norm)).toBe('"hello" + "world"');
+  });
+});
+
+describe("normalize: string normalization in when/from/code/transform attributes", () => {
+  function getAttr(
+    norm: QAst,
+    kind: string,
+    attrName: string,
+  ): string | undefined {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const node = moduleNode.children.find((c) => c.kind === kind);
+    return node?.attrs.get(attrName as symbol) as string | undefined;
+  }
+
+  it("single-quoted string in if when → normalized", () => {
+    const cst = parseXml(
+      `<module name="M"><if when="name == 'bob'"><temp name="x"/></if></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getAttr(norm, "if", "when")).toBe('name == "bob"');
+  });
+
+  it("single-quoted string in while when → normalized", () => {
+    // Use multi-char string 'queen' so it is not a char literal.
+    const cst = parseXml(
+      `<module name="M"><while when="c != 'queen'"><code text="c"/></while></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getAttr(norm, "while", "when")).toBe('c != "queen"');
+  });
+
+  it("single-quoted string in for_each from → normalized", () => {
+    // Use multi-char strings so neither is a char literal.
+    const cst = parseXml(
+      `<module name="M"><for_each as="c" from="split('hello', 'el')"><code text="c"/></for_each></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    expect(getAttr(norm, "for_each", "from")).toBe('split("hello", "el")');
+  });
+
+  it("single-quoted string in return code → normalized", () => {
+    const cst = parseXml(
+      `<module name="M"><function name="f"><return code="'done'"/></function></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const funcNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.FUNCTION,
+    )!;
+    const returnNode = funcNode.children.find(
+      (c) => c.kind === QAST_KIND.RETURN,
+    )!;
+    // The normalized code value: single-quoted 'done' → double-quoted "done"
+    expect(returnNode.attrs.get("code")).toBe('"done"');
+  });
+
+  it("single-quoted string in input transform → normalized", () => {
+    // Use multi-char string so it is not a char literal.
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">" transform="'foo'.trim()"/></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const inputNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.INPUT,
+    )!;
+    expect(inputNode.attrs.get("transform")).toBe('"foo".trim()');
+  });
+
+  it("char literal in if when → throws", () => {
+    const cst = parseXml(
+      `<module name="M"><if when="c == 'a'"><temp name="x"/></if></module>`,
+    );
+    expect(() => normalizeQast(lowerFile(cst))).toThrow(
+      "char literal is not allowed",
+    );
   });
 });

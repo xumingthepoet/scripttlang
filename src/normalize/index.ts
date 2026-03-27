@@ -40,6 +40,102 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Normalize single-quoted string literals to double-quoted form and reject
+ * Rhai char literals.
+ *
+ * Per goal.txt §13 string rules:
+ *   - "永远不用 Rhai char"  — char literals like 'a' are rejected.
+ *   - "进入代码求值器前统一转成双引号字符串" — single-quoted strings are
+ *     normalized to double-quoted form before entering the code evaluator.
+ *
+ * This runs as part of code-surface normalization, after the LT/LTE/AND keyword
+ * replacements.  The order matters: string normalization first prevents
+ * `\bLT\b` from accidentally matching 'LTE' inside a string literal.
+ *
+ * Rules:
+ *   - 'a'         → Error: char literal (banned by §13)
+ *   - 'hello'     → "hello"
+ *   - 'it\'s'     → "it's"    (unescape \')
+ *   - 'x' + 'y'   → "x" + "y"  (Rhai string concatenation)
+ *   - 'say "hi"'  → rejected   (embedded " would break double-quote form)
+ *   - "'"         → rejected   (incomplete / unterminated)
+ *
+ * @param code  The raw code string (may contain single-quoted literals).
+ * @returns The code with single-quoted strings normalized to double-quoted form.
+ * @throws  Error if a char literal is detected or a string cannot be normalized.
+ */
+export function normalizeStringLiterals(code: string): string {
+  let result = "";
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+
+    // Start of single-quoted string literal.
+    if (ch === "'") {
+      let j = i + 1;
+      let closed = false;
+
+      while (j < code.length) {
+        const c = code[j];
+        if (c === "\\") {
+          // Escape sequence: skip escape + next char.
+          j += 2;
+        } else if (c === "'") {
+          // Closing quote found.
+          closed = true;
+          j++;
+          break;
+        } else {
+          j++;
+        }
+      }
+
+      if (!closed) {
+        throw new Error(
+          `[normalize] unterminated single-quoted string literal in code: '${code.slice(i + 1, Math.min(i + 20, code.length))}${closed ? "" : "..."}'`,
+        );
+      }
+
+      // Inner content: characters from i+1 to j-1 (exclusive of closing quote).
+      // innerLen === 1  → single char 'a' → char literal (error, §13 bans char)
+      // innerLen === 0  → empty string ''  → valid, normalize to ""
+      // innerLen >= 2   → multi-char string → valid, normalize to "..."
+      const innerLen = j - 1 - (i + 1); // = j - i - 1
+      if (innerLen === 1) {
+        // Single-quoted single character = Rhai char literal.
+        throw new Error(
+          `[normalize] char literal is not allowed in this language: '${code[i + 1]}' — use "x" for a string, not 'x' for a char`,
+        );
+      }
+
+      const inner = code.slice(i + 1, j - 1);
+
+      // Reject strings with embedded unescaped double quotes — they cannot be
+      // converted to double-quoted form without changing the value.
+      if (inner.includes('"')) {
+        throw new Error(
+          `[normalize] string literal with embedded unescaped double quote cannot be normalized to double-quoted form: '${inner}' — use double-quoted strings when content contains '"'`,
+        );
+      }
+
+      // Normalize content for double-quoted output:
+      //   \' → '  (unescape single quote)
+      //   \\ → \\  (preserve backslash escape)
+      const normalizedInner = inner
+        .replace(/\\\\/g, "\\\\") // \\ → \\ (escape for double-quoted)
+        .replace(/\\'/g, "'"); // \' → ' (unescape single quote)
+      result += `"${normalizedInner}"`;
+      i = j;
+    } else {
+      result += ch;
+      i++;
+    }
+  }
+
+  return result;
+}
+
+/**
  * Normalize code-surface symbols to their canonical Rhai forms.
  *
  * Per goal.txt §13.3, the code layer performs three surface-level rewrites
@@ -48,20 +144,99 @@ import {
  *   - LTE -> <=
  *   - AND -> &&
  *
- * This is a pure string transformation applied to every code attribute
- * (text, when, from, code) across all relevant QAST nodes.
+ * Additionally, per goal.txt §13 string rules:
+ *   - Char literals ('a') are rejected.
+ *   - Single-quoted string literals are normalized to double-quoted form.
  *
- * Replacement order matters: LTE must be replaced before LT so that "<="
- * is not accidentally rewritten to "<" first.  Applying replacements in
- * descending-length order guarantees correctness.
+ * The keyword replacements use word-boundary regexes (\b), which must NOT
+ * accidentally match inside string literals.  Therefore we first split the
+ * code into string and non-string segments, then apply keyword replacements
+ * only to the non-string segments.  String segments are normalized in-place.
+ *
+ * Replacement order for keywords: LTE (3 chars) before LT (2 chars) so that
+ * "<=" is not accidentally rewritten to "<" first.
  */
 export function normalizeCodeSurface(code: string): string {
-  // Apply longest-match-first to avoid accidental partial replacement.
-  // LTE (3 chars) before LT (2 chars).
-  return code
-    .replace(/\bLTE\b/g, "<=")
-    .replace(/\bLT\b/g, "<")
-    .replace(/\bAND\b/g, "&&");
+  // Step 1: Scan and collect segments (string vs non-string).
+  // Keyword replacement will only apply to non-string segments.
+  const segments: Array<
+    { kind: "code"; text: string } | { kind: "string"; text: string }
+  > = [];
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "'") {
+      // Collect a single-quoted string literal.
+      let j = i + 1;
+      let closed = false;
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          j += 2;
+        } else if (code[j] === "'") {
+          closed = true;
+          j++;
+          break;
+        } else {
+          j++;
+        }
+      }
+      if (!closed) {
+        // Incomplete string at end of input — treat remaining as code.
+        segments.push({ kind: "code", text: code.slice(i) });
+        break;
+      }
+      segments.push({ kind: "string", text: code.slice(i, j) });
+      i = j;
+    } else if (ch === '"') {
+      // Collect a double-quoted string literal (pass-through).
+      let j = i + 1;
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          j += 2;
+        } else if (code[j] === '"') {
+          j++;
+          break;
+        } else {
+          j++;
+        }
+      }
+      segments.push({ kind: "string", text: code.slice(i, j) });
+      i = j;
+    } else {
+      // Collect a non-string run.
+      let j = i;
+      while (j < code.length && code[j] !== "'" && code[j] !== '"') {
+        j++;
+      }
+      if (j === i) {
+        segments.push({ kind: "code", text: code[i] });
+        i++;
+      } else {
+        segments.push({ kind: "code", text: code.slice(i, j) });
+        i = j;
+      }
+    }
+  }
+
+  // Step 2: Process each segment.
+  // Non-string segments: apply keyword replacements.
+  // String segments: normalize single-quoted strings to double-quoted form.
+  let result = "";
+  for (const seg of segments) {
+    if (seg.kind === "string") {
+      // normalizeStringLiterals handles both single and double-quoted strings
+      // (double-quoted strings pass through unchanged).
+      result += normalizeStringLiterals(seg.text);
+    } else {
+      const normalized = seg.text
+        .replace(/\bLTE\b/g, "<=")
+        .replace(/\bLT\b/g, "<")
+        .replace(/\bAND\b/g, "&&");
+      result += normalized;
+    }
+  }
+
+  return result;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
