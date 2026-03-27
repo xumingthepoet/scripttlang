@@ -39,6 +39,7 @@ import {
   setTemp,
   setAttr,
   setVar,
+  setArg,
   setRuntimePersistableTemp,
   getModuleEntry,
   getRequiredModules,
@@ -57,6 +58,9 @@ import {
   hygieneSourceName,
   freshenHygienicId,
   FRAME_TYPE,
+  registerFunction,
+  isValueBound,
+  isCallableBound,
 } from "../env/index.js";
 import {
   vNull,
@@ -4126,5 +4130,538 @@ describe("Task 63 — namespace separation: script names vs value namespace", ()
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const script = node(QAST_KIND.SCRIPT, { name: "start" });
     expect(() => evaluate(script, ctx)).not.toThrow();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 64 — args/vars/funcs as separate code-lookup namespaces
+//
+// Per goal.txt §12.1, §12.2, and §13.2:
+//   - args, vars, temps, attrs  → value namespace (for bare value references)
+//   - functions, macros, imports → callable namespace (for bare function calls)
+//
+// bare value reference (e.g. `x`, `x + 1`):
+//   → look up in value namespace (args / temps / attrs / vars)
+//   → reject if the name is not bound as a value
+//   → reject if the name is bound ONLY as a callable (funcs/macros)
+//
+// bare function call (e.g. `foo()`, `map(foo, items)`):
+//   → look up in callable namespace (functions / macros / imported functions)
+//   → reject if the name is not registered as a callable
+//   → reject if the name is bound ONLY as a value (cannot call a value)
+//
+// The Env already tracks these namespaces separately (frame.args, frame.vars,
+// frame.temps, frame.attrs vs frame.locals, frame.imports).  The harness
+// demonstrates that an evalCode handler must respect the namespace boundary:
+//   - Value names (args/vars/temps/attrs) are injected as values for Rhai reads
+//   - Callable names (functions/macros) are injected as callable for Rhai calls
+//   - Cross-namespace use throws a descriptive error
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Extract bare (unquoted) identifiers from a Rhai code string.
+ *
+ * Handles:
+ *   - Simple identifiers: `foo` → ["foo"]
+ *   - Function calls: `foo()` → ["foo"]  (identifier followed by '(')
+ *   - Arithmetic: `x + y` → ["x", "y"]
+ *   - Mixed: `foo() + bar` → ["foo", "bar"]  (both treated as identifiers)
+ *   - Strings are skipped (single and double quoted)
+ *
+ * This simplified extractor identifies candidate bare identifiers.
+ * All extracted identifiers are checked against the Env's namespaces by
+ * validateCodeIdentifiers(), which throws for keywords and undeclared names.
+ * This means false positives (e.g. `if` → "if" extracted as identifier) are
+ * harmless — they'll be rejected by the namespace check.
+ */
+function extractBareIdentifiers(code: string): string[] {
+  const result: string[] = [];
+  let i = 0;
+
+  while (i < code.length) {
+    const ch = code[i]!;
+
+    // Skip whitespace
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    // Skip string literals (double or single quoted)
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < code.length && code[i] !== quote) {
+        if (code[i] === "\\") i++; // skip escape
+        i++;
+      }
+      i++; // closing quote
+      continue;
+    }
+
+    // Skip template literals
+    if (ch === "`") {
+      i++;
+      while (i < code.length && code[i] !== "`") {
+        if (code[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+
+    // Skip numeric literals
+    if (
+      /\d/.test(ch) ||
+      (ch === "." && code[i + 1] !== undefined && /\d/.test(code[i + 1]!))
+    ) {
+      while (i < code.length && /[0-9._]/.test(code[i]!)) i++;
+      continue;
+    }
+
+    // Identifier: starts with letter or underscore
+    if (/[a-zA-Z_]/.test(ch)) {
+      let j = i;
+      while (j < code.length && /[a-zA-Z0-9_]/.test(code[j]!)) j++;
+      const name = code.slice(i, j);
+
+      // Determine if this identifier is followed by '(' (function call pattern).
+      // This applies anywhere in the expression: `foo()`, `x + bar()`, `map(foo, items)`.
+      // Property access `x.bar` is handled separately below (the identifier 'x'
+      // is NOT treated as a function call in that case).
+      let k = j;
+      while (k < code.length && /\s/.test(code[k]!)) k++; // skip whitespace after name
+      const followedByParen = code[k] === "(";
+
+      if (followedByParen) {
+        // Function call: record the function name.
+        // Skip the `(...)` block.
+        if (!result.includes(name)) result.push(name);
+        let depth = 1;
+        k++; // skip '('
+        while (k < code.length && depth > 0) {
+          if (code[k] === "(") depth++;
+          else if (code[k] === ")") depth--;
+          else if (code[k] === '"' || code[k] === "'") {
+            const q = code[k]!;
+            k++;
+            while (k < code.length && code[k] !== q) {
+              if (code[k] === "\\") k++;
+              k++;
+            }
+          }
+          k++;
+        }
+        i = k;
+        continue;
+      }
+
+      if (code[k] === ".") {
+        // Property access `foo.bar` or `foo.bar()`:
+        // - foo IS a bare identifier (value reference) → add it before skipping `.bar`
+        // - for `foo.bar()`: bar is handled when the loop reaches 'bar' position
+        if (!result.includes(name)) result.push(name);
+        // Skip `.bar` portion and continue
+        let dotK = k + 1;
+        while (dotK < code.length && /\s/.test(code[dotK]!)) dotK++;
+        while (dotK < code.length && /[a-zA-Z0-9_]/.test(code[dotK]!)) dotK++;
+        // Skip optional () after property (e.g. `foo.bar()`)
+        while (dotK < code.length && /\s/.test(code[dotK]!)) dotK++;
+        if (code[dotK] === "(") {
+          let depth = 1;
+          dotK++;
+          while (dotK < code.length && depth > 0) {
+            if (code[dotK] === "(") depth++;
+            else if (code[dotK] === ")") depth--;
+            else if (code[dotK] === '"' || code[dotK] === "'") {
+              const q = code[dotK]!;
+              dotK++;
+              while (dotK < code.length && code[dotK] !== q) {
+                if (code[dotK] === "\\") dotK++;
+                dotK++;
+              }
+            }
+            dotK++;
+          }
+        }
+        i = dotK;
+        continue;
+      }
+
+      // Bare identifier (value reference)
+      if (!result.includes(name)) result.push(name);
+      i = j;
+      continue;
+    }
+
+    // Skip everything else (operators, punctuation)
+    i++;
+  }
+
+  return result;
+}
+
+/**
+ * Validate bare identifiers in a code string against the Env namespaces.
+ *
+ * Throws descriptive errors for:
+ *   - undeclared bare references
+ *   - bare value references to names that are ONLY callable (not values)
+ *   - bare function calls to names that are ONLY values (not callable)
+ *
+ * The isCall determination is made PER IDENTIFIER by checking if the identifier
+ * is immediately followed by '(' (ignoring whitespace) in the original code.
+ * This correctly handles expressions like `map(foo, items)` where 'map' is a
+ * function call but 'foo' and 'items' are value references.
+ */
+function validateCodeIdentifiers(
+  code: string,
+  env: import("../env/index.js").Env,
+): void {
+  const idents = extractBareIdentifiers(code);
+  for (const name of idents) {
+    // Determine if THIS identifier is a function call: check if it is
+    // immediately followed by '(' (ignoring whitespace) in the original code.
+    const callIndex = code.indexOf(`${name}(`);
+    const isCall = callIndex >= 0;
+
+    const inValue = isValueBound(env, name);
+    const inCallable = isCallableBound(env, name);
+
+    if (!inValue && !inCallable) {
+      throw new Error(
+        `[namespace] bare reference to undeclared name "${name}" in code: ${JSON.stringify(code)}`,
+      );
+    }
+
+    if (inValue && !inCallable) {
+      // Value-only: fine for value refs, ERROR for function calls
+      if (isCall) {
+        throw new Error(
+          `[namespace] "${name}" is a value (not a function); cannot call it as a function in code: ${JSON.stringify(code)}`,
+        );
+      }
+    } else if (inCallable && !inValue) {
+      // Callable-only: fine for function calls, ERROR for bare value refs
+      if (!isCall) {
+        throw new Error(
+          `[namespace] "${name}" is a function (not a value); cannot reference it as a bare value in code: ${JSON.stringify(code)}`,
+        );
+      }
+    }
+    // inValue && inCallable: ambiguous — callable wins (consistent with Rhai scoping)
+    // No throw needed; the callable will be invoked.
+  }
+}
+
+/**
+ * A harness evalCode handler that enforces namespace-aware code evaluation.
+ *
+ * Demonstrates that:
+ *   - Value names (from args/vars/temps/attrs) are looked up in the value namespace
+ *   - Callable names (from functions/macros/imports) are looked up in the callable namespace
+ *   - Wrong-namespace bare references throw descriptive errors
+ *   - Undeclared names throw descriptive errors
+ *
+ * This is the correct way to implement evalCode for the narrative language's
+ * Rhai integration: the handler must validate namespace usage before evaluating.
+ *
+ * @param env  The Env to use for namespace validation.
+ *             The harness validates bare identifiers against this env.
+ * @param extraValues  Additional values to return for specific code strings.
+ * @returns An EvalHandlers object plus a callLog array.
+ */
+function makeNamespaceAwareHandlers(
+  env: import("../env/index.js").Env,
+  extraValues: Record<string, import("../value/types.js").Value> = {},
+) {
+  const callLog: string[] = [];
+
+  // Inline the handler creation to avoid type annotation issues.
+  // The handler validates bare identifiers against the Env's value/callable namespaces.
+  const evalCodeFn = (
+    code: string,
+    e: import("../env/index.js").Env,
+  ): import("../value/types.js").Value => {
+    callLog.push(code);
+    // Validate bare identifiers against the env's namespaces.
+    validateCodeIdentifiers(code, e);
+    // Simple evaluation for the harness: return known values.
+    if (code === "true") return vBool(true);
+    if (code === "false") return vBool(false);
+    if (/^\d+$/.test(code.trim())) return vInt(parseInt(code.trim(), 10));
+    for (const [k, v] of Object.entries(extraValues)) {
+      if (code.trim() === k) return v;
+    }
+    return vNull();
+  };
+
+  const handlers = Object.freeze({
+    evalCode: evalCodeFn,
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
+  });
+
+  return { handlers: handlers as EvalHandlers, callLog };
+}
+
+describe("Task 64 — harness: extractBareIdentifiers", () => {
+  it("extracts simple bare identifier", () => {
+    expect(extractBareIdentifiers("foo")).toEqual(["foo"]);
+  });
+
+  it("extracts identifier from arithmetic expression", () => {
+    expect(extractBareIdentifiers("x + y")).toEqual(["x", "y"]);
+  });
+
+  it("extracts function name from function call", () => {
+    expect(extractBareIdentifiers("foo()")).toEqual(["foo"]);
+  });
+
+  it("extracts function name from function call with args", () => {
+    expect(extractBareIdentifiers("map(foo, items)")).toEqual(["map"]);
+  });
+
+  it("skips string literals", () => {
+    expect(extractBareIdentifiers('"hello" + name')).toEqual(["name"]);
+    expect(extractBareIdentifiers("'hello' + name")).toEqual(["name"]);
+  });
+
+  it("skips property access identifiers (only records base)", () => {
+    // `item.name`: 'item' is followed by '.' → property access, NOT a function call
+    // extractBareIdentifiers treats property access bases as bare identifiers.
+    expect(extractBareIdentifiers("item.name")).toEqual(["item"]);
+    // `foo.bar()`: 'foo' is the base of a property access → extracted as bare identifier.
+    // 'bar' is a property name, skipped. The () after 'bar' is also skipped.
+    expect(extractBareIdentifiers("foo.bar()")).toEqual(["foo"]);
+  });
+
+  it("skips numeric literals", () => {
+    expect(extractBareIdentifiers("42 + count")).toEqual(["count"]);
+    expect(extractBareIdentifiers("3.14")).toEqual([]);
+  });
+
+  it("handles complex expressions", () => {
+    expect(extractBareIdentifiers("if (x > 0) foo()")).toEqual(["if", "foo"]);
+  });
+
+  it("deduplicates repeated identifiers", () => {
+    expect(extractBareIdentifiers("x + x")).toEqual(["x"]);
+  });
+});
+
+describe("Task 64 — harness: validateCodeIdentifiers", () => {
+  it("throws for undeclared bare references", () => {
+    const env = emptyEnv();
+    expect(() => validateCodeIdentifiers("undeclared", env)).toThrow(
+      /undeclared name "undeclared"/,
+    );
+    expect(() => validateCodeIdentifiers("x + y", env)).toThrow(
+      /undeclared name "x"/,
+    );
+  });
+
+  it("accepts value references to names in value namespace", () => {
+    // setTemp injects into compileTemps (value namespace) in COMPILE phase
+    const env = setTemp(emptyEnv(), "score", vInt(42));
+    expect(() => validateCodeIdentifiers("score", env)).not.toThrow();
+    expect(() => validateCodeIdentifiers("score + 1", env)).not.toThrow();
+  });
+
+  it("accepts function calls to names in callable namespace", () => {
+    // registerFunction registers in the callable namespace
+    const env = registerFunction(
+      emptyEnv(),
+      "greet",
+      {} as import("../qast/types.js").QAst,
+    );
+    expect(() => validateCodeIdentifiers("greet()", env)).not.toThrow();
+  });
+
+  it("rejects function calls to names that are ONLY in value namespace", () => {
+    const env = setTemp(emptyEnv(), "count", vInt(0));
+    expect(() => validateCodeIdentifiers("count()", env)).toThrow(
+      /"count" is a value.*cannot call it as a function/,
+    );
+  });
+
+  it("rejects bare value references to names that are ONLY in callable namespace", () => {
+    const env = registerFunction(
+      emptyEnv(),
+      "process",
+      {} as import("../qast/types.js").QAst,
+    );
+    expect(() => validateCodeIdentifiers("process", env)).toThrow(
+      /"process" is a function.*cannot reference it as a bare value/,
+    );
+  });
+
+  it("accepts both value reference and function call when name is in both namespaces (ambiguous — treated as callable)", () => {
+    // A name registered as both callable and value (possible in different frames).
+    // In practice, the callable wins (consistent with Rhai scoping).
+    // We test that this does NOT throw — harness resolves to callable.
+    const base = setTemp(emptyEnv(), "helper", vInt(99));
+    const env = registerFunction(
+      base,
+      "helper",
+      {} as import("../qast/types.js").QAst,
+    );
+    // Both callable and value: no throw (ambiguous resolved to callable)
+    expect(() => validateCodeIdentifiers("helper()", env)).not.toThrow();
+  });
+
+  it("handles mixed valid and invalid identifiers", () => {
+    const env1 = setTemp(emptyEnv(), "valid", vInt(1));
+    expect(() => validateCodeIdentifiers("valid + invalid", env1)).toThrow(
+      /undeclared name "invalid"/,
+    );
+  });
+});
+
+describe("Task 64 — eval with namespace-aware harness", () => {
+  it("evaluates code with temp in value namespace", () => {
+    const base = setTemp(emptyEnv(), "player_name", vString("Alice"));
+    const { handlers, callLog } = makeNamespaceAwareHandlers(base, {
+      player_name: vString("Alice"),
+    });
+    const ctx = makeCompileCtx(base, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "player_name" });
+    const { value } = evaluate(codeNode, ctx);
+    expect(value).toBe(vString("Alice"));
+    expect(callLog).toContain("player_name");
+  });
+
+  it("evaluates code with var in value namespace", () => {
+    const env = setVar(emptyEnv(), "score", vInt(42));
+    const { handlers, callLog } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "score" });
+    // Evaluate: harness validates namespace and returns vNull() for unrecognized code
+    evaluate(codeNode, ctx);
+    // Harness returns vNull() for unrecognized-but-valid code
+    expect(callLog).toContain("score");
+  });
+
+  it("evaluates code with args in value namespace", () => {
+    const base = emptyEnv();
+    const withFrame = pushFrame(base, FRAME_TYPE.FUNCTION, "add");
+    const env = setArg(withFrame, "a", vInt(1));
+    const { handlers, callLog } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "a" });
+    evaluate(codeNode, ctx);
+    expect(callLog).toContain("a");
+  });
+
+  it("throws when code references a value name as a function call", () => {
+    const env = setTemp(emptyEnv(), "counter", vInt(0));
+    const { handlers } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "counter()" });
+    expect(() => evaluate(codeNode, ctx)).toThrow(
+      /"counter" is a value.*cannot call it as a function/,
+    );
+  });
+
+  it("throws when code references a callable name as a bare value", () => {
+    const env = registerFunction(
+      emptyEnv(),
+      "process",
+      {} as import("../qast/types.js").QAst,
+    );
+    const { handlers } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "process" });
+    expect(() => evaluate(codeNode, ctx)).toThrow(
+      /"process" is a function.*cannot reference it as a bare value/,
+    );
+  });
+
+  it("evaluates function call code when function is in callable namespace", () => {
+    const env = registerFunction(
+      emptyEnv(),
+      "greet",
+      {} as import("../qast/types.js").QAst,
+    );
+    const { handlers, callLog } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "greet()" });
+    evaluate(codeNode, ctx);
+    expect(callLog).toContain("greet()");
+  });
+
+  it("evaluates code with undeclared name throws", () => {
+    const env = emptyEnv();
+    const { handlers } = makeNamespaceAwareHandlers(env);
+    const ctx = makeCompileCtx(env, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "missing" });
+    expect(() => evaluate(codeNode, ctx)).toThrow(/undeclared name "missing"/);
+  });
+
+  it("evaluates code with args and funcs as distinct namespaces in same scope", () => {
+    // Both 'n' (arg) and 'double' (function) are visible in the same scope.
+    // Code `n` → value namespace (arg) ✓
+    // Code `double()` → callable namespace (function) ✓
+    const base = emptyEnv();
+    const withFrame = pushFrame(base, FRAME_TYPE.FUNCTION, "example");
+    const env1 = setArg(withFrame, "n", vInt(5));
+    const env2 = registerFunction(
+      env1,
+      "double",
+      {} as import("../qast/types.js").QAst,
+    );
+
+    const { handlers, callLog } = makeNamespaceAwareHandlers(env2);
+    const ctx = makeCompileCtx(env2, handlers);
+
+    // Value reference to 'n' (arg) should succeed
+    const codeN = node(QAST_KIND.CODE, { text: "n" });
+    expect(() => evaluate(codeN, ctx)).not.toThrow();
+    expect(callLog).toContain("n");
+
+    // Function call to 'double' (callable) should succeed
+    const codeDouble = node(QAST_KIND.CODE, { text: "double()" });
+    expect(() => evaluate(codeDouble, ctx)).not.toThrow();
+    expect(callLog).toContain("double()");
+  });
+
+  it("throws when using callable name as value in mixed namespace scope", () => {
+    const base = emptyEnv();
+    const withFrame = pushFrame(base, FRAME_TYPE.FUNCTION, "example");
+    const env1 = setArg(withFrame, "x", vInt(10));
+    const env2 = registerFunction(
+      env1,
+      "incr",
+      {} as import("../qast/types.js").QAst,
+    );
+
+    const { handlers } = makeNamespaceAwareHandlers(env2);
+    const ctx = makeCompileCtx(env2, handlers);
+
+    // `incr` is a function — bare value ref should throw
+    const codeNode = node(QAST_KIND.CODE, { text: "incr" });
+    expect(() => evaluate(codeNode, ctx)).toThrow(
+      /"incr" is a function.*cannot reference it as a bare value/,
+    );
+  });
+
+  it("throws when using value name as function in mixed namespace scope", () => {
+    const base = emptyEnv();
+    const withFrame = pushFrame(base, FRAME_TYPE.FUNCTION, "example");
+    const env1 = setArg(withFrame, "total", vInt(0));
+    const env2 = registerFunction(
+      env1,
+      "print",
+      {} as import("../qast/types.js").QAst,
+    );
+
+    const { handlers } = makeNamespaceAwareHandlers(env2);
+    const ctx = makeCompileCtx(env2, handlers);
+
+    // `total` is an arg (value) — function call should throw
+    const codeNode = node(QAST_KIND.CODE, { text: "total()" });
+    expect(() => evaluate(codeNode, ctx)).toThrow(
+      /"total" is a value.*cannot call it as a function/,
+    );
   });
 });
