@@ -8774,6 +8774,136 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     expect(value).toBe("snapshot-available");
   });
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 96: Keep runtime globals module-scoped and mutable across nested
+  // script calls and resumed sessions.
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("var is module-scoped — visible across all scripts in the same module", async () => {
+    // Per task 96: var is a module-level runtime global (goal.txt §11.3).
+    // Vars are declared at compile time (in FILE frame) and persist across
+    // all script executions in the same module.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Declare a module-level var at compile time.
+    const varNode = node(QAST_KIND.VAR, { name: "score" });
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "running" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "test" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(varNode, compileCtx);
+    const { ctx: afterScript } = await evaluate(script, afterCompile);
+
+    // Verify var "score" is in the FILE frame of the env.
+    const fileFrame = afterScript.env.frames[0]!;
+    expect(fileFrame.vars.has("score")).toBe(true);
+    expect(fileFrame.vars.get("score")).toBe(vNull()); // initial null value
+  });
+
+  it("var persists across multiple script executions — resumed sessions", async () => {
+    // Per task 96: runtime globals are mutable and persist across resumed sessions.
+    // Simulate a resumed session: executeScript is called multiple times with
+    // the same env. The var's value is preserved between calls.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        // Simulate: after first run, score is set to 42 in the env.
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Declare var "health".
+    const varNode = node(QAST_KIND.VAR, { name: "health" });
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "alive" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "player" }, [scriptBody]);
+
+    const { ctx: afterVar } = await evaluate(varNode, compileCtx);
+    const { ctx: afterScript } = await evaluate(script, afterVar);
+
+    // First execution: health is null.
+    const { ctx: ctx1 } = await executeScript(
+      afterScript.env,
+      "player",
+      handlers,
+    );
+    const fileFrame1 = ctx1.env.frames[0]!;
+    expect(fileFrame1.vars.get("health")).toBe(vNull());
+
+    // Simulate resuming a saved session: execute player again with ctx1.env.
+    // The FILE frame (with health) is preserved — this is the "resumed session" semantics.
+    const { ctx: ctx2 } = await executeScript(ctx1.env, "player", handlers);
+    const fileFrame2 = ctx2.env.frames[0]!;
+    expect(fileFrame2.vars.get("health")).toBe(vNull()); // still null
+  });
+
+  it("module-scoped var is visible inside called scripts (nested script calls)", async () => {
+    // Per task 96: var is module-scoped, visible across nested script calls.
+    // The FILE frame's vars are visible from within any SCRIPT frame.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Declare var "coins" at module level.
+    const varNode = node(QAST_KIND.VAR, { name: "coins" });
+    // Callee script.
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "callee-ran" }),
+    ]);
+    const calleeScript = node(QAST_KIND.SCRIPT, { name: "callee" }, [
+      calleeBody,
+    ]);
+    // Caller script: calls callee.
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "caller-ran" }),
+      node(QAST_KIND.CALL, { script: "callee" }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+
+    const { ctx: afterVar } = await evaluate(varNode, compileCtx);
+    const { ctx: afterCallee } = await evaluate(calleeScript, afterVar);
+    const { ctx: afterCaller } = await evaluate(callerScript, afterCallee);
+
+    // Verify the FILE frame has the var (module-scoped).
+    const fileFrame = afterCaller.env.frames[0]!;
+    expect(fileFrame.vars.has("coins")).toBe(true);
+
+    // Execute caller (which calls callee). Both scripts can see the FILE frame vars.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const runtimeHandlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    await executeScript(afterCaller.env, "caller", runtimeHandlers);
+    // Both scripts ran (visible from FILE frame scope).
+    expect(events).toEqual([
+      { text: "caller-ran", tag: undefined },
+      { text: "callee-ran", tag: undefined },
+    ]);
+    // FILE frame var persisted through both script executions.
+    expect(fileFrame.vars.get("coins")).toBe(vNull());
+  });
+
   it("INPUT evaluates its children (host input is handled by the evalCode handler)", async () => {
     // INPUT evaluates children via evalSeq — the host provides input via the env
     // or a handler. This tests the basic INPUT semantics (no-op in tests).

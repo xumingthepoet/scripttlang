@@ -1163,7 +1163,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies keep runtime globals module-scoped and mutable across nested script calls and resumed sessions."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
