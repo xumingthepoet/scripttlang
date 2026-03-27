@@ -318,17 +318,31 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(appFrame.modules.has("App")).toBe(true);
   });
 
-  it("modules with temp at file top do not leak into module bodies", () => {
+  it("file-top temp does NOT leak into module body (compileEnv verification)", () => {
     // Per goal.txt §7.4: file-top temp does not enter module body.
-    // We verify that compile evaluation succeeds (temp is scoped to file-top).
+    // The temp is in a COMPILE_BLOCK frame that is discarded after FILE evaluation.
+    // We verify: (a) compileEnv has MODULE frame, (b) FILE frame has no temp.
     const result = compileSource(
       `<temp name="file_temp"><code text="x"/></temp><module name="M"/>`,
     );
-    // Should succeed: diagnostics empty
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
     expect(result.compileEnv).not.toBeNull();
+
+    const env = result.compileEnv as {
+      frames: readonly {
+        frameType: string;
+        values: Map<string, unknown>;
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // compileEnv has FILE frame + MODULE-M frame (COMPILE_BLOCK was discarded)
+    expect(env.frames.length).toBe(2);
+    expect(env.frames[0]!.frameType).toBe("file");
+    expect(env.frames[0]!.values.has("file_temp")).toBe(false); // temp not in FILE frame
+    expect(env.frames[1]!.frameType).toBe("module");
+    expect(env.frames[1]!.modules.has("M")).toBe(true); // module IS registered
   });
 
   it("normalizedAst preserves both modules", () => {

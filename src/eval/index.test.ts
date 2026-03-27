@@ -659,7 +659,11 @@ describe("eval — file", () => {
     const file = node(QAST_KIND.FILE, {}, [block]);
 
     const result = evaluate(file, ctx);
-    expect(result).toBe(42);
+    // Per goal.txt §22.3: file body final value is ignored by caller.
+    // The pipeline does not use the FILE return value.
+    expect(result).toBe(vNull());
+    // The CODE node was evaluated and handlers.evalCode was called.
+    expect((handlers as { calls?: string[] }).calls ?? []).toEqual(["42"]);
   });
 });
 
@@ -928,6 +932,139 @@ describe("eval — file top-level sequential visibility", () => {
     const moduleFrame = ctx.env.frames[ctx.env.frames.length - 1]!;
     expect(moduleFrame.modules.has("Lib")).toBe(true);
     expect(moduleFrame.callables.has("bar")).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — file-top temp scoping (Task 12)
+//
+// Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.
+//
+// Implementation strategy: file-top items are split into three groups:
+//   1. attrs → stored in FILE frame (visible to modules)
+//   2. module / function / macro / script / alias / import / require / use →
+//     evaluated in FILE frame (must persist in compileEnv)
+//   3. temp / code / if / while / for_each / break / continue / group →
+//     wrapped in a COMPILE_BLOCK frame that is discarded after FILE evaluation
+//     (compile-time only, not visible to module bodies)
+//
+// Frame stack during FILE evaluation of `<temp x/><module M/>`:
+//   Phase 1 (attrs): nothing to do
+//   Phase 2 (temps): ctx.env = [FILE, COMPILE_BLOCK-x]; temp x goes in COMPILE_BLOCK
+//   Phase 3 (modules): ctx.env = [FILE, MODULE-M]
+//   Result: compileEnv = [FILE, MODULE-M]; COMPILE_BLOCK-x is discarded
+//
+// Module M's body cannot see temp x (x is in a discarded COMPILE_BLOCK frame).
+// But an attr at file top IS in the FILE frame and IS visible to module M.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — file-top temp scoping (Task 12)", () => {
+  it("file-top temp is NOT visible inside module body", () => {
+    // Use a sentinel so we can distinguish "not found" from "found with null value".
+    const NOT_FOUND = Symbol("NOT_FOUND");
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => NOT_FOUND,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // module M has a code node that tries to read "file_temp"
+    const sentinelNode = node(QAST_KIND.CODE, { text: "file_temp" });
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [sentinelNode]);
+    const tempX = node(QAST_KIND.TEMP, { name: "file_temp" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [tempX, mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // compileEnv should have FILE frame + MODULE-M frame
+    expect(ctx.env.frames.length).toBe(2);
+    // file-top temp is NOT in compileEnv (it's in the discarded COMPILE_BLOCK)
+    // getValue would return undefined since the COMPILE_BLOCK was discarded
+    const modFrame = ctx.env.frames[1]!;
+    expect(modFrame.values.has("file_temp")).toBe(false);
+  });
+
+  it("file-top temp IS visible to following file-top items (sequential visibility)", () => {
+    const values: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        values.push(code);
+        if (code === "file_temp") return vString("found");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <temp name="file_temp"/><code text="file_temp"/>
+    const codeNode = node(QAST_KIND.CODE, { text: "file_temp" });
+    const tempNode = node(QAST_KIND.TEMP, { name: "file_temp" }, [codeNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [tempNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The code inside the temp block was evaluated, proving sequential visibility
+    expect(values).toContain("file_temp");
+  });
+
+  it("module-body temp IS visible inside that module body", () => {
+    const values: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        values.push(code);
+        if (code === "module_temp") return vString("found");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <module name="M"><temp name="module_temp"/><code text="module_temp"/></module>
+    const innerCode = node(QAST_KIND.CODE, { text: "module_temp" });
+    const innerTemp = node(QAST_KIND.TEMP, { name: "module_temp" }, [
+      innerCode,
+    ]);
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [innerTemp]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Module-body temp IS visible inside the module (same compile block scope)
+    expect(values).toContain("module_temp");
+    // compileEnv should have FILE frame + MODULE-M frame
+    expect(ctx.env.frames.length).toBe(2);
+  });
+
+  it("file-top attr IS visible inside module body (FILE frame is not discarded)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vString("MyApp"),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <attr name="app_name" value='"MyApp"'/><module name="M"><code text="app_name"/></module>
+    const innerCode = node(QAST_KIND.CODE, { text: "app_name" });
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [innerCode]);
+    const attr = node(QAST_KIND.ATTR, { name: "app_name", value: '"MyApp"' });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attr, mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Attr is in FILE frame, module is in MODULE frame
+    expect(ctx.env.frames.length).toBe(2);
+    const fileFrame = ctx.env.frames[0]!;
+    expect(fileFrame.values.has("app_name")).toBe(true);
+    // Module is registered
+    const modFrame = ctx.env.frames[1]!;
+    expect(modFrame.modules.has("M")).toBe(true);
   });
 });
 

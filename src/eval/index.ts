@@ -62,6 +62,7 @@ import {
   enterScript,
   enterLoop,
   isInsideLoop,
+  enterCompileBlock,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -120,7 +121,97 @@ function requireCapability(ctx: EvalCtx, kind: string, label?: string): void {
 export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
   // ── File / root ─────────────────────────────────────────────────────────
   if (node.kind === QAST_KIND.FILE) {
-    return evalSeq(node.children, ctx);
+    // Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.
+    //
+    // Strategy: attrs are stored in the FILE frame (they must be visible to
+    // modules per goal.txt §7.4). All other file-top items (temp, code, if, etc.)
+    // are wrapped in a fresh COMPILE_BLOCK frame, which is a sibling of any
+    // module scope — modules push their own MODULE frame on top of the FILE
+    // frame and cannot see into the COMPILE_BLOCK frame.
+    //
+    // This means:
+    //   - FILE frame: contains module/function/macro/script registrations and attrs
+    //   - COMPILE_BLOCK frame: contains file-top temps, code, if, while, etc.
+    //   - MODULE frame: pushed on top of FILE frame; cannot see into COMPILE_BLOCK
+    //
+    // Frame chain during FILE evaluation:
+    //   [FILE] → evalSeq attrs in FILE frame
+    //   [FILE, COMPILE_BLOCK] → evalSeq remaining items in COMPILE_BLOCK frame
+    //   After FILE evaluation: ctx.env = [FILE] (COMPILE_BLOCK is popped)
+    //
+    // When a module is entered (separate evaluate() call):
+    //   ctx.env = [FILE, COMPILE_BLOCK]; enterModule → [FILE, COMPILE_BLOCK, MODULE]
+    //   MODULE frame can see FILE frame (attrs, modules, functions) but NOT
+    //   COMPILE_BLOCK frame (temps).
+    const compileBlock = node.children[0];
+    if (!compileBlock) return vNull();
+
+    // Separate file-top items into three categories:
+    //
+    //  1. attrs → stored in FILE frame (must be visible to modules per goal.txt §7.4)
+    //  2. module-defining items (module, alias, import, require, use) → evaluated in FILE frame
+    //     These affect module visibility and must NOT be inside COMPILE_BLOCK (or their
+    //     frames are lost when we discard COMPILE_BLOCK after Phase 2).
+    //  3. compile-time items (temp, code, if, while, for_each, break, continue, group) →
+    //     wrapped in COMPILE_BLOCK frame to isolate them from module bodies.
+    const attrNodes: QAst[] = [];
+    const moduleDefiningItems: QAst[] = [];
+    const compileTimeItems: QAst[] = [];
+
+    for (const child of compileBlock.children) {
+      if (isAttr(child)) {
+        attrNodes.push(child);
+      } else if (
+        isModule(child) ||
+        isFunction(child) ||
+        isMacro(child) ||
+        isScript(child) ||
+        isAlias(child) ||
+        isImport(child) ||
+        isRequire(child) ||
+        isUse(child)
+      ) {
+        moduleDefiningItems.push(child);
+      } else {
+        compileTimeItems.push(child);
+      }
+    }
+
+    // Phase 1: evaluate attrs directly in FILE frame.
+    for (const attrNode of attrNodes) {
+      const result = evaluate(attrNode, ctx);
+      if (isSignal(result)) return result;
+    }
+
+    // Phase 2: wrap compile-time items in a COMPILE_BLOCK frame and evaluate.
+    // This isolates temps from module bodies (goal.txt §7.4).
+    if (compileTimeItems.length > 0) {
+      const blockFrameEnv = enterCompileBlock(ctx.env);
+      const blockCtx = { ...ctx, env: blockFrameEnv };
+      const blockResult = evalSeq(compileTimeItems, blockCtx);
+      if (isSignal(blockResult)) return blockResult;
+      // Discard the COMPILE_BLOCK frame; temps are compile-time only.
+      const frames = blockCtx.env.frames;
+      if (frames.length >= 2) {
+        // frames[0] = FILE frame, frames[1] = COMPILE_BLOCK frame
+        // Keep FILE frame + everything from frames[2] onward.
+        const preservedFrames = Object.freeze([frames[0]!, ...frames.slice(2)]);
+        ctx.env = Object.freeze({
+          ...blockCtx.env,
+          frames: preservedFrames,
+        });
+      }
+    }
+
+    // Phase 3: evaluate module-defining items (module, alias, import, require, use)
+    // in the FILE frame. These must be in the FILE frame so their effects persist
+    // in compileEnv (discarding COMPILE_BLOCK in Phase 2 would lose them otherwise).
+    for (const item of moduleDefiningItems) {
+      const result = evaluate(item, ctx);
+      if (isSignal(result)) return result;
+    }
+
+    return vNull();
   }
 
   // ── Compile block (file-top, module body, function body, macro body) ─────
