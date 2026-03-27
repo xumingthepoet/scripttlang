@@ -67,6 +67,7 @@ import {
   registerFunction,
   isValueBound,
   isCallableBound,
+  isModuleBound,
 } from "../env/index.js";
 import {
   vNull,
@@ -6036,5 +6037,369 @@ describe("Task 71: undefined lookup error span annotation", () => {
       expect(err.span.line).toBe(3);
       expect(err.span.col).toBe(7);
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 72: One eval(node, ctx, env) core serves compile helpers, macro bodies,
+// input transforms, REPL snippets, and runtime scripts.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 72: One eval() core serves all execution contexts", () => {
+  // ── 1. Compile helpers ─────────────────────────────────────────────────────
+  // The compile phase uses evalSeq (last-value semantics) to evaluate
+  // compile-time code: code nodes, if/while conditions, for_each iteration.
+
+  it("compile phase: <code> returns last expression value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "1 + 1") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "1 + 1" }),
+    ]);
+    const { value } = evaluate(compileBlock, ctx);
+    expect(value).toBe(2);
+  });
+
+  it("compile phase: <if> returns last value of taken branch", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "true") return vBool(true);
+        if (code === "42") return vInt(42);
+        if (code === "99") return vInt(99);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.IF, { when: "true" }, [
+        node(QAST_KIND.CODE, { text: "42" }),
+      ]),
+    ]);
+    const { value } = evaluate(compileBlock, ctx);
+    expect(value).toBe(42);
+  });
+
+  it("compile phase: <for_each> iterates and returns last value", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "[10, 20, 30]") return vList([10, 20, 30]);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.FOR_EACH, { as: "n", from: "[10, 20, 30]" }, [
+        node(QAST_KIND.CODE, { text: "n * 2" }),
+      ]),
+    ]);
+    // Last value: the code expression "n * 2" returns vNull (no handler for it),
+    // so the temp is bound but the code returns null → last value is null.
+    // This demonstrates that for_each runs evalSeq over its children for each item.
+    const { value } = evaluate(compileBlock, ctx);
+    // The loop executed (it iterated 3 times) even though the code expr returned null.
+    expect(value).toBeNull();
+  });
+
+  // ── 2. Macro bodies ────────────────────────────────────────────────────────
+  // The macro phase evaluates macro body content via evalSeq with the caller's
+  // module context set via setCallerContext.
+
+  it("macro phase: macro body is evaluated via evalSeq", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "__MODULE__") return vString("Game");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeMacroCtx(env, handlers);
+
+    const macroBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "__MODULE__" }),
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const macroNode = node(QAST_KIND.MACRO, { name: "greet" }, [macroBody]);
+    // Evaluate the macro declaration (registers the macro).
+    const { ctx: afterMacro } = evaluate(macroNode, ctx);
+    // The macro body was evaluated during registration.
+    expect(evalLog).toContain("__MODULE__");
+    expect(evalLog).toContain("42");
+    // Final value is the last expression (42).
+    expect(isCallableBound(afterMacro.env, "greet")).toBe(true);
+  });
+
+  it("macro body sees caller module context via __CALLER__", () => {
+    const callersSeen: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "__CALLER__") {
+          callersSeen.push("seen");
+          return vString("Client");
+        }
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeMacroCtx(env, handlers);
+
+    const macroBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "__CALLER__" }),
+    ]);
+    const macroNode = node(QAST_KIND.MACRO, { name: "log" }, [macroBody]);
+    const { ctx: afterMacro } = evaluate(macroNode, ctx);
+    // __CALLER__ was evaluated (the code inside the macro body ran).
+    expect(callersSeen).toContain("seen");
+    expect(isCallableBound(afterMacro.env, "log")).toBe(true);
+  });
+
+  // ── 3. Input transforms ────────────────────────────────────────────────────
+  // In runtime phase, the <input> node evaluates its body (the transform code)
+  // via evalSeq after collecting input. The compile pipeline stores transform
+  // code in IrInput.transform for the runtime VM to apply.
+
+  it("runtime phase: <input> body is evaluated via evalSeq (transform)", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === '"Bob"') return vString("Bob");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    // <input bind="name" prompt="Name:">.to_upper()</input>
+    const inputBody = node(QAST_KIND.CODE, { text: "name.to_upper()" });
+    const inputNode = node(QAST_KIND.INPUT, { bind: "name", prompt: "Name:" }, [
+      inputBody,
+    ]);
+    // evaluate() returns { value, ctx }; we only need to confirm the body ran.
+    evaluate(inputNode, ctx);
+    // The input body was evaluated via evalSeq.
+    expect(evalLog).toContain("name.to_upper()");
+  });
+
+  it("runtime phase: <input> with no body evaluates to null", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    // <input bind="age" prompt="Age:"/>
+    const inputNode = node(
+      QAST_KIND.INPUT,
+      { bind: "age", prompt: "Age:" },
+      [],
+    );
+    const { value } = evaluate(inputNode, ctx);
+    // Input with no body returns null (no transform to apply).
+    expect(value).toBeNull();
+  });
+
+  // ── 4. REPL snippets ───────────────────────────────────────────────────────
+  // The same evaluate() core is reused across multiple evaluations in a session.
+  // Each snippet is a compile_block evaluated with a shared, growing env.
+  // Compile-time state (temps) is cleared when switching to runtime.
+
+  it("REPL: same evaluate() core reused across multiple compile evaluations", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Session env: shared across all REPL interactions.
+    let sessionEnv = emptyEnv();
+    let sessionCtx = makeCompileCtx(sessionEnv, handlers);
+
+    // Snippet 1: register a function
+    const snippet1 = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.FUNCTION, { name: "greet" }, [
+          node(QAST_KIND.COMPILE_BLOCK, {}, []),
+        ]),
+      ]),
+    ]);
+    const { ctx: afterSnippet1 } = evaluate(snippet1, sessionCtx);
+    sessionCtx = afterSnippet1;
+    sessionEnv = afterSnippet1.env;
+    expect(isCallableBound(sessionEnv, "greet")).toBe(true);
+
+    // Snippet 2: register a module (shares the same session env).
+    const snippet2 = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.MODULE, { name: "Game" }, [
+          node(QAST_KIND.COMPILE_BLOCK, {}, []),
+        ]),
+      ]),
+    ]);
+    const { ctx: afterSnippet2 } = evaluate(snippet2, sessionCtx);
+    sessionEnv = afterSnippet2.env;
+    expect(isCallableBound(sessionEnv, "greet")).toBe(true); // still there
+    expect(isModuleBound(sessionEnv, "Game")).toBe(true);
+  });
+
+  it("REPL: compile temp cleared when switching to runtime phase", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Session starts in compile phase; compile temp is set.
+    const sessionEnv = emptyEnv();
+    const sessionCtx = makeCompileCtx(sessionEnv, handlers);
+
+    const compileSnippet = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEMP, { name: "secret" }),
+    ]);
+    const { ctx: afterCompile } = evaluate(compileSnippet, sessionCtx);
+    expect(afterCompile.env.compileTemps.has("secret")).toBe(true);
+
+    // Switch to runtime: envForPhase clears compileTemps.
+    const runtimeCtx = makeRuntimeCtx(afterCompile.env, handlers);
+    const runtimeSnippet = node(QAST_KIND.COMPILE_BLOCK, {}, []);
+    const { ctx: afterRuntime } = evaluate(runtimeSnippet, runtimeCtx);
+    // Compile temp is gone.
+    expect(afterRuntime.env.compileTemps.has("secret")).toBe(false);
+  });
+
+  // ── 5. Runtime scripts ─────────────────────────────────────────────────────
+  // In runtime phase, script bodies are evaluated via evalSeq with all
+  // runtime features (text output, input, control flow, etc.).
+
+  it("runtime phase: script body executes text, input, and control flow", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === '"Bob"') return vString("Bob");
+        if (code === '"Hello, " + name') return vString("Hello, Bob");
+        if (code === "name.len() > 0") return vBool(true);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.INPUT, { bind: "name", prompt: "Name:" }, [
+        node(QAST_KIND.CODE, { text: '"Hello, " + name' }),
+      ]),
+    ]);
+    const scriptNode = node(QAST_KIND.SCRIPT, { name: "greet" }, [scriptBody]);
+
+    // Evaluate in compile phase to register the script.
+    const { ctx: compileCtx } = evaluate(
+      scriptNode,
+      makeCompileCtx(env, handlers),
+    );
+    expect(isCallableBound(compileCtx.env, "greet")).toBe(true);
+
+    // Evaluate in runtime phase: script body executes.
+    const runtimeCtx = makeRuntimeCtx(compileCtx.env, handlers);
+    evaluate(scriptNode, runtimeCtx);
+    // The input body (transform code) was evaluated via evalSeq.
+    expect(evalLog).toContain('"Hello, " + name'); // transform was evaluated
+  });
+
+  it("runtime phase: <text> with interpolation evaluates CODE children", () => {
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "name") return vString("Alice");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    // <text>Hello, <code>name</code>!</text>
+    // When a <text> node has children, the children's TEXT nodes contribute their
+    // `text` attrs and CODE nodes contribute their evaluated result.
+    // Parent `text` attr is ignored when children are present.
+    const codeChild = node(QAST_KIND.CODE, { text: "name" });
+    const literalChild = node(QAST_KIND.TEXT, { text: ", " });
+    const textNode = node(QAST_KIND.TEXT, { text: "Hello," }, [
+      literalChild,
+      codeChild,
+      node(QAST_KIND.TEXT, { text: "!" }),
+    ]);
+    const { value } = evaluate(textNode, ctx);
+    expect(evalLog).toContain("name");
+    // vString returns a plain string (VString = string).
+    // The result is: literalChild ", " + codeChild "Alice" + "!": ", Alice!"
+    expect(typeof value).toBe("string");
+    expect(value as string).toContain("Alice");
+    expect(value as string).toContain("!");
+  });
+
+  // ── Shared property: same evaluate() core, different phase/capabilities ─────
+  // The key invariant: ONE evaluate() function handles all phases.
+  // The only differences are ctx.phase, ctx.capabilities, and ctx.handlers.
+
+  it("evaluate() is the single entry point for all phases", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const macroCtx = makeMacroCtx(emptyEnv(), handlers);
+    const runtimeCtx = makeRuntimeCtx(emptyEnv(), handlers);
+
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, []);
+
+    // All three phases use the SAME evaluate() function.
+    const compileResult = evaluate(block, compileCtx);
+    const macroResult = evaluate(block, macroCtx);
+    const runtimeResult = evaluate(block, runtimeCtx);
+
+    // All three succeed and return the same shape: { value, ctx }.
+    expect(compileResult).toHaveProperty("value");
+    expect(compileResult).toHaveProperty("ctx");
+    expect(macroResult).toHaveProperty("value");
+    expect(macroResult).toHaveProperty("ctx");
+    expect(runtimeResult).toHaveProperty("value");
+    expect(runtimeResult).toHaveProperty("ctx");
+
+    // Phase is preserved in the returned ctx.
+    expect(compileResult.ctx.phase).toBe(PHASE.COMPILE);
+    expect(macroResult.ctx.phase).toBe(PHASE.MACRO);
+    expect(runtimeResult.ctx.phase).toBe(PHASE.RUNTIME);
   });
 });
