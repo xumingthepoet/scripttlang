@@ -1056,3 +1056,325 @@ describe("Task 21: mixed file fixture lowering", () => {
     expect(innerScript.children[0].kind).toBe(QAST_KIND.TEXT);
   });
 });
+
+/**
+ * Task 22 — Lower module bodies with nested modules, vars, attrs, functions,
+ * macros, scripts, and compile-block nodes into typed QAST views.
+ *
+ * Verifies that the CST→QAST lowering pass correctly handles all allowed
+ * module-body children in isolation and in combination.
+ */
+describe("Task 22: lower module bodies", () => {
+  // ── Module body with all declaration types ───────────────────────────────
+
+  it("lowers module body with all declaration types", () => {
+    const src = `<module name="M">
+      <attr name="title" mode="persist" value="My Module"/>
+      <var name="counter"/>
+      <temp name="tmp" init="0"/>
+      <function name="add" args="a,b"><code>a + b</code></function>
+      <macro name="m"><code>quote{ 1 }</code></macro>
+      <script name="main"><text>hello</text></script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.kind).toBe(QAST_KIND.MODULE);
+    expect(mod.children.length).toBe(6);
+
+    expect(mod.children[0].kind).toBe(QAST_KIND.ATTR);
+    expect(attr(mod.children[0], "name")).toBe("title");
+    expect(attr(mod.children[0], "mode")).toBe("persist");
+
+    expect(mod.children[1].kind).toBe(QAST_KIND.VAR);
+    expect(attr(mod.children[1], "name")).toBe("counter");
+
+    expect(mod.children[2].kind).toBe(QAST_KIND.TEMP);
+    expect(attr(mod.children[2], "name")).toBe("tmp");
+
+    expect(mod.children[3].kind).toBe(QAST_KIND.FUNCTION);
+    expect(attr(mod.children[3], "name")).toBe("add");
+    expect(attr(mod.children[3], "args")).toBe("a,b");
+
+    expect(mod.children[4].kind).toBe(QAST_KIND.MACRO);
+    expect(attr(mod.children[4], "name")).toBe("m");
+
+    expect(mod.children[5].kind).toBe(QAST_KIND.SCRIPT);
+    expect(attr(mod.children[5], "name")).toBe("main");
+  });
+
+  it("lowers nested modules inside a module body", () => {
+    const src = `<module name="Outer">
+      <module name="Inner1">
+        <script name="s1"><text>s1</text></script>
+      </module>
+      <module name="Inner2">
+        <function name="f"><code>42</code></function>
+        <module name="Deep"/>
+      </module>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const outer = qfile.children[0].children[0];
+    expect(outer.children.length).toBe(2);
+
+    const inner1 = outer.children[0];
+    expect(inner1.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(inner1, "name")).toBe("Inner1");
+    expect(inner1.children.length).toBe(1);
+    expect(inner1.children[0].kind).toBe(QAST_KIND.SCRIPT);
+
+    const inner2 = outer.children[1];
+    expect(inner2.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(inner2, "name")).toBe("Inner2");
+    expect(inner2.children.length).toBe(2); // function + inner module
+
+    const deep = inner2.children[1];
+    expect(deep.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(deep, "name")).toBe("Deep");
+  });
+
+  it("lowers module body with compile-block nodes (if/while/for_each)", () => {
+    const src = `<module name="M">
+      <if when="debug">
+        <code>log("debug")</code>
+      </if>
+      <while when="running">
+        <code>step()</code>
+      </while>
+      <for_each from="items" as="item">
+        <code>process(item)</code>
+      </for_each>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.children.length).toBe(3);
+
+    const iff = mod.children[0];
+    expect(iff.kind).toBe(QAST_KIND.IF);
+    expect(attr(iff, "when")).toBe("debug");
+    expect(iff.children.length).toBe(1);
+
+    const w = mod.children[1];
+    expect(w.kind).toBe(QAST_KIND.WHILE);
+    expect(attr(w, "when")).toBe("running");
+    expect(w.children.length).toBe(1);
+
+    const fe = mod.children[2];
+    expect(fe.kind).toBe(QAST_KIND.FOR_EACH);
+    expect(attr(fe, "from")).toBe("items");
+    expect(attr(fe, "as")).toBe("item");
+    expect(fe.children.length).toBe(1);
+  });
+
+  it("lowers module body with group wrapping multiple items", () => {
+    const src = `<module name="M">
+      <group>
+        <function name="f"><code>1</code></function>
+        <function name="g"><code>2</code></function>
+      </group>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.children.length).toBe(1);
+
+    const grp = mod.children[0];
+    expect(grp.kind).toBe(QAST_KIND.GROUP);
+    expect(grp.children.length).toBe(2);
+    expect(grp.children[0].kind).toBe(QAST_KIND.FUNCTION);
+    expect(grp.children[1].kind).toBe(QAST_KIND.FUNCTION);
+  });
+
+  it("lowers module body with directive nodes (alias/import/require/use)", () => {
+    const src = `<module name="M">
+      <alias as="G" from="Game"/>
+      <import function="format" from="Utils"/>
+      <require module="Macros"/>
+      <use module="MyMacros" opts="opt: 1"/>
+      <script name="main"><text>hi</text></script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.children.length).toBe(5);
+
+    expect(mod.children[0].kind).toBe(QAST_KIND.ALIAS);
+    expect(attr(mod.children[0], "as")).toBe("G");
+    expect(attr(mod.children[0], "from")).toBe("Game");
+
+    expect(mod.children[1].kind).toBe(QAST_KIND.IMPORT);
+    expect(attr(mod.children[1], "function")).toBe("format");
+    expect(attr(mod.children[1], "from")).toBe("Utils");
+
+    expect(mod.children[2].kind).toBe(QAST_KIND.REQUIRE);
+    expect(attr(mod.children[2], "module")).toBe("Macros");
+
+    expect(mod.children[3].kind).toBe(QAST_KIND.USE);
+    expect(attr(mod.children[3], "module")).toBe("MyMacros");
+
+    expect(mod.children[4].kind).toBe(QAST_KIND.SCRIPT);
+  });
+
+  it("lowers module body with script containing all runtime node types", () => {
+    const src = `<module name="M">
+      <script name="s">
+        <text>Hello</text>
+        <input bind="name" prompt="Name:"/>
+        <code>x = 1</code>
+        <call script="@M.other"/>
+        <goto script="@M.next"/>
+        <return code="0"/>
+        <end/>
+      </script>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const script = qfile.children[0].children[0].children[0];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.children.length).toBe(7);
+    expect(script.children[0].kind).toBe(QAST_KIND.TEXT);
+    expect(script.children[1].kind).toBe(QAST_KIND.INPUT);
+    expect(script.children[2].kind).toBe(QAST_KIND.CODE);
+    expect(script.children[3].kind).toBe(QAST_KIND.CALL);
+    expect(script.children[4].kind).toBe(QAST_KIND.GOTO);
+    expect(script.children[5].kind).toBe(QAST_KIND.RETURN);
+    expect(script.children[6].kind).toBe(QAST_KIND.END);
+  });
+
+  it("module body lowering is idempotent (re-lowering same module produces same structure)", () => {
+    const src = `<module name="M">
+      <attr name="v" mode="persist" value="1"/>
+      <function name="f"><code>1</code></function>
+      <script name="s"><text>x</text></script>
+    </module>`;
+    const doc1 = parseXml(src);
+    const doc2 = parseXml(src);
+    const qfile1 = lowerFile(doc1);
+    const qfile2 = lowerFile(doc2);
+
+    const mod1 = qfile1.children[0].children[0];
+    const mod2 = qfile2.children[0].children[0];
+
+    expect(mod1.kind).toBe(mod2.kind);
+    expect(mod1.children.length).toBe(mod2.children.length);
+    for (let i = 0; i < mod1.children.length; i++) {
+      expect(mod1.children[i]!.kind).toBe(mod2.children[i]!.kind);
+    }
+  });
+
+  it("deeply nested module body preserves canonical shape on every node", () => {
+    const src = `<module name="A">
+      <module name="B">
+        <module name="C">
+          <function name="f"><code>1</code></function>
+          <macro name="m"><code>quote{ 1 }</code></macro>
+          <script name="s"><text>x</text></script>
+          <if when="true"><code>x</code></if>
+        </module>
+      </module>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    function assertCanonical(node: QAst): void {
+      expect(typeof node.id).toBe("number");
+      expect(typeof node.kind).toBe("string");
+      expect(typeof node.head).toBe("string");
+      expect(node.attrs).toBeInstanceOf(Map);
+      expect(Array.isArray(node.children)).toBe(true);
+      expect(Object.isFrozen(node.children)).toBe(true);
+      expect(node.meta.span).toBeDefined();
+    }
+
+    function walk(node: QAst): void {
+      assertCanonical(node);
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+
+    expect(() => walk(qfile)).not.toThrow();
+  });
+
+  it("module body lowering handles whitespace-only text children correctly", () => {
+    // Indentation whitespace in module body should be filtered out
+    const src = `<module name="M">
+
+      <function name="f"><code>1</code></function>
+
+      <script name="s"><text>x</text></script>
+
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    // Only function and script remain (whitespace filtered)
+    expect(mod.children.length).toBe(2);
+    expect(mod.children[0].kind).toBe(QAST_KIND.FUNCTION);
+    expect(mod.children[1].kind).toBe(QAST_KIND.SCRIPT);
+  });
+
+  it("module body lowering preserves source order for all children", () => {
+    const src = `<module name="M">
+      <attr name="a1" mode="persist" value="1"/>
+      <function name="f1"><code>1</code></function>
+      <script name="s1"><text>x</text></script>
+      <attr name="a2" mode="persist" value="2"/>
+      <function name="f2"><code>2</code></function>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.children.length).toBe(5);
+    expect(attr(mod.children[0], "name")).toBe("a1");
+    expect(attr(mod.children[1], "name")).toBe("f1");
+    expect(attr(mod.children[2], "name")).toBe("s1");
+    expect(attr(mod.children[3], "name")).toBe("a2");
+    expect(attr(mod.children[4], "name")).toBe("f2");
+  });
+
+  it("multiple top-level modules each have their own body correctly lowered", () => {
+    const src = `<module name="A">
+      <script name="a_s"><text>a</text></script>
+    </module>
+    <module name="B">
+      <function name="b_f"><code>1</code></function>
+    </module>
+    <module name="C">
+      <macro name="c_m"><code>quote{ 1 }</code></macro>
+    </module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const items = qfile.children[0].children;
+    expect(items.length).toBe(3);
+
+    const modA = items[0];
+    expect(modA.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(modA, "name")).toBe("A");
+    expect(modA.children.length).toBe(1);
+    expect(modA.children[0].kind).toBe(QAST_KIND.SCRIPT);
+
+    const modB = items[1];
+    expect(modB.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(modB, "name")).toBe("B");
+    expect(modB.children.length).toBe(1);
+    expect(modB.children[0].kind).toBe(QAST_KIND.FUNCTION);
+
+    const modC = items[2];
+    expect(modC.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(modC, "name")).toBe("C");
+    expect(modC.children.length).toBe(1);
+    expect(modC.children[0].kind).toBe(QAST_KIND.MACRO);
+  });
+});

@@ -280,7 +280,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies lower module bodies with nested modules, vars, attrs, functions, macros, scripts, and compile-block nodes into typed QAST views."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",
