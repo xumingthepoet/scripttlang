@@ -2493,3 +2493,46 @@ Key architectural decisions
   or `(none)` for nodes with no valid attributes
 - validateAttrs skips node kinds not in ALLOWED_ATTRS (defensive for future kinds)
 - RETURN has no valid attributes; its "code" is expressed via children in the IR
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 45 (2026-03-27) — Task 44: GROUP as generic ordered child container
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 44 (index 44): "Represent group as a generic ordered child
+  container that can live in compile and runtime blocks."
+- GROUP is already fully implemented as a generic ordered child container:
+  * QGroup interface: `readonly kind: "group"; readonly children: readonly QAst[]`
+  * Present in both COMPILE_BLOCK_ITEMS and SCRIPT_ITEMS validation sets
+  * Present in FILE_TOP_ITEMS and MODULE_CHILDREN
+  * Recognized as block container in normalize/view.ts isBlockContainer()
+  * Evaluated in both compile and runtime contexts with last-value semantics
+  * Normalized by recursively normalizing children
+  * IR lowering strips GROUP and emits children directly
+- Added 4 new pipeline tests in src/pipeline/pipeline.test.ts:
+  1. GROUP in script (runtime context) — preserves TEXT and CODE children
+  2. GROUP in module body (compile context) — preserves TEMP and CODE children
+  3. Empty GROUP compiles cleanly in both compile and runtime contexts
+  4. Nested GROUPs preserve child ordering through the pipeline
+
+Verification recorded this session
+- 2026-03-27: npm run build -> passed
+- 2026-03-27: npm run check -> 1166 tests (4 new), 0 lint errors, 0 format errors
+- Task 44 marked as passing in feature_list.json
+
+Completion status
+- 45/200 tasks passing (task 44: GROUP as generic ordered child container)
+
+Current worktree notes
+- Clean git state after this commit (f6997c9)
+- No uncommitted changes
+- Next task to implement: Task 45 (index 45) — "Parse nested modules and
+  absolute module names without confusing alias references for real module
+  declarations."
+
+Key architectural notes
+- GROUP's generic nature: `children: readonly QAst[]` with no special attrs
+- GROUP is allowed everywhere a block container is allowed (compile or runtime)
+- Allowed children depend on containing context (compile-block vs script items)
+- GROUP normalizes: recursively normalizes children, preserves structure
+- GROUP in IR: stripped; children emitted directly into instruction stream
