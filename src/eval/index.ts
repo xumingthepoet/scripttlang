@@ -221,11 +221,47 @@ export function evaluate(
       }
     }
 
-    // Phase 3: evaluate module-defining items in the FILE frame.
+    // Phase 3a: register all module-defining items in the FILE frame.
+    // Callable bodies are NOT evaluated here in runtime phase (capability not allowed).
+    // In compile/macro phase, function/macro bodies ARE evaluated here (null return).
+    // In runtime phase, this step is skipped — compileEnv already has all callables
+    // registered; Phase 3b handles body evaluation directly.
+    if (ctx.phase !== PHASE.RUNTIME) {
+      for (const item of moduleDefiningItems) {
+        const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+        ctx = itemCtx;
+        if (isSignal(iv)) return { value: iv, ctx };
+      }
+    }
+
+    // Phase 3b: evaluate callable bodies (function, macro, script) in source order.
+    // In compile/macro phase: function/macro bodies are evaluated here (via evaluate).
+    //   Script bodies: evaluate (pushes SCRIPT frame, evaluates in runtime).
+    // In runtime phase: script bodies use evaluate; function/macro bodies use evalSeq
+    //   directly to bypass the function-node capability check (functions are pre-
+    //   registered in compileEnv and invoked via call nodes, not evaluate(fn, ctx)).
+    // NOTE: re-registering a callable in this phase is idempotent (overwrites the
+    // existing entry in FILE.locals) and pushes a FUNCTION/MACRO/SCRIPT frame for
+    // body evaluation. The extra frame is acceptable.
     for (const item of moduleDefiningItems) {
-      const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
-      ctx = itemCtx;
-      if (isSignal(iv)) return { value: iv, ctx };
+      if (isFunction(item) || isMacro(item)) {
+        if (ctx.phase === PHASE.RUNTIME) {
+          // In runtime phase, function/macro nodes are not runtime-capable.
+          // Directly evaluate the body via evalSeq (the callable is pre-registered
+          // in compileEnv from the compile phase).
+          const { value: lv, ctx: bodyCtx } = evalSeq(item.children, ctx);
+          ctx = bodyCtx;
+          if (isSignal(lv)) return { value: lv, ctx };
+        } else {
+          const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+          ctx = itemCtx;
+          if (isSignal(iv)) return { value: iv, ctx };
+        }
+      } else if (isScript(item)) {
+        const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+        ctx = itemCtx;
+        if (isSignal(iv)) return { value: iv, ctx };
+      }
     }
 
     return { value: vNull(), ctx };
@@ -255,11 +291,88 @@ export function evaluate(
     // enterModule will additionally push a MODULE frame for the module body's scope.
     const withModuleDef = registerModule(ctx.env, moduleRef);
     const innerEnv = enterModule(withModuleDef, moduleRef);
-    const innerCtx = { ...ctx, env: innerEnv };
-    const { value: lv, ctx: innerResultCtx } = evalSeq(node.children, innerCtx);
+    let innerCtx = { ...ctx, env: innerEnv };
+
+    // Two-phase evaluation of module children:
+    //
+    // Phase 1 (attrs): attr nodes → stored in MODULE frame.
+    //
+    // Phase 2 (register all): ALL moduleDefiningItems are evaluated in
+    //   MODULE frame. This includes nested MODULEs (which get their own
+    //   MODULE frame pushed), and all other items (alias, import, require,
+    //   use, function, macro, script). Callable bodies are NOT evaluated
+    //   (function/macro handlers skip body eval in compile phase).
+    //
+    // Phase 3a (non-callable FILE-level items): ONLY non-MODULE, non-callable
+    //   items (alias, import, require, use) are evaluated in the FILE frame.
+    //   MODULE items are SKIPPED here because Phase 2 already entered them
+    //   and processed their children. This prevents double-frame creation.
+    //
+    // Phase 3b (callable bodies): function/macro/script bodies are evaluated
+    //   in source order. In compile/macro phase, function/macro bodies are
+    //   NOT evaluated (null); script bodies ARE evaluated in runtime phase.
+    //
+    // This ordering ensures:
+    //   - All callables in a scope are registered before any body is resolved.
+    //   - Module-level compile-time items (temp, code) see all callables.
+    //   - Forward references within a scope always work.
+    //   - No double-MODULE-frame creation for nested modules.
+    const attrNodes: QAst[] = [];
+    const compileTimeItems: QAst[] = [];
+    const moduleDefiningItems: QAst[] = [];
+
+    for (const child of node.children) {
+      if (isAttr(child)) {
+        attrNodes.push(child);
+      } else if (
+        isTemp(child) ||
+        isCode(child) ||
+        isIf(child) ||
+        isWhile(child) ||
+        isForEach(child) ||
+        isBreak(child) ||
+        isContinue(child) ||
+        isGroup(child) ||
+        isCompileBlock(child)
+      ) {
+        compileTimeItems.push(child);
+      } else if (isVar(child)) {
+        // var is a module-level runtime global — evaluate and store in MODULE frame.
+        compileTimeItems.push(child);
+      } else {
+        // isModule | isFunction | isMacro | isScript | isAlias | isImport |
+        // isRequire | isUse
+        moduleDefiningItems.push(child);
+      }
+    }
+
+    // Phase 1: attrs in MODULE frame.
+    for (const attrNode of attrNodes) {
+      const { value: av, ctx: attrCtx } = evaluate(attrNode, innerCtx);
+      if (isSignal(av)) return { value: av, ctx };
+      innerCtx = attrCtx;
+    }
+
+    // Phase 2: register all moduleDefiningItems (including nested MODULEs) in
+    // MODULE frame. Callable bodies are NOT evaluated (compile phase skips them).
+    for (const item of moduleDefiningItems) {
+      const { value: iv, ctx: itemCtx } = evaluate(item, innerCtx);
+      if (isSignal(iv)) return { value: iv, ctx };
+      innerCtx = itemCtx;
+    }
+
+    // Phase 3: compile-time items in MODULE frame (persist; callable bodies see them).
+    for (const ctItem of compileTimeItems) {
+      const { value: cv, ctx: ctCtx } = evaluate(ctItem, innerCtx);
+      if (isSignal(cv)) return { value: cv, ctx };
+      innerCtx = ctCtx;
+    }
+
+    // innerCtx.env now has the complete MODULE frame (with all children processed).
+    // Propagate it back to the FILE-level ctx so subsequent FILE items see it.
     return {
-      value: lv,
-      ctx: { ...ctx, env: innerResultCtx.env },
+      value: vNull(),
+      ctx: { ...ctx, env: innerCtx.env },
     };
   }
 

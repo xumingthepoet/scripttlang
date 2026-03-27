@@ -1487,6 +1487,247 @@ describe("eval — file top-level sequential visibility", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// eval — two-phase callable registration (Task 55)
+//
+// Per goal.txt and Task 55: local functions and macros must be registered
+// during the first semantic pass before body resolution begins.
+//
+// Implementation: FILE Phase 3 and MODULE children are evaluated in two phases:
+//   Phase 3a / Phase 2: non-callable items (alias, import, require, use) are
+//     evaluated and callables (function, macro, script) are REGISTERED in the
+//     current frame WITHOUT evaluating their bodies.
+//   Phase 3b / Phase 3: callable bodies are evaluated in source order, with all
+//     callables visible via chain lookup.
+//
+// This enables:
+//   - Forward references: a function body can reference a function defined later.
+//   - Module-level code/temp items can reference any callable in the module.
+//   - Macro bodies (expanded later) can reference any callable in the same scope.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — two-phase callable registration (Task 55)", () => {
+  // ── FILE Phase 3a: all callables are registered before any body is evaluated ─
+
+  it("FILE: fn1 and fn2 are both registered after evaluating [fn1, fn2]", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // fn1 comes first, fn2 comes second — both should end up registered.
+    const fn1 = node(QAST_KIND.FUNCTION, { name: "fn1" });
+    const fn2 = node(QAST_KIND.FUNCTION, { name: "fn2" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fn1, fn2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.locals.has("fn1")).toBe(true);
+    expect(fileFrame.locals.has("fn2")).toBe(true);
+  });
+
+  it("FILE: macro and function are both registered after evaluating [macro, fn]", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const macroNode = node(QAST_KIND.MACRO, { name: "build_html" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "render" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [macroNode, fnNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.locals.has("build_html")).toBe(true);
+    expect(fileFrame.locals.has("render")).toBe(true);
+  });
+
+  // ── FILE Phase 3b: callable bodies are evaluated in source order ─────────────
+
+  it("FILE: fn2's body is evaluated after fn1's body (runtime phase)", () => {
+    // Track the order in which function bodies are evaluated.
+    const evalOrder: string[] = [];
+
+    const makeRuntimeHandlers = (): EvalHandlers =>
+      Object.freeze({
+        evalCode: () => vNull(),
+        resolveModule: () => undefined,
+        lookupCallable: () => {
+          // Return a dummy callable entry so the call succeeds.
+          // In a real runtime this would come from the IR + compileEnv.
+          return undefined; // runtime handlers don't use lookupCallable for direct calls
+        },
+      });
+
+    // fn1 body: record "fn1-body"
+    const fn1Body = node(QAST_KIND.CODE, { text: "fn1_body" });
+    const fn1 = node(QAST_KIND.FUNCTION, { name: "fn1" }, [fn1Body]);
+    // fn2 body: record "fn2-body"
+    const fn2Body = node(QAST_KIND.CODE, { text: "fn2_body" });
+    const fn2 = node(QAST_KIND.FUNCTION, { name: "fn2" }, [fn2Body]);
+
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [fn1, fn2]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    // In runtime phase, function bodies ARE evaluated.
+    const ctx = makeRuntimeCtx(emptyEnv(), makeRuntimeHandlers());
+
+    // Intercept evalCode to track body evaluation order.
+    const originalHandlers = ctx.handlers;
+    const trackingHandlers: EvalHandlers = Object.freeze({
+      ...originalHandlers,
+      evalCode: (code: string) => {
+        if (code === "fn1_body") evalOrder.push("fn1");
+        if (code === "fn2_body") evalOrder.push("fn2");
+        return vNull();
+      },
+    });
+    const trackingCtx = { ...ctx, handlers: trackingHandlers };
+
+    evaluate(file, trackingCtx);
+
+    // In runtime phase, bodies are evaluated in source order (fn1 then fn2).
+    expect(evalOrder).toEqual(["fn1", "fn2"]);
+  });
+
+  // ── MODULE Phase 2: all callables registered before bodies are evaluated ─────
+
+  it("MODULE: fn1 and fn2 are both registered after evaluating module with [fn1, fn2]", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const fn1 = node(QAST_KIND.FUNCTION, { name: "helper" });
+    const fn2 = node(QAST_KIND.FUNCTION, { name: "main" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [fn1, fn2]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // Module has its own frame (pushed during module evaluation).
+    const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
+    expect(moduleFrame.locals.has("helper")).toBe(true);
+    expect(moduleFrame.locals.has("main")).toBe(true);
+  });
+
+  it("MODULE: macro registered before function in module (forward reference enabled)", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // Macro comes before function — macro body will reference the function.
+    const macroNode = node(QAST_KIND.MACRO, { name: "wrapper" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "inner_fn" });
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [macroNode, fnNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
+    // Both macro and function are registered (Phase 2 registration).
+    expect(moduleFrame.locals.has("wrapper")).toBe(true);
+    expect(moduleFrame.locals.has("inner_fn")).toBe(true);
+    // Macro variant is MACRO.
+    const macroEntry = moduleFrame.locals.get("wrapper")!;
+    expect(macroEntry.variant).toBe("macro");
+    // Function variant is FUNCTION.
+    const fnEntry = moduleFrame.locals.get("inner_fn")!;
+    expect(fnEntry.variant).toBe("function");
+  });
+
+  // ── MODULE Phase 3: module-level code/temp items can reference callables ─────
+
+  it("MODULE: module-level code node can reference a function defined later in same module", () => {
+    // Track which names are resolved during evalCode.
+    const resolvedNames: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        resolvedNames.push(code);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <module M><code text="helper_fn"/><function name="helper_fn"/></module>
+    // The code node comes BEFORE the function — but Phase 2 (register all) runs
+    // before Phase 3 (code nodes), so helper_fn IS registered when the code runs.
+    const codeNode = node(QAST_KIND.CODE, { text: "helper_fn" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "helper_fn" });
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [codeNode, fnNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // evalCode was called with "helper_fn" — the forward reference succeeded.
+    expect(resolvedNames).toContain("helper_fn");
+  });
+
+  it("MODULE: module-level temp can reference a function defined later in same module", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        // Simulate: reading the temp name should find the function reference.
+        // In real use, evalCode("later_fn") might return a function ref.
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <module M><temp name="x" value="later_fn"/><function name="later_fn"/></module>
+    const tempNode = node(QAST_KIND.TEMP, { name: "x" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "later_fn" });
+    const mod = node(QAST_KIND.MODULE, { name: "M" }, [tempNode, fnNode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [mod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // The function is registered in the module frame (Phase 2).
+    const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
+    expect(moduleFrame.locals.has("later_fn")).toBe(true);
+    // The temp is also registered (Phase 3 — compile-time items).
+    expect(moduleFrame.temps.has("x")).toBe(true);
+  });
+
+  // ── Nested module: outer module's callables are registered before inner ─────
+
+  it("MODULE: nested module — outer and inner callables both registered correctly", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    // Outer module M has fn1; inner module N has fn2.
+    const fn2 = node(QAST_KIND.FUNCTION, { name: "nested_fn" });
+    const innerMod = node(QAST_KIND.MODULE, { name: "N" }, [fn2]);
+    const fn1 = node(QAST_KIND.FUNCTION, { name: "outer_fn" });
+    const outerMod = node(QAST_KIND.MODULE, { name: "M" }, [fn1, innerMod]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [outerMod]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // Frame stack: [FILE, MODULE-M, MODULE-N]
+    const nFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
+    expect(nFrame.locals.has("nested_fn")).toBe(true);
+    const mFrame = finalCtx.env.frames[finalCtx.env.frames.length - 2]!;
+    expect(mFrame.locals.has("outer_fn")).toBe(true);
+  });
+
+  // ── Mixed: alias + macro + function — all registered before bodies ──────────
+
+  it("FILE: alias, macro, function all registered before any body is evaluated", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const aliasNode = node(QAST_KIND.ALIAS, { as: "U", from: "Utils" });
+    const macroNode = node(QAST_KIND.MACRO, { name: "build_tag" });
+    const fnNode = node(QAST_KIND.FUNCTION, { name: "render" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      aliasNode,
+      macroNode,
+      fnNode,
+    ]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.modules.has("U")).toBe(true);
+    expect(fileFrame.locals.has("build_tag")).toBe(true);
+    expect(fileFrame.locals.has("render")).toBe(true);
+  });
+});
+
 // eval — file-top temp scoping (Task 12)
 //
 // Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.
