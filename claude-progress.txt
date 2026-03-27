@@ -4125,3 +4125,25 @@ Completion status: 94/203 tasks passing (task 93 completed)
 Verification:
 - npm run check: 1657 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 5)
+================================================
+
+Implemented Tasks 94 and 95 together (related pc/side-effect semantics).
+
+Task 94: "Commit side effects before advancing pc for runtime instructions"
+- evalSeq naturally commits side effects (emitText) during evaluate() before advancing
+- Added test with three TEXT nodes proving sequential commit + advance
+- Added test showing autosave fires before INPUT suspends (correct ordering)
+
+Task 95: "Advance pc past autosave-tag empty text before exposing state snapshot"
+- Autosave TEXT fires (emitText called), pc advances to next node
+- State snapshot point is AFTER autosave, before subsequent nodes
+- Added test: autosave TEXT → normal TEXT, both fire, proving pc advanced
+
+Tests: 1660 passing (up from 1657)
+Completion status: 96/203 tasks passing (tasks 94, 95 completed)
+
+Verification:
+- npm run check: 1660 tests, 0 lint errors, 0 format errors
+- npm run build: clean
