@@ -66,11 +66,26 @@ export interface OriginMacro extends ExpansionOrigin {
 /**
  * The node was synthesized by the compiler (e.g. synthetic group wrappers,
  * injected helper nodes, or compiler-generated code chunks).
+ *
+ * The optional `callSite` field preserves the original XML source location
+ * where the compiler-synthesized node was created.  This lets diagnostics
+ * trace back from a compiler-generated node to the XML source line that
+ * produced it (e.g. the `<quote>` block that generated the node).
  */
 export interface OriginCompiler extends ExpansionOrigin {
   readonly _tag: "compiler";
   /** Human-readable description of why the compiler synthesized this node. */
   readonly reason: string;
+  /**
+   * Optional: original XML source location where this compiler node was created.
+   * Used for `<quote>`-generated nodes so diagnostics can point back to the
+   * XML source where the `<quote>` block appeared.
+   */
+  readonly callSite?: {
+    readonly line: number;
+    readonly col: number;
+    readonly offset: number;
+  };
 }
 
 export type ExpansionOriginTag = "source" | "macro" | "compiler";

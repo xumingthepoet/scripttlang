@@ -2309,6 +2309,241 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     expect(result).toHaveLength(1);
     expect(result[0]!.id).toBe(5);
   });
+
+  // ── callSite preservation (Task 41) ───────────────────────────────────────
+
+  it("escapeToAst with callSite sets callSite in the origin of escaped primitive", () => {
+    // When callSite is provided, it should appear in the escaped node's origin.
+    const callSite = { line: 5, col: 3, offset: 42 };
+    const result = escapeToAst(vInt(99), ESCAPE_META, 0, callSite);
+    expect(result).toHaveLength(1);
+    const node = result[0]!;
+    expect(node.meta.origin).toBeDefined();
+    expect(
+      (
+        node.meta.origin as {
+          _tag: string;
+          reason: string;
+          callSite?: { line: number };
+        }
+      )._tag,
+    ).toBe("compiler");
+    expect(
+      (
+        node.meta.origin as {
+          _tag: string;
+          reason: string;
+          callSite?: { line: number };
+        }
+      ).reason,
+    ).toBe("escape");
+    expect(
+      (
+        node.meta.origin as {
+          _tag: string;
+          reason: string;
+          callSite?: { line: number };
+        }
+      ).callSite,
+    ).toEqual({ line: 5, col: 3, offset: 42 });
+  });
+
+  it("escapeToAst without callSite leaves callSite undefined (backward compat)", () => {
+    // Existing callers that don't pass callSite should still work.
+    const result = escapeToAst(vInt(99), ESCAPE_META, 0);
+    expect(result).toHaveLength(1);
+    const node = result[0]!;
+    expect(node.meta.origin).toBeDefined();
+    expect(
+      (node.meta.origin as { callSite?: unknown }).callSite,
+    ).toBeUndefined();
+  });
+
+  it("escapeToAst with callSite sets callSite on escaped function_ref QFRef", () => {
+    const callSite = { line: 7, col: 1, offset: 60 };
+    const result = escapeToAst(
+      vFunctionRef("Game", "greet"),
+      ESCAPE_META,
+      0,
+      callSite,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.FREF);
+    expect(
+      (result[0]!.meta.origin as { callSite?: { line: number } }).callSite,
+    ).toEqual({ line: 7, col: 1, offset: 60 });
+  });
+
+  it("escapeToAst with callSite sets callSite on escaped script_ref QScriptRef", () => {
+    const callSite = { line: 8, col: 5, offset: 100 };
+    const result = escapeToAst(
+      vScriptRef("Game", "start"),
+      ESCAPE_META,
+      0,
+      callSite,
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0]!.kind).toBe(QAST_KIND.SCRIPT_REF);
+    expect(
+      (result[0]!.meta.origin as { callSite?: { line: number } }).callSite,
+    ).toEqual({ line: 8, col: 5, offset: 100 });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 41: Preserve original source metadata on quoted nodes for diagnostics
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A QMeta with proper offsets so extractCallSite returns a defined callSite.
+ * Used to test that quote node metadata is correctly threaded through lowerQuote
+ * to all produced nodes, enabling diagnostics to trace back to the XML source.
+ *
+ * Per goal.txt §20.7 and Task 41:
+ *   - Quoted nodes carry `callSite` pointing to the <quote> block's source location
+ *   - This lets diagnostics trace back from compiler-generated nodes to XML source
+ */
+const QUOTE_META_WITH_OFFSETS = Object.freeze({
+  span: Object.freeze({
+    start: Object.freeze({ line: 10 as const, col: 5 as const }),
+    end: Object.freeze({ line: 12 as const, col: 11 as const }),
+    offsets: Object.freeze({ start: 120 as const, end: 200 as const }),
+  }),
+  sourceFile: "game.sl" as string | undefined,
+});
+
+describe("Task 41: preserve original source metadata on quoted nodes", () => {
+  it("quoted child node has origin with callSite pointing to quote block source", () => {
+    // A TEXT child inside <quote> should get callSite from the <quote> meta.
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, { tag: "greeting" }, []);
+    const quote = node(QAST_KIND.QUOTE, {}, [textChild], 0);
+    // Attach QUOTE_META_WITH_OFFSETS to the quote node for this test
+    const quoteWithMeta = Object.freeze({
+      ...quote,
+      meta: QUOTE_META_WITH_OFFSETS,
+    });
+    const { value } = evaluate(quoteWithMeta, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    // The GROUP wraps the quoted children; its first child is the TEXT.
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    const quotedText = ast.children[0]!;
+    expect(quotedText.kind).toBe(QAST_KIND.TEXT);
+    // The quoted TEXT should have origin with callSite pointing to line 10, col 5.
+    expect(quotedText.meta.origin).toBeDefined();
+    const origin = quotedText.meta.origin as {
+      _tag: string;
+      reason: string;
+      callSite?: { line: number; col: number; offset: number };
+    };
+    expect(origin._tag).toBe("compiler");
+    expect(origin.reason).toBe("quote");
+    expect(origin.callSite).toEqual({ line: 10, col: 5, offset: 120 });
+  });
+
+  it("unquote result has origin with callSite pointing to quote block source", () => {
+    // An unquote result (escaped primitive) should also carry the <quote> callSite.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => (code === "42" ? 42 : vNull()),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "42" });
+    const quote = node(QAST_KIND.QUOTE, {}, [unq], 0);
+    const quoteWithMeta = Object.freeze({
+      ...quote,
+      meta: QUOTE_META_WITH_OFFSETS,
+    });
+    const { value } = evaluate(quoteWithMeta, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.children.length).toBe(1);
+    const escapedCode = ast.children[0]!;
+    expect(escapedCode.kind).toBe(QAST_KIND.CODE);
+    // The escaped code node should have callSite from the <quote> source.
+    const origin = escapedCode.meta.origin as {
+      _tag: string;
+      reason: string;
+      callSite?: { line: number; col: number; offset: number };
+    };
+    expect(origin._tag).toBe("compiler");
+    expect(origin.reason).toBe("escape");
+    expect(origin.callSite).toEqual({ line: 10, col: 5, offset: 120 });
+  });
+
+  it("deeply nested quoted child preserves callSite through recursion", () => {
+    // A deeply nested child (TEXT inside IF inside <quote>) should also get callSite.
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, { tag: "x" }, []);
+    const ifNode = node(QAST_KIND.IF, { when: "true" }, [textChild]);
+    const quote = node(QAST_KIND.QUOTE, {}, [ifNode], 0);
+    const quoteWithMeta = Object.freeze({
+      ...quote,
+      meta: QUOTE_META_WITH_OFFSETS,
+    });
+    const { value } = evaluate(quoteWithMeta, ctx);
+    const ast = value as QAst;
+    // IF is at top-level of quote; TEXT is nested inside IF.
+    const quotedIf = ast.children[0]!;
+    expect(quotedIf.kind).toBe(QAST_KIND.IF);
+    const quotedText = quotedIf.children[0]!;
+    expect(quotedText.kind).toBe(QAST_KIND.TEXT);
+    // Both IF and TEXT should have callSite from the <quote> source.
+    const ifOrigin = quotedIf.meta.origin as {
+      callSite?: { line: number; col: number; offset: number };
+    };
+    expect(ifOrigin.callSite).toEqual({ line: 10, col: 5, offset: 120 });
+    const textOrigin = quotedText.meta.origin as {
+      callSite?: { line: number; col: number; offset: number };
+    };
+    expect(textOrigin.callSite).toEqual({ line: 10, col: 5, offset: 120 });
+  });
+
+  it("quoted group wrapper also has origin with callSite from quote block", () => {
+    // The GROUP node that wraps quoted children should also carry the callSite.
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, { tag: "y" }, []);
+    const quote = node(QAST_KIND.QUOTE, {}, [textChild], 0);
+    const quoteWithMeta = Object.freeze({
+      ...quote,
+      meta: QUOTE_META_WITH_OFFSETS,
+    });
+    const { value } = evaluate(quoteWithMeta, ctx);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    // The GROUP wrapper itself should have origin with callSite.
+    const origin = ast.meta.origin as {
+      _tag: string;
+      reason: string;
+      callSite?: { line: number; col: number; offset: number };
+    };
+    expect(origin._tag).toBe("compiler");
+    expect(origin.reason).toBe("quote");
+    expect(origin.callSite).toEqual({ line: 10, col: 5, offset: 120 });
+  });
+
+  it("quote without offsets in span: callSite is undefined (graceful degradation)", () => {
+    // If the quote node's span has no offsets, extractCallSite returns undefined.
+    // This should not crash; callSite should just be undefined.
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, {}, []);
+    const quote = node(QAST_KIND.QUOTE, {}, [textChild], 0);
+    // META does not have offsets (legacy test structure)
+    const quoteWithMeta = Object.freeze({
+      ...quote,
+      meta: META as QAst["meta"],
+    });
+    const { value } = evaluate(quoteWithMeta, ctx);
+    const ast = value as QAst;
+    const quotedText = ast.children[0]!;
+    const origin = quotedText.meta.origin as {
+      callSite?: unknown;
+    };
+    // callSite should be undefined (no offsets in source span)
+    expect(origin.callSite).toBeUndefined();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

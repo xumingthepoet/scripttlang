@@ -107,7 +107,8 @@ function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
   if (node.kind === QAST_KIND.QUOTE) {
     // Evaluate the quote: lowerQuote processes children and splices unquote results.
     // lowerQuote returns a GROUP node whose children are the quoted content.
-    const expanded = lowerQuote(node.children, ctx);
+    // Task 41: pass node.meta so callSite is preserved for diagnostics.
+    const expanded = lowerQuote(node.children, ctx, node.meta);
     // Return the children as an array (quote → multiple nodes splice-in).
     return expandChildren(expanded.children, ctx);
   }

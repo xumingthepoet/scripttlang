@@ -19,7 +19,7 @@
  *   - file/module body: final value is ignored
  */
 
-import type { QAst } from "../qast/types.js";
+import type { QAst, QMeta } from "../qast/types.js";
 import type { Symbol } from "../qast/types.js";
 import type { AttrValue } from "../qast/types.js";
 import {
@@ -589,7 +589,9 @@ export function evaluate(
   // Inside the quoted AST, <unquote> nodes splice in evaluated expressions.
   if (isQuote(node)) {
     requireCapability(ctx, node.kind);
-    const quoted = lowerQuote(node.children, ctx);
+    // Pass the quote node's meta so lowerQuote can preserve the <quote> block's
+    // source location as the callSite for all produced nodes (Task 41).
+    const quoted = lowerQuote(node.children, ctx, node.meta);
     return { value: vAst(quoted), ctx };
   }
 
@@ -635,6 +637,26 @@ function evalSeq(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Extract the callSite (line/col/offset) from a QMeta's span.
+ * Returns undefined if span or offsets are missing.
+ */
+function extractCallSite(meta: QMeta):
+  | {
+      line: number;
+      col: number;
+      offset: number;
+    }
+  | undefined {
+  const offsets = (meta.span as { offsets?: { start: number } }).offsets;
+  if (!offsets) return undefined;
+  return {
+    line: meta.span.start.line,
+    col: meta.span.start.col,
+    offset: offsets.start,
+  };
+}
+
+/**
  * Process the children of a <quote> node, producing a synthetic QAST tree
  * that represents the quoted content.
  *
@@ -643,10 +665,26 @@ function evalSeq(
  *   - <unquote> children evaluate their code expression and splice the
  *     result into the quoted AST (VAst values become QAST nodes; other
  *     values are escaped as literal AST nodes via escapeToAst).
+ *
+ * Task 41: All produced nodes carry `callSite` pointing to the <quote> block's
+ * source location so diagnostics can trace back from compiler-generated nodes
+ * to the original XML source.
+ *
+ * @param children     The children of the <quote> node.
+ * @param ctx          The current evaluation context.
+ * @param quoteMeta    The meta of the <quote> node itself (provides callSite).
  */
-export function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
+export function lowerQuote(
+  children: readonly QAst[],
+  ctx: EvalCtx,
+  quoteMeta: QMeta,
+): QAst {
   const result: QAst[] = [];
   let nextId = 0;
+
+  // Extract callSite from the <quote> node's span so all quoted children
+  // can carry it in their origin, enabling diagnostics to trace back.
+  const callSite = extractCallSite(quoteMeta);
 
   for (const child of children) {
     if (isUnquote(child)) {
@@ -654,12 +692,14 @@ export function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
       const code = (child.attrs.get("code") as string | undefined) ?? "null";
       const value = ctx.handlers.evalCode(code, ctx.env);
       // Splice the evaluated result into the quoted AST.
-      const astNodes = escapeToAst(value, child.meta, nextId);
+      // Pass callSite so the unquote result's origin points to the <quote> source.
+      const astNodes = escapeToAst(value, child.meta, nextId, callSite);
       nextId += astNodes.length;
       result.push(...(astNodes as QAst[]));
     } else {
       // Regular child: clone with a fresh ID and process its own children.
-      const cloned = cloneWithFreshIds(child, child.meta, nextId);
+      // Pass callSite so the cloned node's origin points to the <quote> source.
+      const cloned = cloneWithFreshIds(child, child.meta, nextId, callSite);
       nextId = cloned.id + 1;
       result.push(cloned);
     }
@@ -683,7 +723,8 @@ export function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
     children: Object.freeze(result) as readonly QAst[],
     meta: Object.freeze({
       span: quoteSpan,
-      origin: { _tag: "compiler" as const, reason: "quote" },
+      sourceFile: quoteMeta.sourceFile,
+      origin: { _tag: "compiler" as const, reason: "quote", callSite },
     }),
   }) as QAst;
 }
@@ -692,6 +733,14 @@ export function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
  * Clone a QAST node with fresh IDs, recursively processing its children.
  * This preserves the tree structure of quoted content while assigning
  * new IDs that won't conflict with IDs in the original program AST.
+ *
+ * Task 41: All cloned nodes carry `callSite` in their origin pointing to the
+ * <quote> block's source location, enabling diagnostics to trace back.
+ *
+ * @param node      The node to clone.
+ * @param meta      The node's own QMeta (provides span and sourceFile).
+ * @param startId   The starting ID for this subtree.
+ * @param callSite  The <quote> block's source location (extracted from quoteMeta).
  */
 function cloneWithFreshIds(
   node: QAst,
@@ -704,13 +753,14 @@ function cloneWithFreshIds(
     sourceFile?: string;
   },
   startId: number,
+  callSite: { line: number; col: number; offset: number } | undefined,
 ): QAst {
   const newId = startId + 1; // Assign a fresh ID, not the original node's ID
   let nextId = newId + 1;
 
   const newChildren: QAst[] = [];
   for (const child of node.children) {
-    newChildren.push(cloneWithFreshIds(child, meta, nextId));
+    newChildren.push(cloneWithFreshIds(child, meta, nextId, callSite));
     nextId = newChildren[newChildren.length - 1]!.id + 1;
   }
 
@@ -723,7 +773,7 @@ function cloneWithFreshIds(
     meta: Object.freeze({
       span: meta.span,
       sourceFile: meta.sourceFile,
-      origin: { _tag: "compiler" as const, reason: "quote" },
+      origin: { _tag: "compiler" as const, reason: "quote", callSite },
     }),
   }) as QAst;
 }
@@ -737,6 +787,10 @@ function cloneWithFreshIds(
  *     that evaluate to the same value.
  *   - List values become synthetic QCODE nodes with Rhai list literal syntax.
  *   - Map values become synthetic QCODE nodes with Rhai map literal syntax.
+ *
+ * Task 41: The optional `callSite` (extracted from the enclosing <quote> node)
+ * is embedded in all produced nodes' origin so diagnostics can trace back to
+ * the XML source where the <quote> block appeared.
  */
 export function escapeToAst(
   value: Value,
@@ -749,20 +803,21 @@ export function escapeToAst(
     sourceFile?: string;
   },
   startId: number,
+  callSite?: { line: number; col: number; offset: number },
 ): QAst[] {
   if (value === null) {
-    return [_makeEscapeNode(startId, "null", meta)];
+    return [_makeEscapeNode(startId, "null", meta, callSite)];
   }
   if (typeof value === "boolean") {
-    return [_makeEscapeNode(startId, String(value), meta)];
+    return [_makeEscapeNode(startId, String(value), meta, callSite)];
   }
   if (typeof value === "number") {
-    return [_makeEscapeNode(startId, String(value), meta)];
+    return [_makeEscapeNode(startId, String(value), meta, callSite)];
   }
   if (typeof value === "string") {
     // Escape string as a double-quoted string literal.
     const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    return [_makeEscapeNode(startId, `"${escaped}"`, meta)];
+    return [_makeEscapeNode(startId, `"${escaped}"`, meta, callSite)];
   }
 
   // Container/reference types: encode as Rhai literal syntax in a code node.
@@ -771,32 +826,40 @@ export function escapeToAst(
     if (obj.type === "list") {
       const lst = value as { elements: readonly Value[] };
       const items = lst.elements.map((v) => {
-        const nodes = escapeToAst(v, meta, 0);
+        const nodes = escapeToAst(v, meta, 0, callSite);
         // nodes[0] is a QCODE node; extract its text attr
         return (nodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
       });
-      return [_makeEscapeNode(startId, `[${items.join(", ")}]`, meta)];
+      return [
+        _makeEscapeNode(startId, `[${items.join(", ")}]`, meta, callSite),
+      ];
     }
     if (obj.type === "map") {
       const mp = value as { keys: readonly Value[]; values: readonly Value[] };
       const entries: string[] = [];
       for (let i = 0; i < mp.keys.length; i++) {
-        const keyNodes = escapeToAst(mp.keys[i]!, meta, 0);
-        const valNodes = escapeToAst(mp.values[i]!, meta, 0);
+        const keyNodes = escapeToAst(mp.keys[i]!, meta, 0, callSite);
+        const valNodes = escapeToAst(mp.values[i]!, meta, 0, callSite);
         const keyText =
           (keyNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
         const valText =
           (valNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
         entries.push(`${keyText}: ${valText}`);
       }
-      return [_makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta)];
+      return [
+        _makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta, callSite),
+      ];
     }
     if (obj.type === "function_ref") {
       // Per goal.txt §11.6 and Task 30: use dedicated QFRef AST node form.
       // This distinguishes literal function references (inert data) from
       // executable code nodes, so quoted code is never auto-run.
       const fn = value as { module: string; name: string };
-      const origin: OriginCompiler = { _tag: "compiler", reason: "escape" };
+      const origin: OriginCompiler = {
+        _tag: "compiler",
+        reason: "escape",
+        callSite,
+      };
       return [
         makeQFRef(
           startId,
@@ -812,7 +875,11 @@ export function escapeToAst(
       // This distinguishes literal script references (inert data) from
       // executable code nodes, so quoted code is never auto-run.
       const sr = value as { module: string; name: string };
-      const origin: OriginCompiler = { _tag: "compiler", reason: "escape" };
+      const origin: OriginCompiler = {
+        _tag: "compiler",
+        reason: "escape",
+        callSite,
+      };
       return [
         makeQScriptRef(
           startId,
@@ -826,6 +893,8 @@ export function escapeToAst(
   }
 
   // VAst (QAST node): return as-is.
+  // The VAst should already have correct origin from cloneWithFreshIds if it
+  // came from a macro body. This case handles raw source-level VAst values.
   if (
     typeof value === "object" &&
     value !== null &&
@@ -836,7 +905,7 @@ export function escapeToAst(
   }
 
   // Fallback: null
-  return [_makeEscapeNode(startId, "null", meta)];
+  return [_makeEscapeNode(startId, "null", meta, callSite)];
 }
 
 /** Create a synthetic QCODE node for an escaped value. */
@@ -851,6 +920,7 @@ function _makeEscapeNode(
     };
     sourceFile?: string;
   },
+  callSite: { line: number; col: number; offset: number } | undefined,
 ): QAst {
   const textAttrs: Record<Symbol, AttrValue> = { text };
   return Object.freeze({
@@ -868,7 +938,7 @@ function _makeEscapeNode(
     meta: Object.freeze({
       span: meta.span,
       sourceFile: meta.sourceFile,
-      origin: { _tag: "compiler" as const, reason: "escape" },
+      origin: { _tag: "compiler" as const, reason: "escape", callSite },
     }),
   }) as QAst;
 }
