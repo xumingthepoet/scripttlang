@@ -334,14 +334,15 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     const env = result.compileEnv as {
       frames: readonly {
         frameType: string;
-        values: Map<string, unknown>;
+        temps: Map<string, unknown>;
+        attrs: Map<string, unknown>;
         modules: Map<string, unknown>;
       }[];
     };
     // compileEnv has FILE frame + MODULE-M frame (COMPILE_BLOCK was discarded)
     expect(env.frames.length).toBe(2);
     expect(env.frames[0]!.frameType).toBe("file");
-    expect(env.frames[0]!.values.has("file_temp")).toBe(false); // temp not in FILE frame
+    expect(env.frames[0]!.temps.has("file_temp")).toBe(false); // temp not in FILE frame
     expect(env.frames[1]!.frameType).toBe("module");
     expect(env.frames[1]!.modules.has("M")).toBe(true); // module IS registered
   });
@@ -622,7 +623,7 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     ).toHaveLength(0);
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
-      frames: readonly { frameType: string; values: Map<string, unknown> }[];
+      frames: readonly { frameType: string; attrs: Map<string, unknown> }[];
     };
     // Module temp is scoped to module body
     expect(env.frames.length).toBeGreaterThanOrEqual(2);
@@ -723,7 +724,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     const env = result.compileEnv as {
       frames: readonly {
         frameType: string;
-        values: Map<string, unknown>;
+        temps: Map<string, unknown>;
+        attrs: Map<string, unknown>;
         callables: Map<string, unknown>;
       }[];
     };
@@ -731,8 +733,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(env.frames.length).toBe(2);
     const moduleFrame = env.frames[1]!;
     expect(moduleFrame.frameType).toBe("module");
-    expect(moduleFrame.values.has("val")).toBe(true);
-    expect(moduleFrame.values.has("local_tmp")).toBe(true);
+    expect(moduleFrame.attrs.has("val")).toBe(true);
+    expect(moduleFrame.temps.has("local_tmp")).toBe(true);
     expect(moduleFrame.callables.has("helper")).toBe(true);
     expect(moduleFrame.callables.has("main")).toBe(true);
   });
@@ -862,13 +864,13 @@ describe("compileSource: file-top attrs visible to following items and modules (
     );
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
-      frames: readonly { values: Map<string, unknown> }[];
+      frames: readonly { attrs: Map<string, unknown> }[];
     };
     // The attr is in the root FILE frame (frames[0])
     const fileFrame = env.frames[0]!;
-    expect(fileFrame.values.has("version")).toBe(true);
+    expect(fileFrame.attrs.has("version")).toBe(true);
     // The value is evaluated by the code handler (noop → vNull)
-    expect(fileFrame.values.get("version")).toBeDefined();
+    expect(fileFrame.attrs.get("version")).toBeDefined();
   });
 
   it("file-top attr visible to following module (frame-chain lookup)", () => {
@@ -878,14 +880,14 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
       frames: readonly {
-        values: Map<string, unknown>;
+        attrs: Map<string, unknown>;
         modules: Map<string, unknown>;
       }[];
     };
     // Frames: [FILE-frame (has app_name), MODULE-App-frame]
     expect(env.frames.length).toBe(2);
     const fileFrame = env.frames[0]!;
-    expect(fileFrame.values.has("app_name")).toBe(true);
+    expect(fileFrame.attrs.has("app_name")).toBe(true);
     const appFrame = env.frames[1]!;
     expect(appFrame.modules.has("App")).toBe(true);
   });
@@ -896,11 +898,11 @@ describe("compileSource: file-top attrs visible to following items and modules (
     );
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
-      frames: readonly { values: Map<string, unknown> }[];
+      frames: readonly { attrs: Map<string, unknown> }[];
     };
     const fileFrame = env.frames[0]!;
-    expect(fileFrame.values.has("x")).toBe(true);
-    expect(fileFrame.values.has("y")).toBe(true);
+    expect(fileFrame.attrs.has("x")).toBe(true);
+    expect(fileFrame.attrs.has("y")).toBe(true);
   });
 
   it("attr before module before second module: attr visible to both modules", () => {
@@ -911,14 +913,14 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
       frames: readonly {
-        values: Map<string, unknown>;
+        attrs: Map<string, unknown>;
         modules: Map<string, unknown>;
       }[];
     };
     // Frames: [FILE-frame (has shared), MODULE-Core, MODULE-UI]
     expect(env.frames.length).toBe(3);
     const fileFrame = env.frames[0]!;
-    expect(fileFrame.values.has("shared")).toBe(true);
+    expect(fileFrame.attrs.has("shared")).toBe(true);
     expect(env.frames[1]!.modules.has("Core")).toBe(true);
     expect(env.frames[2]!.modules.has("UI")).toBe(true);
   });
@@ -930,12 +932,12 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(result.compileEnv).not.toBeNull();
     const env = result.compileEnv as {
       frames: readonly {
-        values: Map<string, unknown>;
+        attrs: Map<string, unknown>;
         modules: Map<string, unknown>;
       }[];
     };
     const fileFrame = env.frames[0]!;
-    expect(fileFrame.values.has("base_path")).toBe(true);
+    expect(fileFrame.attrs.has("base_path")).toBe(true);
     expect(fileFrame.modules.has("G")).toBe(true);
     expect(env.frames[1]!.modules.has("App")).toBe(true);
   });

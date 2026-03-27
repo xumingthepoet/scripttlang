@@ -56,7 +56,9 @@ import { QAST_KIND } from "../qast/types.js";
 import type { Env } from "../env/types.js";
 import {
   PHASE,
-  setValue,
+  setTemp,
+  setAttr,
+  setVar,
   registerFunction,
   registerMacro,
   registerModule,
@@ -318,7 +320,7 @@ export function evaluate(
     if (!name) return { value: vNull(), ctx };
     const valueExpr = (node.attrs.get("value") as string | undefined) ?? "null";
     const attrValue = ctx.handlers.evalCode(valueExpr, ctx.env);
-    const newEnv = setValue(ctx.env, name, attrValue);
+    const newEnv = setAttr(ctx.env, name, attrValue);
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
 
@@ -330,7 +332,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <var> missing name attribute");
-    const newEnv = setValue(ctx.env, name, vNull());
+    const newEnv = setVar(ctx.env, name, vNull());
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
 
@@ -339,7 +341,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <temp> missing name attribute");
-    const newEnv = setValue(ctx.env, name, vNull());
+    const newEnv = setTemp(ctx.env, name, vNull());
     const tempCtx = { ...ctx, env: newEnv };
     const { value: lv, ctx: tempResultCtx } = evalSeq(node.children, tempCtx);
     return { value: lv, ctx: tempResultCtx };
@@ -426,7 +428,7 @@ export function evaluate(
 
     for (const item of items) {
       const itemVal = item as Value;
-      const iterEnv = setValue(loopCtx.env, as, itemVal);
+      const iterEnv = setTemp(loopCtx.env, as, itemVal);
       loopCtx = { ...loopCtx, env: iterEnv };
 
       const { value: bodyResult, ctx: bodyCtx } = evalSeq(

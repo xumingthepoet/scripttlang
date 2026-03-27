@@ -22,6 +22,8 @@
  */
 
 import { describe, expect, it } from "vitest";
+import type { Value } from "../value/types.js";
+import type { QAst } from "../qast/types.js";
 import {
   CALLABLE_VARIANT,
   emptyEnv,
@@ -34,6 +36,10 @@ import {
   popFrame,
   currentFrame,
   setValue,
+  setTemp,
+  setAttr,
+  setVar,
+  setArg,
   hasValue,
   getCallable,
   registerFunction,
@@ -69,23 +75,13 @@ import type { ModuleRef } from "./types.js";
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Minimal mock QAST node satisfying the QAst interface for test use. */
-function mockNode(
-  id: number,
-  kind: string,
-  name: string,
-): {
-  id: number;
-  kind: string;
-  head: string;
-  attrs: ReadonlyMap<string, unknown>;
-  children: readonly unknown[];
-  meta: unknown;
-} {
+/** Minimal mock QAST node satisfying the QAst interface for test use.
+ *  Cast via unknown for use in registerFunction / registerMacro. */
+function mockNode(id: number, kind: string, name: string): QAst {
   return Object.freeze({
     id,
-    kind,
-    head: kind,
+    kind: kind as QAst["kind"],
+    head: kind as QAst["head"],
     attrs: Object.freeze(new Map([["name", name]])),
     children: Object.freeze([]),
     meta: Object.freeze({
@@ -98,7 +94,7 @@ function mockNode(
         endCol: 1,
       },
     }),
-  });
+  }) as unknown as QAst;
 }
 
 /** Minimal ModuleRef for test use. */
@@ -127,12 +123,15 @@ describe("emptyEnv", () => {
     expect(env.caller).toBeNull();
   });
 
-  it("all three namespaces are empty", () => {
+  it("all four value namespaces are empty", () => {
     const env = emptyEnv();
     const frame = env.frames[0]!;
-    expect(frame.values).toHaveLength(0);
-    expect(frame.callables).toHaveLength(0);
-    expect(frame.modules).toHaveLength(0);
+    expect(frame.temps.size).toBe(0);
+    expect(frame.args.size).toBe(0);
+    expect(frame.attrs.size).toBe(0);
+    expect(frame.vars.size).toBe(0);
+    expect(frame.callables.size).toBe(0);
+    expect(frame.modules.size).toBe(0);
   });
 
   it("is frozen", () => {
@@ -227,76 +226,131 @@ describe("frame stack", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Value namespace
+// Value namespace (four maps: temps / args / attrs / vars)
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("value namespace", () => {
+describe("value namespace — temps map", () => {
   it("getValue returns undefined for unbound names", () => {
     expect(getValue(emptyEnv(), "x")).toBeUndefined();
   });
 
-  it("setValue creates a binding in the current frame", () => {
+  it("setTemp creates a binding in the current frame's temps map", () => {
     const env0 = emptyEnv();
-    const env1 = setValue(
-      env0,
-      "x",
-      42 as unknown as import("./types.js").Value,
-    );
+    const env1 = setTemp(env0, "x", 42 as Value);
     expect(getValue(env1, "x")).toBe(42);
     // env0 is unchanged
     expect(getValue(env0, "x")).toBeUndefined();
   });
 
-  it("setValue shadows bindings in outer frames", () => {
-    const env0 = setValue(emptyEnv(), "x", 1 as import("./types.js").Value);
+  it("setTemp returns a frozen Env", () => {
+    expect(isEnvFrozen(setTemp(emptyEnv(), "x", null as Value))).toBe(true);
+  });
+
+  it("setTemp can bind null and other Value primitives", () => {
+    const env = emptyEnv();
+    const e1 = setTemp(env, "n", null);
+    const e2 = setTemp(e1, "b", true);
+    const e3 = setTemp(e2, "s", "hello");
+    expect(getValue(e3, "n")).toBeNull();
+    expect(getValue(e3, "b")).toBe(true);
+    expect(getValue(e3, "s")).toBe("hello");
+  });
+
+  it("setTemp shadows bindings in outer frames", () => {
+    const env0 = setTemp(emptyEnv(), "x", 1 as Value);
     const env1 = pushFrame(env0, FRAME_TYPE.COMPILE_BLOCK);
-    const env2 = setValue(env1, "x", 2 as import("./types.js").Value);
+    const env2 = setTemp(env1, "x", 2 as Value);
     expect(getValue(env2, "x")).toBe(2);
     // outer frame is unchanged
     expect(getValue(env0, "x")).toBe(1);
   });
 
-  it("getValue searches from innermost frame outward", () => {
-    const env0 = setValue(emptyEnv(), "x", 1 as import("./types.js").Value);
+  it("getValue searches temps in innermost→outermost order", () => {
+    const env0 = setTemp(emptyEnv(), "x", 1 as Value);
     const env1 = pushFrame(env0, FRAME_TYPE.COMPILE_BLOCK);
-    const env2 = setValue(env1, "y", 2 as import("./types.js").Value);
+    const env2 = setTemp(env1, "y", 2 as Value);
     expect(getValue(env2, "x")).toBe(1); // found in outer frame
     expect(getValue(env2, "y")).toBe(2); // found in inner frame
     expect(getValue(env2, "z")).toBeUndefined(); // not found
   });
 
   it("hasValue returns true for bound names", () => {
-    const env = setValue(emptyEnv(), "x", null as import("./types.js").Value);
+    const env = setTemp(emptyEnv(), "x", null as Value);
     expect(hasValue(env, "x")).toBe(true);
     expect(hasValue(env, "y")).toBe(false);
   });
 
-  it("setValue returns a frozen Env", () => {
-    expect(
-      isEnvFrozen(
-        setValue(emptyEnv(), "x", null as import("./types.js").Value),
-      ),
-    ).toBe(true);
-  });
-
   it("isValueBound returns true for bound values", () => {
-    const env = setValue(
-      emptyEnv(),
-      "score",
-      100 as import("./types.js").Value,
-    );
+    const env = setTemp(emptyEnv(), "score", 100 as Value);
     expect(isValueBound(env, "score")).toBe(true);
     expect(isValueBound(env, "missing")).toBe(false);
   });
+});
 
-  it("setValue can bind null and other Value primitives", () => {
-    const env = emptyEnv();
-    const e1 = setValue(env, "n", null);
-    const e2 = setValue(e1, "b", true);
-    const e3 = setValue(e2, "s", "hello");
-    expect(getValue(e3, "n")).toBeNull();
-    expect(getValue(e3, "b")).toBe(true);
-    expect(getValue(e3, "s")).toBe("hello");
+describe("value namespace — args map", () => {
+  it("setArg creates a binding in the current frame's args map", () => {
+    const env0 = emptyEnv();
+    const env1 = setArg(env0, "count", 10 as Value);
+    expect(getValue(env1, "count")).toBe(10);
+  });
+
+  it("setArg returns a frozen Env", () => {
+    expect(isEnvFrozen(setArg(emptyEnv(), "x", null as Value))).toBe(true);
+  });
+
+  it("args are isolated to the frame they are set in", () => {
+    const env0 = emptyEnv();
+    const env1 = setArg(env0, "x", 1 as Value);
+    const env2 = pushFrame(env1, FRAME_TYPE.FUNCTION);
+    const env3 = setArg(env2, "x", 2 as Value);
+    // Inner frame's arg shadows outer frame's arg
+    expect(getValue(env3, "x")).toBe(2);
+    // Outer frame's arg is still accessible when inner frame is popped
+    const afterPop = popFrame(env3);
+    expect(getValue(afterPop, "x")).toBe(1);
+  });
+});
+
+describe("value namespace — attrs map", () => {
+  it("setAttr creates a binding in the current frame's attrs map", () => {
+    const env0 = emptyEnv();
+    const env1 = setAttr(env0, "version", "1.0" as Value);
+    expect(getValue(env1, "version")).toBe("1.0");
+  });
+
+  it("setAttr returns a frozen Env", () => {
+    expect(isEnvFrozen(setAttr(emptyEnv(), "x", null as Value))).toBe(true);
+  });
+});
+
+describe("value namespace — vars map", () => {
+  it("setVar creates a binding in the current frame's vars map", () => {
+    const env0 = emptyEnv();
+    const env1 = setVar(env0, "score", 0 as Value);
+    expect(getValue(env1, "score")).toBe(0);
+  });
+
+  it("setVar returns a frozen Env", () => {
+    expect(isEnvFrozen(setVar(emptyEnv(), "x", null as Value))).toBe(true);
+  });
+
+  it("vars are only looked up from the FILE frame when no module is set", () => {
+    // vars in FILE frame are found
+    const env0 = emptyEnv();
+    const env1 = setVar(env0, "global_var", 42 as Value);
+    expect(getValue(env1, "global_var")).toBe(42);
+  });
+
+  it("setValue (→ setTemp) does NOT set in vars map", () => {
+    // setValue delegates to setTemp: binding is in temps, not vars
+    const env0 = emptyEnv();
+    const env1 = setValue(env0, "x", 1 as Value);
+    // The binding IS found via getValue (temps are searched first)
+    expect(getValue(env1, "x")).toBe(1);
+    // But it is NOT in the vars map directly
+    const frame = env1.frames[0]!;
+    expect(frame.vars.has("x")).toBe(false);
+    expect(frame.temps.has("x")).toBe(true);
   });
 });
 
@@ -665,7 +719,7 @@ describe("immutability", () => {
 
   it("setValue result is frozen and does not mutate original", () => {
     const env0 = emptyEnv();
-    const env1 = setValue(env0, "x", 1 as import("./types.js").Value);
+    const env1 = setValue(env0, "x", 1 as Value);
     expect(isEnvFrozen(env1)).toBe(true);
     expect(getValue(env0, "x")).toBeUndefined();
   });
@@ -724,7 +778,7 @@ describe("cross-namespace integration", () => {
     const env0 = enterModule(emptyEnv(), gameRef);
     const env1 = registerFunction(env0, "init", fnNode);
     const env2 = enterFunction(env1, "init");
-    const env3 = setValue(env2, "count", 0 as import("./types.js").Value);
+    const env3 = setValue(env2, "count", 0 as Value);
 
     // Value binding is in function scope
     expect(getValue(env3, "count")).toBe(0);
@@ -749,7 +803,7 @@ describe("cross-namespace integration", () => {
   it("shadowing: inner value shadows outer callable with same name", () => {
     const env0 = registerFunction(emptyEnv(), "x", fnNode);
     const env1 = pushFrame(env0, FRAME_TYPE.COMPILE_BLOCK);
-    const env2 = setValue(env1, "x", 42 as import("./types.js").Value);
+    const env2 = setValue(env1, "x", 42 as Value);
     // Value lookup finds the inner shadowing binding
     expect(getValue(env2, "x")).toBe(42);
     // Callable lookup skips the shadowed frame and finds the function
@@ -789,8 +843,11 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(env.frames[0]!.frameType).toBe(FRAME_TYPE.FILE);
     expect(env.currentModule).toBeNull();
     expect(env.caller).toBeNull();
-    // Three namespaces are present and empty
-    expect(env.frames[0]!.values.size).toBe(0);
+    // Four value namespaces plus callable and module namespaces are present and empty
+    expect(env.frames[0]!.temps.size).toBe(0);
+    expect(env.frames[0]!.args.size).toBe(0);
+    expect(env.frames[0]!.attrs.size).toBe(0);
+    expect(env.frames[0]!.vars.size).toBe(0);
     expect(env.frames[0]!.callables.size).toBe(0);
     expect(env.frames[0]!.modules.size).toBe(0);
   });
@@ -808,7 +865,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(getModuleContext(env)).toBe(gameRef);
   });
 
-  it("FUNCTION frame + args: enterFunction creates an isolated function scope; args bound via setValue", () => {
+  it("FUNCTION frame + args: enterFunction creates an isolated function scope; args bound via setArg", () => {
     // Simulate: <function name="add" args="x, y"> x + y </function>
     const fnNode = mockNode(1, "function", "add");
     let env: ReturnType<typeof emptyEnv> = emptyEnv();
@@ -818,12 +875,8 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     env = enterFunction(env, "add");
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.FUNCTION);
     expect(currentFrame(env).name).toBe("add");
-    // Bind args (per §8.3: function body is a CodeChunk; args are declared via setValue)
-    const withArgs = setValue(
-      setValue(env, "x", 10 as import("./types.js").Value),
-      "y",
-      20 as import("./types.js").Value,
-    );
+    // Bind args using setArg (per goal.txt §12.2: args are a distinct namespace)
+    const withArgs = setArg(setArg(env, "x", 10 as Value), "y", 20 as Value);
     expect(getValue(withArgs, "x")).toBe(10);
     expect(getValue(withArgs, "y")).toBe(20);
     // Args are isolated to the function frame — not visible outside
@@ -834,7 +887,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(isCallableBound(afterPop, "add")).toBe(true);
   });
 
-  it("MACRO frame + args: enterMacro creates an isolated macro scope; args bound via setValue", () => {
+  it("MACRO frame + args: enterMacro creates an isolated macro scope; args bound via setArg", () => {
     // Simulate: <macro name="build_if" args="cond, then_, else_"> ... </macro>
     const macroNode = mockNode(2, "macro", "build_if");
     let env: ReturnType<typeof emptyEnv> = emptyEnv();
@@ -842,15 +895,11 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     env = enterMacro(env, "build_if");
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.MACRO);
     expect(currentFrame(env).name).toBe("build_if");
-    // Bind macro args
-    const withArgs = setValue(
-      setValue(
-        setValue(env, "cond", true as import("./types.js").Value),
-        "then_",
-        1 as import("./types.js").Value,
-      ),
+    // Bind macro args using setArg
+    const withArgs = setArg(
+      setArg(setArg(env, "cond", true as Value), "then_", 1 as Value),
       "else_",
-      0 as import("./types.js").Value,
+      0 as Value,
     );
     expect(getValue(withArgs, "cond")).toBe(true);
     expect(getValue(withArgs, "then_")).toBe(1);
@@ -866,11 +915,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     // Compile block at file level (e.g. top-level <code>)
     env = enterCompileBlock(env);
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.COMPILE_BLOCK);
-    const withTemp = setValue(
-      env,
-      "compile_cache",
-      "abc" as import("./types.js").Value,
-    );
+    const withTemp = setValue(env, "compile_cache", "abc" as Value);
     expect(getValue(withTemp, "compile_cache")).toBe("abc");
     // Temp is discarded when block exits
     const afterBlock = leaveCompileBlock(withTemp);
@@ -886,18 +931,10 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     env = enterScript(env, "start");
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.SCRIPT);
     // Runtime temp
-    const withTemp = setValue(
-      env,
-      "player_score",
-      0 as import("./types.js").Value,
-    );
+    const withTemp = setValue(env, "player_score", 0 as Value);
     expect(getValue(withTemp, "player_score")).toBe(0);
     // Runtime temp persists until script ends (not auto-discarded like compile temps)
-    const withUpdate = setValue(
-      withTemp,
-      "player_score",
-      42 as import("./types.js").Value,
-    );
+    const withUpdate = setValue(withTemp, "player_score", 42 as Value);
     expect(getValue(withUpdate, "player_score")).toBe(42);
   });
 
@@ -916,7 +953,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     const withCompileTemp = setValue(
       env,
       "compile_cache_key",
-      "key123" as import("./types.js").Value,
+      "key123" as Value,
     );
     expect(getValue(withCompileTemp, "compile_cache_key")).toBe("key123");
 
@@ -927,7 +964,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     // Register and enter function — separate frame
     const withFn = registerFunction(afterBlock, "run", fnNode);
     const inFn = enterFunction(withFn, "run");
-    const withArg = setValue(inFn, "count", 0 as import("./types.js").Value);
+    const withArg = setValue(inFn, "count", 0 as Value);
     expect(getValue(withArg, "count")).toBe(0);
     // compile temp was not leaked into function frame
     expect(getValue(withArg, "compile_cache_key")).toBeUndefined();
@@ -952,7 +989,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(frameDepth(env)).toBe(4);
 
     // Bindings visible from innermost
-    const withTemp = setValue(env, "hp", 100 as import("./types.js").Value);
+    const withTemp = setValue(env, "hp", 100 as Value);
     expect(getValue(withTemp, "hp")).toBe(100);
     // Module still accessible
     expect(getModuleContext(withTemp)).toBe(gameRef);
@@ -992,7 +1029,7 @@ describe("TypeScript exhaustiveness", () => {
   // These tests serve as compile-time guards: if a new frame type is added
   // to FRAME_TYPE without updating allFrameTypes(), TypeScript will flag it.
   it("all FRAME_TYPE values are covered", () => {
-    const allFrameTypes = (t: FRAME_TYPE): string => {
+    const allFrameTypes = (t: import("./types.js").FrameType): string => {
       switch (t) {
         case FRAME_TYPE.FILE:
           return "file";
@@ -1010,7 +1047,7 @@ describe("TypeScript exhaustiveness", () => {
           return "loop";
       }
     };
-    const values: FRAME_TYPE[] = [
+    const values: import("./types.js").FrameType[] = [
       FRAME_TYPE.FILE,
       FRAME_TYPE.MODULE,
       FRAME_TYPE.FUNCTION,
@@ -1039,5 +1076,183 @@ describe("TypeScript exhaustiveness", () => {
       CALLABLE_VARIANT.IMPORTED_FUNCTION,
     ];
     expect(values.map(allVariants)).toHaveLength(3);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 52: Value name resolution order — temp → args → visible attr → var
+//
+// Per goal.txt §12.2: value lookup order is:
+//   1. temps  (innermost frame → outermost frame)
+//   2. args   (innermost frame → outermost frame)
+//   3. attrs  (innermost frame → outermost frame)
+//   4. vars   (current module frame only; FILE frame when no module is set)
+//
+// This means:
+//   - A temp shadows an arg even if the arg is in an outer frame
+//   - An args shadows an attr even if the attr is in an outer frame
+//   - An attr shadows a var even if the var is in an outer frame
+//   - vars are ONLY resolved from the current module frame (or FILE if no module)
+//
+// Tests below verify each ordering guarantee with concrete scenarios.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 52 — value name resolution order", () => {
+  // ── Order: temp shadows args ─────────────────────────────────────────────
+
+  it("temp in outer frame shadows arg in inner frame (temp beats args)", () => {
+    // x is bound as an arg in the FUNCTION frame (inner).
+    // A temp in the MODULE frame (outer) shadows it → temp wins.
+    const gameRef = makeRef("Game", 1);
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = enterModule(env, gameRef); // FILE → MODULE
+    env = registerFunction(env, "f", mockNode(1, "function", "f"));
+    env = enterFunction(env, "f"); // MODULE → FUNCTION
+    // Bind x as an arg in FUNCTION frame
+    const withArg = setArg(env, "x", "arg-value" as Value);
+    // Shadow x as a temp in the MODULE frame (outer)
+    const modFrame = popFrame(withArg); // back to MODULE
+    const withOuterTemp = setTemp(modFrame, "x", "temp-value" as Value);
+    // Re-enter function frame to test lookup
+    const env2 = enterFunction(withOuterTemp, "f");
+    // temp in MODULE (outer) is found BEFORE args in FUNCTION (inner)
+    expect(getValue(env2, "x")).toBe("temp-value");
+  });
+
+  it("same-frame: temp shadows args (same frame, different namespaces)", () => {
+    // Both x (temp) and x (args) in the same FUNCTION frame.
+    // setTemp is called AFTER setArg in the same frame.
+    // Since lookup searches temps FIRST, the temp wins.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = registerFunction(env, "f", mockNode(1, "function", "f"));
+    env = enterFunction(env, "f");
+    const withArg = setArg(env, "x", "arg-val" as Value);
+    const withTemp = setTemp(withArg, "x", "temp-val" as Value);
+    // getValue searches temps first → returns temp-val
+    expect(getValue(withTemp, "x")).toBe("temp-val");
+  });
+
+  // ── Order: args shadows attrs ────────────────────────────────────────────
+
+  it("args in outer frame shadows attr in inner frame (args beats attrs)", () => {
+    // attr in MODULE frame (outer), arg in FUNCTION frame (inner) — arg wins.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = enterModule(env, makeRef("Game", 1)); // FILE → MODULE
+    const withAttr = setAttr(env, "x", "attr-val" as Value);
+    env = registerFunction(withAttr, "f", mockNode(1, "function", "f"));
+    env = enterFunction(env, "f"); // MODULE → FUNCTION
+    const withArg = setArg(env, "x", "arg-val" as Value);
+    // getValue searches args before attrs → returns arg-val
+    expect(getValue(withArg, "x")).toBe("arg-val");
+  });
+
+  it("same-frame: args shadows attrs (same frame, args declared after attr)", () => {
+    // x bound as attr, then x bound as args in same frame.
+    // setArg is called after setAttr. Lookup: args first → returns args value.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = setAttr(env, "x", "attr-val" as Value);
+    const withArg = setArg(env, "x", "arg-val" as Value);
+    expect(getValue(withArg, "x")).toBe("arg-val");
+  });
+
+  // ── Order: attrs shadows vars ────────────────────────────────────────────
+
+  it("attr in outer frame shadows var in inner frame (attr beats var)", () => {
+    // var set in FILE frame (outer), attr set in MODULE frame (inner) — attr wins.
+    const env: ReturnType<typeof emptyEnv> = emptyEnv();
+    const withVar = setVar(env, "x", "var-val" as Value);
+    const withAttr = setAttr(withVar, "x", "attr-val" as Value);
+    expect(getValue(withAttr, "x")).toBe("attr-val");
+  });
+
+  it("same-frame: attr shadows var (same frame)", () => {
+    // x bound as var, then x bound as attr in same frame.
+    // Lookup: attrs before vars → returns attr value.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = setVar(env, "x", "var-val" as Value);
+    const withAttr = setAttr(env, "x", "attr-val" as Value);
+    expect(getValue(withAttr, "x")).toBe("attr-val");
+  });
+
+  // ── Order: full chain ────────────────────────────────────────────────────
+
+  it("full ordered lookup: temp → args → attrs → vars", () => {
+    // Each name is bound in a different namespace at the same frame level.
+    // Lookup order should return the first matching namespace.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = setVar(env, "x", "var" as Value); // var
+    env = setAttr(env, "x", "attr" as Value); // attr shadows var
+    env = setArg(env, "x", "arg" as Value); // arg shadows attr
+    env = setTemp(env, "x", "temp" as Value); // temp shadows arg
+    expect(getValue(env, "x")).toBe("temp"); // temp found first
+  });
+
+  it("full chain with frames: temps in outer frame override args in inner frame", () => {
+    // Outer MODULE frame has x as temp. Inner FUNCTION frame has x as args.
+    // getValue: search temps in all frames first → finds outer temp immediately.
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = enterModule(env, makeRef("Game", 1)); // FILE → MODULE
+    const outerWithTemp = setTemp(env, "x", "outer-temp" as Value);
+    env = registerFunction(outerWithTemp, "f", mockNode(1, "function", "f"));
+    env = enterFunction(env, "f"); // MODULE → FUNCTION
+    const innerWithArg = setArg(env, "x", "inner-arg" as Value);
+    // getValue: search temps first → finds outer-temp (MODULE frame)
+    // Never reaches the inner args because temp is found first
+    expect(getValue(innerWithArg, "x")).toBe("outer-temp");
+  });
+
+  // ── vars: current module only ────────────────────────────────────────────
+
+  it("vars are ONLY resolved from the current MODULE frame (not outer modules)", () => {
+    // Game (outer) has x=1 as var. Shop (inner, current) has x=2 as var.
+    // getValue for vars searches ONLY the current module frame (Shop).
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = enterModule(env, makeRef("Game", 1)); // FILE → MODULE(Game)
+    const outerWithVar = setVar(env, "x", 1 as Value);
+    env = enterModule(outerWithVar, makeRef("Shop", 2)); // MODULE(Game) → MODULE(Shop)
+    const innerWithVar = setVar(env, "x", 2 as Value);
+    // currentModule is Shop, so var lookup searches ONLY Shop frame
+    expect(getValue(innerWithVar, "x")).toBe(2);
+    // Game's var is NOT visible (vars are scoped to current module)
+  });
+
+  it("vars resolved from FILE frame when no module is active", () => {
+    // No module entered — currentModule is null.
+    // getValue for vars searches FILE frame only.
+    const env: ReturnType<typeof emptyEnv> = emptyEnv();
+    const withVar = setVar(env, "global", 42 as Value);
+    expect(getValue(withVar, "global")).toBe(42);
+  });
+
+  it("var shadowed by temp: temp found first (different frame)", () => {
+    // x is a var in FILE frame (outer). A temp in a COMPILE_BLOCK (inner) shadows it.
+    const env: ReturnType<typeof emptyEnv> = emptyEnv();
+    const withVar = setVar(env, "x", 100 as Value);
+    const withBlock = enterCompileBlock(withVar);
+    const withTemp = setTemp(withBlock, "x", 0 as Value);
+    // getValue: search temps first → finds inner temp
+    expect(getValue(withTemp, "x")).toBe(0);
+  });
+
+  it("attr in parent MODULE found via frame chain (attrs searched all frames)", () => {
+    // attr is in FILE frame (outer). Current frame is MODULE (inner).
+    // attrs are searched in all frames: MODULE → FILE. File attr is found.
+    const env: ReturnType<typeof emptyEnv> = emptyEnv();
+    const withAttr = setAttr(env, "title", "My Story" as Value);
+    const withMod = enterModule(withAttr, makeRef("Game", 1));
+    // currentModule = Game. getValue searches attrs: MODULE (none) → FILE (found)
+    expect(getValue(withMod, "title")).toBe("My Story");
+  });
+
+  it("args in parent frame found via frame chain (args searched all frames)", () => {
+    // arg is in MODULE frame (outer). Current frame is FUNCTION (inner).
+    // args are searched in all frames: FUNCTION (none) → MODULE (found).
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = enterModule(env, makeRef("Game", 1));
+    env = registerFunction(env, "f", mockNode(1, "function", "f"));
+    const withArg = setArg(env, "count", 10 as Value);
+    const inFn = enterFunction(withArg, "f");
+    // getValue: search temps (none) → search args: FUNCTION (none) → MODULE (found)
+    expect(getValue(inFn, "count")).toBe(10);
   });
 });

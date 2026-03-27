@@ -1147,12 +1147,12 @@ describe("eval — file", () => {
 // eval — attr declaration (file-top attr visibility)
 //
 // Per goal.txt §7.4: file-top attr 对后续 module 可见.
-// Attrs are stored in the Env's values namespace, so they are visible through
+// Attrs are stored in the Env's attrs namespace, so they are visible through
 // the frame-chain lookup (innermost→outermost) to following items and modules.
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("eval — attr declaration", () => {
-  it("stores name+value in Env values namespace", () => {
+  it("stores name+value in Env attrs namespace", () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => {
         return 42;
@@ -1167,10 +1167,10 @@ describe("eval — attr declaration", () => {
 
     const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The attr "version" should be bound in the FILE frame's values.
+    // The attr "version" should be bound in the FILE frame's attrs.
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("version")).toBe(true);
-    expect(fileFrame.values.get("version")).toBe(42);
+    expect(fileFrame.attrs.has("version")).toBe(true);
+    expect(fileFrame.attrs.get("version")).toBe(42);
   });
 
   it("evaluates value expression via handlers.evalCode", () => {
@@ -1195,7 +1195,7 @@ describe("eval — attr declaration", () => {
 
     expect(capturedCode).toBe('"hello"');
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.get("greeting")).toBe("hello");
+    expect(fileFrame.attrs.get("greeting")).toBe("hello");
   });
 
   it("uses null when value attribute is absent", () => {
@@ -1217,7 +1217,7 @@ describe("eval — attr declaration", () => {
 
     expect(capturedCode).toBe("null");
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.get("no_value")).toBe(vNull());
+    expect(fileFrame.attrs.get("no_value")).toBe(vNull());
   });
 
   it("returns null", () => {
@@ -1241,7 +1241,7 @@ describe("eval — attr declaration", () => {
 
   it("is visible to following item in same compile block", () => {
     // An attr stored in the Env is visible to following items because
-    // getValue() searches the full frame chain (innermost → outermost).
+    // getValue() searches attrs across the full frame chain (innermost → outermost).
     // The attr value is evalCode's result; we use a bare identifier "title"
     // so evalCode('title') returns 'Story Title' and the attr stores it.
     const handlers: EvalHandlers = Object.freeze({
@@ -1262,16 +1262,16 @@ describe("eval — attr declaration", () => {
 
     const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The attr "title" is stored in the FILE frame's values.
+    // The attr "title" is stored in the FILE frame's attrs.
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("title")).toBe(true);
-    expect(fileFrame.values.get("title")).toBe("Story Title");
+    expect(fileFrame.attrs.has("title")).toBe(true);
+    expect(fileFrame.attrs.get("title")).toBe("Story Title");
   });
 
   it("is visible to following module (frame-chain lookup)", () => {
     // Per goal.txt §7.4: file-top attr is visible to following modules.
     // The attr is stored in the FILE frame. The module body executes in a new
-    // MODULE frame; getValue() searches MODULE → FILE so it finds the attr.
+    // MODULE frame; getValue() searches attrs across MODULE → FILE so it finds the attr.
     // The attr's value is the Rhai expression result; here we use a simple
     // string literal so evalCode returns "MyApp" for value='"MyApp"'.
     const handlers: EvalHandlers = Object.freeze({
@@ -1299,15 +1299,15 @@ describe("eval — attr declaration", () => {
     // Frames: [FILE-frame (has app_name="MyApp"), MODULE-App-frame]
     expect(finalCtx.env.frames.length).toBe(2);
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("app_name")).toBe(true);
-    expect(fileFrame.values.get("app_name")).toBe("MyApp");
+    expect(fileFrame.attrs.has("app_name")).toBe(true);
+    expect(fileFrame.attrs.get("app_name")).toBe("MyApp");
   });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // eval — var declaration: registers module-level mutable binding in Env
 // Per goal.txt §11.3: var is a module-level mutable runtime global.
-// It should be registered in the current (module/file) frame's values namespace.
+// It should be registered in the current (module/file) frame's vars namespace.
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("eval — var declaration", () => {
@@ -1319,10 +1319,10 @@ describe("eval — var declaration", () => {
 
     const { ctx: finalCtx } = evaluate(file, ctx);
 
-    // The var "player_score" should be bound in the FILE frame's values.
+    // The var "player_score" should be bound in the FILE frame's vars.
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("player_score")).toBe(true);
-    expect(fileFrame.values.get("player_score")).toBe(vNull());
+    expect(fileFrame.vars.has("player_score")).toBe(true);
+    expect(fileFrame.vars.get("player_score")).toBe(vNull());
   });
 
   it("returns vNull() as the node value", () => {
@@ -1374,9 +1374,9 @@ describe("eval — var declaration", () => {
 
     // The code node should have been evaluated with the var in scope.
     expect(capturedCode).toBe("score");
-    // And the var should still be in the Env.
+    // And the var should still be in the Env's vars map.
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("score")).toBe(true);
+    expect(fileFrame.vars.has("score")).toBe(true);
   });
 });
 
@@ -1534,7 +1534,7 @@ describe("eval — file-top temp scoping (Task 12)", () => {
     // file-top temp is NOT in compileEnv (it's in the discarded COMPILE_BLOCK)
     // getValue would return undefined since the COMPILE_BLOCK was discarded
     const modFrame = finalCtx.env.frames[1]!;
-    expect(modFrame.values.has("file_temp")).toBe(false);
+    expect(modFrame.temps.has("file_temp")).toBe(false);
   });
 
   it("file-top temp IS visible to following file-top items (sequential visibility)", () => {
@@ -1612,7 +1612,7 @@ describe("eval — file-top temp scoping (Task 12)", () => {
     // Attr is in FILE frame, module is in MODULE frame
     expect(finalCtx.env.frames.length).toBe(2);
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.values.has("app_name")).toBe(true);
+    expect(fileFrame.attrs.has("app_name")).toBe(true);
     // Module is registered
     const modFrame = finalCtx.env.frames[1]!;
     expect(modFrame.modules.has("M")).toBe(true);

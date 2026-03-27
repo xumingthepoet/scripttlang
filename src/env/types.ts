@@ -146,6 +146,18 @@ export interface AliasEntry {
  * A frame groups bindings for three namespaces that are visible within that
  * scope.  Child scopes can shadow names from parent frames; lookups always
  * search from the innermost frame outward.
+ *
+ * Value namespace is split into four categories (goal.txt §12.2 lookup order):
+ *   temps  — block-local compile-time or runtime temps
+ *   args   — function / macro formal parameters
+ *   attrs  — compile-time attributes (attr mode="persist" / "compile" / "inline")
+ *   vars   — module-level mutable runtime globals
+ *
+ * Lookup order for bare name resolution:
+ *   1. temps  (innermost frame → outermost)
+ *   2. args   (innermost frame → outermost)
+ *   3. attrs  (innermost frame → outermost)
+ *   4. vars   (current module frame only)
  */
 export interface EnvFrame {
   /** What syntactic construct opened this frame. */
@@ -156,10 +168,24 @@ export interface EnvFrame {
    */
   readonly name?: string;
   /**
-   * Value namespace: temp / args / visible attr / var bindings.
-   * Keys are Symbol strings; values are canonical Values.
+   * temps namespace: block-local temp bindings.
+   * Keys are name strings; values are canonical Values.
    */
-  readonly values: ReadonlyMap<string, Value>;
+  readonly temps: ReadonlyMap<string, Value>;
+  /**
+   * args namespace: function / macro formal parameters.
+   */
+  readonly args: ReadonlyMap<string, Value>;
+  /**
+   * attrs namespace: compile-time attributes.
+   * Keys are name strings; values are the evaluated attribute values.
+   */
+  readonly attrs: ReadonlyMap<string, Value>;
+  /**
+   * vars namespace: module-level mutable runtime globals.
+   * Only meaningful on FILE and MODULE frames.
+   */
+  readonly vars: ReadonlyMap<string, Value>;
   /**
    * Callable namespace: locally defined function/macro nodes, plus imported
    * functions registered in this scope.
@@ -213,14 +239,18 @@ export interface Env {
 /**
  * Build a new empty EnvFrame with the given frame type and optional name.
  *
- * All three namespaces are initialised as empty frozen Maps so that the
+ * All four value namespaces (temps, args, attrs, vars) plus the callable
+ * and module namespaces are initialised as empty frozen Maps so that the
  * frame is safe to share immediately.
  */
 export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
   return Object.freeze({
     frameType,
     name,
-    values: Object.freeze(new Map<string, Value>()),
+    temps: Object.freeze(new Map<string, Value>()),
+    args: Object.freeze(new Map<string, Value>()),
+    attrs: Object.freeze(new Map<string, Value>()),
+    vars: Object.freeze(new Map<string, Value>()),
     callables: Object.freeze(new Map<string, CallableEntry>()),
     modules: Object.freeze(new Map<string, ModuleRef | AliasEntry>()),
   });

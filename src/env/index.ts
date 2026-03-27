@@ -5,10 +5,10 @@
  * the immutability guarantee established in types.ts.  No operation mutates
  * an existing Env or its frames.
  *
- * Namespace lookup order (goal.txt §12):
- *   Values:   temp → args → visible attr → var  (innermost frame first)
- *   Callables: local function → imported function → remote #m.f
- *   Modules:  alias → absolute module name
+ * Value namespace lookup order (goal.txt §12.2):
+ *   temp → args → visible attr → var(current-module)  (innermost frame first)
+ * Callables: local function → imported function → remote #m.f
+ * Modules:  alias → absolute module name
  */
 
 import type { Value } from "../value/types.js";
@@ -80,32 +80,80 @@ export function currentFrame(env: Env): EnvFrame {
 
 /**
  * Look up a value (temp / args / attr / var) by searching from the innermost
- * frame outward.  Returns undefined if the name is not bound in any frame.
+ * frame outward, applying the required resolution order per goal.txt §12.2:
+ *
+ *   1. temps  (innermost frame → outermost frame)
+ *   2. args   (innermost frame → outermost frame)
+ *   3. attrs  (innermost frame → outermost frame)
+ *   4. vars   (current module frame only; FILE frame when no module is active)
+ *
+ * Returns undefined if the name is not bound in any visible namespace.
+ *
+ * This ordering means that a temp shadows an arg, an arg shadows an attr,
+ * and an attr shadows a var — even across frame boundaries.
+ * vars are only looked up from the current module (or FILE if no module is set).
  */
 export function getValue(env: Env, name: string): Value | undefined {
+  // Phase 1: search temps in all frames, innermost → outermost
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (frame.values.has(name)) {
-      return frame.values.get(name);
+    if (frame.temps.has(name)) {
+      return frame.temps.get(name);
     }
   }
+
+  // Phase 2: search args in all frames, innermost → outermost
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.args.has(name)) {
+      return frame.args.get(name);
+    }
+  }
+
+  // Phase 3: search attrs in all frames, innermost → outermost
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.attrs.has(name)) {
+      return frame.attrs.get(name);
+    }
+  }
+
+  // Phase 4: search vars — current module frame only (or FILE if no module)
+  if (env.currentModule) {
+    for (let i = env.frames.length - 1; i >= 0; i--) {
+      const frame = env.frames[i]!;
+      if (
+        frame.frameType === FRAME_TYPE.MODULE &&
+        frame.name === env.currentModule.name
+      ) {
+        if (frame.vars.has(name)) {
+          return frame.vars.get(name);
+        }
+        break; // only check the current module frame, not outer ones
+      }
+    }
+  } else {
+    // No current module: vars can only be in the FILE frame
+    const fileFrame = env.frames[0]!;
+    if (fileFrame.vars.has(name)) {
+      return fileFrame.vars.get(name);
+    }
+  }
+
   return undefined;
 }
 
 /**
- * Set a value binding in the CURRENT (innermost) frame only.
+ * Set a temp binding (block-local variable) in the CURRENT (innermost) frame.
  * This creates a new Env; the previous frame is preserved unchanged.
- *
- * Use this for: temp declarations, argument binding, var writes.
- * For new temp declarations in a scope use setValue after pushFrame.
  */
-export function setValue(env: Env, name: string, value: Value): Env {
+export function setTemp(env: Env, name: string, value: Value): Env {
   const top = currentFrame(env);
-  const newValues = new Map(top.values);
-  newValues.set(name, value);
+  const newTemps = new Map(top.temps);
+  newTemps.set(name, value);
   const newFrame: EnvFrame = Object.freeze({
     ...top,
-    values: Object.freeze(newValues),
+    temps: Object.freeze(newTemps),
   });
   const newFrames = [...env.frames];
   newFrames[newFrames.length - 1] = newFrame;
@@ -113,6 +161,76 @@ export function setValue(env: Env, name: string, value: Value): Env {
     ...env,
     frames: Object.freeze(newFrames),
   });
+}
+
+/**
+ * Set a function/macro argument binding in the CURRENT (innermost) frame.
+ */
+export function setArg(env: Env, name: string, value: Value): Env {
+  const top = currentFrame(env);
+  const newArgs = new Map(top.args);
+  newArgs.set(name, value);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    args: Object.freeze(newArgs),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Set an attr binding in the CURRENT (innermost) frame.
+ * attrs represent compile-time attributes; they shadow vars but are shadowed
+ * by args and temps.
+ */
+export function setAttr(env: Env, name: string, value: Value): Env {
+  const top = currentFrame(env);
+  const newAttrs = new Map(top.attrs);
+  newAttrs.set(name, value);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    attrs: Object.freeze(newAttrs),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Set a var binding (module-level mutable global) in the CURRENT (innermost)
+ * frame's vars map.  vars are only meaningful on FILE and MODULE frames.
+ * This creates a new Env; the previous frame is preserved unchanged.
+ */
+export function setVar(env: Env, name: string, value: Value): Env {
+  const top = currentFrame(env);
+  const newVars = new Map(top.vars);
+  newVars.set(name, value);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    vars: Object.freeze(newVars),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Legacy generic setter: sets a temp binding in the current frame.
+ * Prefer setTemp / setArg / setAttr / setVar for explicit semantics.
+ * @deprecated Use setTemp, setArg, setAttr, or setVar for clarity.
+ */
+export function setValue(env: Env, name: string, value: Value): Env {
+  return setTemp(env, name, value);
 }
 
 /**
@@ -610,7 +728,10 @@ export function isEnvFrozen(env: Env): boolean {
   if (!Object.isFrozen(env.frames)) return false;
   for (const frame of env.frames) {
     if (!Object.isFrozen(frame)) return false;
-    if (!Object.isFrozen(frame.values)) return false;
+    if (!Object.isFrozen(frame.temps)) return false;
+    if (!Object.isFrozen(frame.args)) return false;
+    if (!Object.isFrozen(frame.attrs)) return false;
+    if (!Object.isFrozen(frame.vars)) return false;
     if (!Object.isFrozen(frame.callables)) return false;
     if (!Object.isFrozen(frame.modules)) return false;
   }
