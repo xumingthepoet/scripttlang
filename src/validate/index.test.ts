@@ -130,7 +130,7 @@ describe("validateQast — positive cases", () => {
         node(QAST_KIND.INPUT, { bind: "name", prompt: "Name:" }),
         node(QAST_KIND.CALL, { script: "@m.s" }),
         node(QAST_KIND.GOTO, { script: "@m.t" }),
-        node(QAST_KIND.RETURN, { code: "42" }),
+        node(QAST_KIND.RETURN),
         node(QAST_KIND.END),
         node(QAST_KIND.GROUP),
       ],
@@ -340,7 +340,7 @@ describe("validateQast — negative cases", () => {
   });
 
   it("rejects <return> inside compile block", () => {
-    const cb = compileBlock([node(QAST_KIND.RETURN, { code: "42" }, [], 1)], 0);
+    const cb = compileBlock([node(QAST_KIND.RETURN, {}, [], 1)], 0);
     const errors = validateQast(cb);
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe(QAST_KIND.RETURN);
@@ -753,7 +753,7 @@ describe("validateQast: file top level rejects runtime-only nodes (Task 14)", ()
   });
 
   it("rejects <return> as a direct child of file (runtime-only)", () => {
-    const cb = compileBlock([node(QAST_KIND.RETURN, { code: "42" }, [], 1)], 0);
+    const cb = compileBlock([node(QAST_KIND.RETURN, {}, [], 1)], 0);
     const file = qfile(cb);
     const errors = validateQast(file);
     expect(errors).toHaveLength(1);
@@ -919,5 +919,654 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
     const errors = validateQast(s);
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe(QAST_KIND.UNQUOTE);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Attribute validation (Task 43)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Task 43: Reject illegal or unexpected attributes per node with
+ * deterministic diagnostics that name the node and attribute.
+ *
+ * Positive cases: nodes with all valid attributes → no errors.
+ * Negative cases: unexpected attribute → error naming node kind + attr name.
+ * Edge cases: multiple unexpected attrs; mix of valid + invalid.
+ */
+describe("validateQast — attribute validation (Task 43)", () => {
+  // ── Positive: valid attrs produce no attribute errors ──────────────────────
+
+  it("accepts a module with only its required 'name' attr", () => {
+    const m = mod("Game", [], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts an if with only its required 'when' attr", () => {
+    const cb = compileBlock([node(QAST_KIND.IF, { when: "x > 0" })], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a for_each with both 'as' and 'from' attrs", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.FOR_EACH, { as: "item", from: "list" })],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts an input with all three attrs: bind, prompt, transform", () => {
+    const s = script(
+      "main",
+      [
+        node(QAST_KIND.INPUT, {
+          bind: "name",
+          prompt: "Name:",
+          transform: "name.to_string()",
+        }),
+      ],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts an attr with name, mode, and value attrs", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.ATTR, { name: "version", mode: "persist", value: "1" })],
+      0,
+    );
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts alias with both 'as' and 'from' attrs", () => {
+    const m = mod("M", [node(QAST_KIND.ALIAS, { as: "U", from: "Utils" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts import with 'function' and 'from' attrs", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.IMPORT, { function: "foo", from: "utils" })],
+      0,
+    );
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a use with 'module' and 'opts' attrs", () => {
+    const m = mod("M", [node(QAST_KIND.USE, { module: "M", opts: "[]" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a text node with 'text' and 'tag' attrs", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.TEXT, { text: "Hello", tag: "autosave" })],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a code node with 'text' attr", () => {
+    const cb = compileBlock([node(QAST_KIND.CODE, { text: "x = 1" })], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a function with 'name' attr", () => {
+    const m = mod("M", [node(QAST_KIND.FUNCTION, { name: "add" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a script with 'name' attr", () => {
+    const m = mod("M", [script("main", [])], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a macro with 'name' attr", () => {
+    const m = mod("M", [node(QAST_KIND.MACRO, { name: "build" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a var with 'name' attr", () => {
+    const m = mod("M", [node(QAST_KIND.VAR, { name: "score" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a temp with 'name' attr", () => {
+    const cb = compileBlock([node(QAST_KIND.TEMP, { name: "x" })], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a break with no attrs", () => {
+    const cb = compileBlock([node(QAST_KIND.BREAK)], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a continue with no attrs", () => {
+    const cb = compileBlock([node(QAST_KIND.CONTINUE)], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts an end with no attrs", () => {
+    const s = script("main", [node(QAST_KIND.END)], 0);
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a return with no attrs", () => {
+    const s = script("main", [node(QAST_KIND.RETURN)], 0);
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a group with no attrs", () => {
+    const cb = compileBlock([node(QAST_KIND.GROUP)], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a compile_block with no attrs", () => {
+    const m = mod("M", [compileBlock([])], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a call with 'script' attr", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.CALL, { script: "@Game.enter" })],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a goto with 'script' attr", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.GOTO, { script: "@Game.end" })],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a quote with no attrs", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.QUOTE, {}, [node(QAST_KIND.TEXT, { text: "x" })])],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts an unquote with 'code' attr", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.QUOTE, {}, [node(QAST_KIND.UNQUOTE, { code: "42" })])],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts a require with 'module' attr", () => {
+    const m = mod("M", [node(QAST_KIND.REQUIRE, { module: "macros" })], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Negative: unexpected attribute produces deterministic error ─────────────
+
+  it("rejects an unexpected 'foo' attr on module (only 'name' is valid)", () => {
+    const m = mod("Game", [], 0);
+    // Patch in an unexpected attribute via mutation (test-only)
+    (m.attrs as Map<string, unknown>).set("foo", "bar");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "foo" on <${QAST_KIND.MODULE}>; allowed: name`,
+    );
+    expect(errors[0].nodeId).toBe(m.id);
+    expect(errors[0].kind).toBe(QAST_KIND.MODULE);
+  });
+
+  it("rejects an unexpected 'mode' attr on script (script only has 'name')", () => {
+    const s = script("main", [], 0);
+    (s.attrs as Map<string, unknown>).set("mode", "test");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "mode" on <${QAST_KIND.SCRIPT}>; allowed: name`,
+    );
+    expect(errors[0].nodeId).toBe(s.id);
+  });
+
+  it("rejects an unexpected 'unknown' attr on if (only 'when' is valid)", () => {
+    const cb = compileBlock([node(QAST_KIND.IF, { when: "true" })], 0);
+    const ifNode = cb.children[0] as QAst;
+    (ifNode.attrs as Map<string, unknown>).set("unknown", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "unknown" on <${QAST_KIND.IF}>; allowed: when`,
+    );
+  });
+
+  it("rejects an unexpected 'extra' attr on for_each", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.FOR_EACH, { as: "i", from: "list" })],
+      0,
+    );
+    const feNode = cb.children[0] as QAst;
+    (feNode.attrs as Map<string, unknown>).set("extra", "bad");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "extra" on <${QAST_KIND.FOR_EACH}>; allowed: as, from`,
+    );
+  });
+
+  it("rejects an unexpected 'z' attr on input (bind, prompt, transform are valid)", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.INPUT, { bind: "n", prompt: "?" })],
+      0,
+    );
+    const inputNode = s.children[0] as QAst;
+    (inputNode.attrs as Map<string, unknown>).set("z", "bad");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "z" on <${QAST_KIND.INPUT}>; allowed: bind, prompt, transform`,
+    );
+  });
+
+  it("rejects an unexpected 'garbage' attr on while", () => {
+    const cb = compileBlock([node(QAST_KIND.WHILE, { when: "true" })], 0);
+    const whileNode = cb.children[0] as QAst;
+    (whileNode.attrs as Map<string, unknown>).set("garbage", "bad");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "garbage" on <${QAST_KIND.WHILE}>; allowed: when`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on break (break has no valid attrs)", () => {
+    const cb = compileBlock([node(QAST_KIND.BREAK)], 0);
+    const breakNode = cb.children[0] as QAst;
+    (breakNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.BREAK}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'spurious' attr on end (end has no valid attrs)", () => {
+    const s = script("main", [node(QAST_KIND.END)], 0);
+    const endNode = s.children[0] as QAst;
+    (endNode.attrs as Map<string, unknown>).set("spurious", "val");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "spurious" on <${QAST_KIND.END}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'nope' attr on continue (continue has no valid attrs)", () => {
+    const cb = compileBlock([node(QAST_KIND.CONTINUE)], 0);
+    const contNode = cb.children[0] as QAst;
+    (contNode.attrs as Map<string, unknown>).set("nope", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "nope" on <${QAST_KIND.CONTINUE}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'x' attr on return (return has no valid attrs)", () => {
+    const s = script("main", [node(QAST_KIND.RETURN)], 0);
+    const retNode = s.children[0] as QAst;
+    (retNode.attrs as Map<string, unknown>).set("x", "val");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "x" on <${QAST_KIND.RETURN}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'random' attr on group (group has no valid attrs)", () => {
+    const cb = compileBlock([node(QAST_KIND.GROUP)], 0);
+    const groupNode = cb.children[0] as QAst;
+    (groupNode.attrs as Map<string, unknown>).set("random", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "random" on <${QAST_KIND.GROUP}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'bogus' attr on compile_block (no valid attrs)", () => {
+    const m = mod("M", [compileBlock([])], 0);
+    const cbNode = m.children[0] as QAst;
+    (cbNode.attrs as Map<string, unknown>).set("bogus", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bogus" on <${QAST_KIND.COMPILE_BLOCK}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on alias (alias has as, from)", () => {
+    const m = mod("M", [node(QAST_KIND.ALIAS, { as: "U", from: "Utils" })], 0);
+    const aliasNode = m.children[0] as QAst;
+    (aliasNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.ALIAS}>; allowed: as, from`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on import (import has function, from)", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.IMPORT, { function: "foo", from: "utils" })],
+      0,
+    );
+    const impNode = m.children[0] as QAst;
+    (impNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.IMPORT}>; allowed: function, from`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on use (use has module, opts)", () => {
+    const m = mod("M", [node(QAST_KIND.USE, { module: "X", opts: "[]" })], 0);
+    const useNode = m.children[0] as QAst;
+    (useNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.USE}>; allowed: module, opts`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on require (require has module)", () => {
+    const m = mod("M", [node(QAST_KIND.REQUIRE, { module: "macros" })], 0);
+    const reqNode = m.children[0] as QAst;
+    (reqNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.REQUIRE}>; allowed: module`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on attr (attr has name, mode, value)", () => {
+    const m = mod(
+      "M",
+      [node(QAST_KIND.ATTR, { name: "x", mode: "persist", value: "1" })],
+      0,
+    );
+    const attrNode = m.children[0] as QAst;
+    (attrNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.ATTR}>; allowed: name, mode, value`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on var (var has name)", () => {
+    const m = mod("M", [node(QAST_KIND.VAR, { name: "score" })], 0);
+    const varNode = m.children[0] as QAst;
+    (varNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.VAR}>; allowed: name`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on temp (temp has name)", () => {
+    const cb = compileBlock([node(QAST_KIND.TEMP, { name: "x" })], 0);
+    const tempNode = cb.children[0] as QAst;
+    (tempNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.TEMP}>; allowed: name`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on function (function has name)", () => {
+    const m = mod("M", [node(QAST_KIND.FUNCTION, { name: "add" })], 0);
+    const fnNode = m.children[0] as QAst;
+    (fnNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.FUNCTION}>; allowed: name`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on macro (macro has name)", () => {
+    const m = mod("M", [node(QAST_KIND.MACRO, { name: "build" })], 0);
+    const macNode = m.children[0] as QAst;
+    (macNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.MACRO}>; allowed: name`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on script (script has name)", () => {
+    const m = mod("M", [script("main", [])], 0);
+    const scriptNode = m.children[0] as QAst;
+    (scriptNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.SCRIPT}>; allowed: name`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on text (text has text, tag)", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.TEXT, { text: "Hello", tag: "greeting" })],
+      0,
+    );
+    const textNode = s.children[0] as QAst;
+    (textNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.TEXT}>; allowed: text, tag`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on code (code has text)", () => {
+    const cb = compileBlock([node(QAST_KIND.CODE, { text: "x = 1" })], 0);
+    const codeNode = cb.children[0] as QAst;
+    (codeNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.CODE}>; allowed: text`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on call (call has script)", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.CALL, { script: "@Game.enter" })],
+      0,
+    );
+    const callNode = s.children[0] as QAst;
+    (callNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.CALL}>; allowed: script`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on goto (goto has script)", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.GOTO, { script: "@Game.end" })],
+      0,
+    );
+    const gotoNode = s.children[0] as QAst;
+    (gotoNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.GOTO}>; allowed: script`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on quote (quote has no valid attrs)", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.QUOTE, {}, [node(QAST_KIND.TEXT, { text: "x" })])],
+      0,
+    );
+    const quoteNode = cb.children[0] as QAst;
+    (quoteNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.QUOTE}>; allowed: (none)`,
+    );
+  });
+
+  it("rejects an unexpected 'bad' attr on unquote (unquote has code)", () => {
+    // UNQUOTE is valid inside a compile block (insideQuote context is a QAST-level
+    // marker, not enforced by structural validation).  We place it directly in a
+    // compile block so the walk function visits it.
+    const cb = compileBlock([node(QAST_KIND.UNQUOTE, { code: "42" })], 0);
+    const unqNode = cb.children[0] as QAst;
+    (unqNode.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.UNQUOTE}>; allowed: code`,
+    );
+  });
+
+  // ── Edge cases ─────────────────────────────────────────────────────────────
+
+  it("reports one error per unexpected attribute when multiple unexpected attrs exist", () => {
+    const m = mod("Game", [], 0);
+    (m.attrs as Map<string, unknown>).set("a", "1");
+    (m.attrs as Map<string, unknown>).set("b", "2");
+    (m.attrs as Map<string, unknown>).set("c", "3");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(3);
+    const attrNames = errors.map((e) => e.message.match(/"([^"]+)"/)?.[1]);
+    expect(attrNames).toContain("a");
+    expect(attrNames).toContain("b");
+    expect(attrNames).toContain("c");
+  });
+
+  it("error for unexpected attr includes node kind and allowed list", () => {
+    const cb = compileBlock([node(QAST_KIND.WHILE, { when: "true" })], 0);
+    const whileNode = cb.children[0] as QAst;
+    (whileNode.attrs as Map<string, unknown>).set("typo", "val");
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    // Message names the node kind and the unexpected attr
+    expect(errors[0].message).toContain(QAST_KIND.WHILE);
+    expect(errors[0].message).toContain("typo");
+    // Message lists the allowed attribute(s)
+    expect(errors[0].message).toContain("when");
+  });
+
+  it("valid attrs are not flagged even when other attrs on the same node are unexpected", () => {
+    const cb = compileBlock([node(QAST_KIND.IF, { when: "true" })], 0);
+    const ifNode = cb.children[0] as QAst;
+    (ifNode.attrs as Map<string, unknown>).set("extra", "bad");
+    const errors = validateQast(cb);
+    // Only the unexpected attr produces an error — 'when' is fine
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("extra");
+    // 'when' is only mentioned in the allowed list, not as an unexpected attr
+    expect(errors[0].message).toContain("allowed: when");
+  });
+
+  it("error is deterministic: same node always produces same error", () => {
+    const m = mod("Game", [], 0);
+    (m.attrs as Map<string, unknown>).set("bad", "val");
+    const errors1 = validateQast(m);
+    const errors2 = validateQast(m);
+    expect(errors1).toEqual(errors2);
+    expect(errors1[0].message).toBe(errors2[0].message);
+    expect(errors1[0].nodeId).toBe(errors2[0].nodeId);
+  });
+
+  it("errors from nested nodes are all reported (not just first)", () => {
+    const m = mod(
+      "M",
+      [
+        node(QAST_KIND.FUNCTION, { name: "f" }),
+        node(QAST_KIND.MACRO, { name: "m" }),
+      ],
+      0,
+    );
+    const fnNode = m.children[0] as QAst;
+    const macNode = m.children[1] as QAst;
+    (fnNode.attrs as Map<string, unknown>).set("x", "1");
+    (macNode.attrs as Map<string, unknown>).set("y", "2");
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(2);
+    expect(errors.map((e) => e.kind)).toContain(QAST_KIND.FUNCTION);
+    expect(errors.map((e) => e.kind)).toContain(QAST_KIND.MACRO);
+  });
+
+  it("file node with unexpected attr produces an error", () => {
+    const cb = compileBlock([], 0);
+    const file = qfile(cb);
+    (file.attrs as Map<string, unknown>).set("bad", "val");
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(
+      `unexpected attribute "bad" on <${QAST_KIND.FILE}>; allowed: (none)`,
+    );
+  });
+
+  it("error message is deterministic across different node kinds", () => {
+    const m = mod("G", [], 0);
+    (m.attrs as Map<string, unknown>).set("x", "1");
+    const s = script("s", [], 0);
+    (s.attrs as Map<string, unknown>).set("x", "1");
+    const mErrors = validateQast(m);
+    const sErrors = validateQast(s);
+    // Same unexpected attr, different node kinds → different allowed lists
+    expect(mErrors[0].message).not.toBe(sErrors[0].message);
+    expect(mErrors[0].message).toContain(QAST_KIND.MODULE);
+    expect(sErrors[0].message).toContain(QAST_KIND.SCRIPT);
   });
 });

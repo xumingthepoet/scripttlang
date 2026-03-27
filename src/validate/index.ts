@@ -121,6 +121,65 @@ const FILE_TOP_ITEMS = new Set<string>([
 ]);
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Allowed attribute sets per node kind
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Attribute names that are valid for each QAST node kind.
+ *
+ * Any attribute name not listed here is considered unexpected/illegal for that node.
+ * Unknown attributes produce a deterministic diagnostic naming the node kind,
+ * the offending attribute, and its source location.
+ *
+ * Attribute source location: since attrs is a Map stored on the node (not a
+ * separate list), we use the node's own span for the error location.  A more
+ * precise implementation could store per-attr spans in the Map, but the node
+ * span is sufficient to point the author to the correct element. */
+const ALLOWED_ATTRS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // Declarative containers: name only
+  [QAST_KIND.MODULE, new Set(["name"])],
+  [QAST_KIND.SCRIPT, new Set(["name"])],
+  [QAST_KIND.FUNCTION, new Set(["name"])],
+  [QAST_KIND.MACRO, new Set(["name"])],
+  // Module-level declarations
+  [QAST_KIND.ATTR, new Set(["name", "mode", "value"])],
+  [QAST_KIND.VAR, new Set(["name"])],
+  [QAST_KIND.TEMP, new Set(["name"])],
+  // Control flow with condition
+  [QAST_KIND.IF, new Set(["when"])],
+  [QAST_KIND.WHILE, new Set(["when"])],
+  // Iteration
+  [QAST_KIND.FOR_EACH, new Set(["as", "from"])],
+  // Leaf control flow: no attrs
+  [QAST_KIND.BREAK, new Set()],
+  [QAST_KIND.CONTINUE, new Set()],
+  [QAST_KIND.END, new Set()],
+  // Container with no attrs
+  [QAST_KIND.GROUP, new Set()],
+  [QAST_KIND.COMPILE_BLOCK, new Set()],
+  // Runtime output / interaction
+  [QAST_KIND.TEXT, new Set(["text", "tag"])],
+  [QAST_KIND.INPUT, new Set(["bind", "prompt", "transform"])],
+  [QAST_KIND.CALL, new Set(["script"])],
+  [QAST_KIND.GOTO, new Set(["script"])],
+  [QAST_KIND.RETURN, new Set()],
+  // Module directives
+  [QAST_KIND.ALIAS, new Set(["as", "from"])],
+  [QAST_KIND.IMPORT, new Set(["function", "from"])],
+  [QAST_KIND.REQUIRE, new Set(["module"])],
+  [QAST_KIND.USE, new Set(["module", "opts"])],
+  // Code block
+  [QAST_KIND.CODE, new Set(["text"])],
+  // Quote / unquote
+  [QAST_KIND.QUOTE, new Set()],
+  [QAST_KIND.UNQUOTE, new Set(["code"])],
+  // Reference nodes
+  [QAST_KIND.FREF, new Set(["name"])],
+  [QAST_KIND.SCRIPT_REF, new Set(["name"])],
+  // File
+  [QAST_KIND.FILE, new Set()],
+]);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Error helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -158,6 +217,44 @@ function disallowedChildInList(
   return disallowedChild(child, allowedSet, containerKind);
 }
 
+function unexpectedAttr(node: QAst, attrName: string): ValidationError {
+  const loc = locOf(node);
+  return {
+    message: `unexpected attribute "${attrName}" on <${node.kind}>; allowed: ${
+      ALLOWED_ATTRS.get(node.kind)?.size
+        ? [...ALLOWED_ATTRS.get(node.kind)!].join(", ")
+        : "(none)"
+    }`,
+    nodeId: node.id,
+    kind: node.kind,
+    span: loc,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Attribute validation
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Validate that all attributes on a node are permitted for its kind.
+ *
+ *  Produces one ValidationError per unexpected attribute, naming the node kind,
+ *  the offending attribute name, and the node's source location.
+ *
+ *  @param node   The QAST node whose attributes to validate.
+ *  @param errors Accumulator to push validation errors into. */
+function validateAttrs(node: QAst, errors: ValidationError[]): void {
+  const allowed = ALLOWED_ATTRS.get(node.kind);
+  // If we don't have a defined allowed set for this kind, skip validation.
+  // This guards against future node kinds that haven't been catalogued yet.
+  if (!allowed) return;
+
+  for (const attrName of node.attrs.keys()) {
+    if (!allowed.has(attrName)) {
+      errors.push(unexpectedAttr(node, attrName));
+    }
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Recursive walk
 // ─────────────────────────────────────────────────────────────────────────────
@@ -179,6 +276,8 @@ export function validateQast(root: QAst): ValidationError[] {
 }
 
 function walk(node: QAst, errors: ValidationError[]): void {
+  // Validate attributes first — applies to every node kind.
+  validateAttrs(node, errors);
   switch (node.kind) {
     // ── File: validates its compile block children via FILE_TOP_ITEMS ────────
     // NOTE: we deliberately do NOT call walk(topItems, errors) here. Calling

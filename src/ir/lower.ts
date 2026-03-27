@@ -325,7 +325,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
       const prompt = (node.attrs.get("prompt") as string | undefined) ?? "";
       // transform attr: body content stored as CodeChunk string during QAST lowering
       const transform =
-        (node.attrs.get("transform" as symbol) as string | undefined) ?? null;
+        (node.attrs.get("transform") as string | undefined) ?? null;
       emitter.emit(
         makeInput(
           emitter.nextId,

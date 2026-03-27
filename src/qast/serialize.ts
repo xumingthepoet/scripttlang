@@ -52,11 +52,13 @@ import type { SourceSpan } from "../utils/span.js";
  * @param node  A QAST node or array of nodes to serialize.
  * @returns A plain JSON-compatible object (or array of them).
  */
-export function serializeQast(node: QAst | readonly QAst[]): JsonNode {
+export function serializeQast(
+  node: QAst | readonly QAst[],
+): JsonNode | readonly JsonNode[] {
   if (Array.isArray(node)) {
     return node.map((n) => serializeQastSingle(n));
   }
-  return serializeQastSingle(node);
+  return serializeQastSingle(node as QAst);
 }
 
 /**
@@ -120,7 +122,7 @@ function serializeAttrValue(value: AttrValue): JsonValue {
     return value.map((item) => serializeAttrValue(item));
   }
   // QAst node (recursive)
-  return serializeQastSingle(value as QAst);
+  return serializeQastSingle(value as QAst) as unknown as JsonValue;
 }
 
 /** Serialize QMeta to a plain object preserving span and origin. */
@@ -140,8 +142,8 @@ function serializeMeta(meta: {
       endCol: span.end.col,
     },
   };
-  if (sourceFile !== undefined) result.sourceFile = sourceFile;
-  if (origin !== undefined) result.origin = origin._tag;
+  if (sourceFile !== undefined) Object.assign(result, { sourceFile });
+  if (origin !== undefined) Object.assign(result, { origin: origin._tag });
   return result;
 }
 

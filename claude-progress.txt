@@ -2438,3 +2438,58 @@ Key observations
   * Inside elements: caught by !TAG_TO_QAST.get(el.tag) in lowerElement()
 - Both paths produce CompileError { message, span { line, col, offset } }
 - Span offsets are 0-based byte offsets from the start of the source string
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 44 (2026-03-27) — Task 43: reject illegal/unexpected attributes per node
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Fixed TypeScript build errors in serialize.ts and ir/lower.ts left from prior work:
+  * serialize.ts: return type of serializeQast broadened to JsonNode | readonly JsonNode[]
+  * serialize.ts: serializeAttrValue cast through unknown to JsonValue
+  * serialize.ts: readonly property assignments replaced with Object.assign
+  * ir/lower.ts: "transform" as symbol cast fixed (Symbol = string in qast/types.ts)
+- Implemented Task 43 (index 43): "Reject illegal or unexpected attributes per
+  node with deterministic diagnostics that name the node and attribute."
+- Added ALLOWED_ATTRS map to validate/index.ts: defines valid attr names per QAST
+  kind (26 kinds catalogued, 0 allowed for FILE/COMPILE_BLOCK/QUOTE/BREAK/CONTINUE/END/GROUP).
+- Added validateAttrs() to validate/index.ts: called at top of walk(), produces one
+  ValidationError per unexpected attr naming the node kind and attribute.
+- Added unexpectedAttr() helper with format: `unexpected attribute "X" on <KIND>; allowed: ...`
+- Added 61 new tests in validate/index.test.ts covering:
+  * Positive: all 26 node kinds with their valid attrs produce 0 attribute errors
+  * Negative: 26 node kinds with unexpected attrs produce specific errors
+  * Edge: multiple unexpected attrs (one error each), mix of valid+invalid,
+    determinism, nested nodes
+
+Key bugs fixed during this session
+  * RETURN node: existing tests used `code` attr on RETURN, but RETURN has no
+    valid attrs (the code is in RETURN's children). Fixed test fixtures.
+  * ATTR node: tests used `value` attr (valid per normalize/index.ts line 694),
+    added "value" to ALLOWED_ATTRS for ATTR.
+  * serialize.ts: circular JsonNode↔JsonValue resolved by using `as unknown as JsonValue`
+  * ir/lower.ts: "transform" as symbol → use string key directly (Symbol = string)
+  * validate/index.ts: missing switch statement after adding validateAttrs() call
+
+Verification recorded this session
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run check -> 1162 tests, 0 lint errors, 0 format errors
+- Task 43 (index 43) marked as passing in feature_list.json
+
+Completion status
+- 44/200 tasks passing (task 43: reject illegal/unexpected attributes)
+
+Current worktree notes
+- Clean git state ready for commit
+- No uncommitted changes (after this session's work)
+- Next task to implement: Task 44 (index 44) — "Represent group as a generic
+  ordered child container that can live in compile and runtime blocks."
+
+Key architectural decisions
+- ALLOWED_ATTRS is a ReadonlyMap<string, ReadonlySet<string>> — keyed by kind
+  string, values are frozen Sets of allowed attr names
+- validateAttrs called at top of walk() before switch, so all node kinds are checked
+- Error message format: `unexpected attribute "NAME" on <KIND>; allowed: A, B, C`
+  or `(none)` for nodes with no valid attributes
+- validateAttrs skips node kinds not in ALLOWED_ATTRS (defensive for future kinds)
+- RETURN has no valid attributes; its "code" is expressed via children in the IR
