@@ -1177,3 +1177,107 @@ Key architectural decisions made during this session
 - PipelineArtifacts.sourceFile = sourcePath (the original caller-supplied path)
 - makeQMeta updated to accept (span, sourceFile?, origin?) signature; all callers
   updated accordingly
+
+═══════════════════════════════════════════════════════════════
+Session 20 (2026-03-27) — Task 19: preserve tag strings, empty text, whitespace text
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 19: Preserve tag strings, empty text, and pure-whitespace
+  text without trimming or host-side interpretation in the compiler core.
+- Root cause identified: src/ir/lower.ts was passing hardcoded "" as the literal
+  text field for all TEXT nodes. The QAST stores literal text in attrs.get("text")
+  (non-interpolated) or in child TEXT nodes (interpolated), but this was never
+  read in the IR lowering.
+- Fixed TEXT case in IrEmitter.lowerNode() to:
+  1. Read node.attrs.get("text") for non-interpolated TEXT nodes
+  2. Collect literal segments from child TEXT nodes for interpolated TEXT nodes
+  3. Always read CODE children for interpolation expressions
+- Updated existing test that expected empty text (wrong behavior) to expect "Hello".
+- Added 6 new tests covering: empty <text></text>, pure-whitespace <text>   </text>,
+  tag strings, literal segments in interpolation, leading/trailing whitespace in
+  interpolation, and tag on interpolated text.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (637 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 19 marked as passing in feature_list.json
+
+Completion status
+- 19/200 tasks passing (tasks 1-19)
+
+Current worktree notes
+- Commit 8375c9f: this session (Task 19: preserve tag strings, empty text, whitespace text)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 20 (index 19): "Reject char literals and normalize
+  code-string handling to the language string rules"
+
+Key architectural decisions made during this session
+- Literal text in non-interpolated TEXT nodes: stored in node.attrs.get("text"), read in IR lowering
+- Literal text in interpolated TEXT nodes: stored in child TEXT nodes with text attr,
+  collected via loop over node.children for kind === TEXT
+- Trailing whitespace after interpolation expressions is preserved as part of the
+  text attr (e.g., "  > ${choice}  " → text="  >   ", interpolations=["choice"])
+  This matches the parseTextSegments behavior where all literal segments are
+  concatenated into the text attr for the QAST parent node.
+
+═══════════════════════════════════════════════════════════════
+Session 21 (2026-03-27) — Task 20: reject char literals and normalize code-string handling
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 20 (index 19): "Reject char literals and normalize code-string
+  handling to the language string rules described in the spec."
+- Added normalizeStringLiterals() in src/normalize/index.ts:
+  * Rejects Rhai char literals ('a', 'x') with clear error messages
+  * Normalizes single-quoted strings to double-quoted form ('hello' → "hello")
+  * Unescapes \' in single-quoted strings ('it\'s' → "it's")
+  * Rejects strings with embedded unescaped double quotes (cannot be normalized
+    to double-quoted form without changing the value)
+  * Empty strings '' normalize to "" (valid empty string, not a char literal)
+- Restructured normalizeCodeSurface() with a segment-based approach:
+  * Step 1: scan and collect string vs non-string segments
+  * Step 2: keyword (LT/LTE/AND) replacement only applied to non-string segments
+  * String segments are normalized via normalizeStringLiterals in-place
+  * This order (strings FIRST) is critical: prevents \bLT\b from matching 'LTE'
+    inside a string literal before it has been quoted to "LTE"
+- normalizeCodeSurface is applied to all code attribute locations:
+  * code text, if/while when, for_each from, return code, input transform,
+    and text interpolation CODE children
+- Added 23 new tests covering:
+  * Unit tests for normalizeStringLiterals (char rejection, string normalization,
+    escape handling, error cases)
+  * Integration tests for all QAST node types
+  * String protection from keyword corruption verification
+  * Updated existing test: LT inside string changed from "replaced" to "protected"
+- Fixed lint error: changed 'as Symbol' to 'as symbol' per eslint rule
+- Fixed prettier formatting issues
+
+Key architectural decisions
+- Strings are scanned BEFORE keyword replacement to guarantee correctness:
+  The segment-based approach protects string content from accidental keyword matching.
+  This was a subtle but critical correctness property.
+- Char literal detection: exactly 1 character (innerLen === 1) after stripping
+  quotes. 0 chars = empty string (valid), 1 char = char literal (rejected).
+- Embedded double quotes are rejected (not escaped) because converting 'say "hi"'
+  to "say \"hi\"" changes the value — it's cleaner to reject with a clear error.
+- The new behavior for LT inside strings: strings ARE protected from keyword
+  replacement. This changes an existing test expectation (old behavior was
+  "LT replaced", new behavior is "LT protected"). This is the correct behavior.
+
+Verification recorded in this session
+- 2026-03-27: npm run check → passed (668 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build → passed (TypeScript compiles cleanly)
+- Task 20 marked as passing in feature_list.json
+
+Completion status
+- 20/200 tasks passing (tasks 1-20)
+
+Current worktree notes
+- Commit 19de576: this session (Task 20: reject char literals, normalize strings)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 21 (index 20): "Quote/unquote: <quote> subtree
+  becomes an Ast value; <unquote> inserts AST or escaped literal inside quote"
+
