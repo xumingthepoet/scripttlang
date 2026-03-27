@@ -2834,3 +2834,58 @@ Files changed this session
 - claude-progress.txt: This session record
 
 Commit: e545e94 - Implement Task 50: guarantee normalized AST contains only core nodes and resolved names
+
+══════════════════════════════════════════════════════════════
+Session 51 (2026-03-27) — Function body as direct CodeChunk per goal.txt §8.3
+══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 50 (index 50 in feature_list.json): function bodies as direct
+  CodeChunk leaves, rejecting temp, if, while, group, and other compile-block
+  items under function.
+- Extended src/qast/lower.ts with a dedicated FUNCTION case that:
+  - Extracts non-whitespace inline code text from <function> tags and converts it
+    to a single CODE child (per goal.txt §8.3: "function body 必须直接是一个 CodeChunk")
+  - Ignores whitespace-only text from multi-line XML formatting
+  - Preserves element children (lowered normally; validation rejects disallowed ones)
+- Extended src/validate/index.ts with:
+  - New validateFunctionItems() function restricting FUNCTION children to only CODE
+  - Separated FUNCTION and MACRO cases: MACRO still uses COMPILE_BLOCK_ITEMS
+  - FUNCTION_ITEMS set = {CODE} only
+- Updated tests in src/validate/index.test.ts:
+  - Positive test: function with single CODE child passes validation
+  - Negative tests: temp, if, while, group, quote inside function → validation error
+- Updated src/pipeline/pipeline.test.ts: replaced function-body quote test with
+  macro-body quote test (QUOTE still valid in macro body)
+- Marked task 50 as passing in feature_list.json
+
+Key architectural decisions
+- FUNCTION children restricted to CODE only (goal.txt §8.3 requirement)
+- MACRO body still accepts full COMPILE_BLOCK_ITEMS (macro is a compile-time
+  transformer that may need more flexibility)
+- Inline code text is whitespace-trimmed before creating CODE node
+- Whitespace-only inline text (from multi-line XML) is ignored, preventing
+  spurious CODE nodes from indentation
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1255 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 50 (index 50) marked as passing in feature_list.json
+
+Completion status
+- 51/200 tasks passing (task 50: function body as direct CodeChunk leaves)
+
+Current worktree notes
+- Clean git state after implementing Task 50
+- No uncommitted changes
+- Next task to implement: Task 51 (index 51) — the next task in the list
+
+Files changed this session
+- src/qast/lower.ts: Dedicated FUNCTION case with inline code extraction
+- src/validate/index.ts: validateFunctionItems(), FUNCTION_ITEMS set, separated from MACRO
+- src/validate/index.test.ts: Updated tests for new function body rules
+- src/pipeline/pipeline.test.ts: Replaced function-body quote test with macro-body test
+- feature_list.json: Task 50 marked as passing
+- claude-progress.txt: This session record
+
+Commit: 49a39cc - Implement Task 50: function bodies as direct CodeChunk leaves per goal.txt §8.3
