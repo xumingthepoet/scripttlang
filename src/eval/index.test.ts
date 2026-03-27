@@ -8175,6 +8175,52 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     expect(value).toBe("nested result");
   });
 
+  it("CALL resumes the caller after the nested script returns", async () => {
+    // Per task 90: call pushes a new script frame; when the nested script
+    // returns (last value), the caller resumes execution of its subsequent nodes.
+    // Verify this by tracking emitText events — both inner and outer text must fire.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Inner script: emits "inner-output".
+    const innerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "inner-output" }),
+    ]);
+    const innerScript = node(QAST_KIND.SCRIPT, { name: "callee" }, [innerBody]);
+
+    // Outer script: emits "before-call", calls callee, emits "after-call".
+    // After CALL returns, the caller must resume and emit the "after-call" text.
+    const outerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before-call" }),
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.TEXT, { text: "after-call" }),
+    ]);
+    const outerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [outerBody]);
+
+    // Register callee first so caller can reference it.
+    const { ctx: afterCallee } = await evaluate(innerScript, compileCtx);
+    const { ctx: afterCaller } = await evaluate(outerScript, afterCallee);
+
+    const { value } = await executeScript(afterCaller.env, "caller", handlers);
+    // The final value is from the last TEXT in the caller ("after-call").
+    expect(value).toBe("after-call");
+    // All three TEXT nodes must have fired in order, proving the caller resumed.
+    expect(events).toEqual([
+      { text: "before-call", tag: undefined },
+      { text: "inner-output", tag: undefined },
+      { text: "after-call", tag: undefined },
+    ]);
+  });
+
   it("RETURN signal is propagated with its value", async () => {
     // executeScript propagates EvalSignal from evalSeq.
     const handlers: EvalHandlers = Object.freeze({
