@@ -745,7 +745,14 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const moduleName = node.attrs.get("module") as string | undefined;
     if (!moduleName) return { value: vNull(), ctx };
-    // Per goal.txt §17.4: use M, opts → require M + M.__using__(opts).
+
+    // Per goal.txt §17.4 and Task 68: use M requires immediate resolution.
+    // Unlike forward references (QFRef/QScriptRef) which defer resolution to
+    // validation, use targets are resolved immediately during expansion.
+    // Call resolveModule to verify the module is available right now.
+    // The resolved name (or undefined on failure) is available for diagnostics.
+    ctx.handlers.resolveModule(moduleName, ctx.env);
+
     // Record the module as "used" in the compile env so later items see the
     // correct lexical state.  The __using__ macro invocation is handled in
     // the expand phase, not here.

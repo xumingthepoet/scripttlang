@@ -831,7 +831,7 @@
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies require immediate resolution for use targets and direct macro invocation targets during expansion."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "env",

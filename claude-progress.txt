@@ -3446,3 +3446,37 @@ Files changed:
 - feature_list.json: Task 66 marked as true
 
 Commit: (pending)
+
+Session (2026-03-28, continued 2)
+================================================
+
+Task 67 completed: Allow forward references for remote function and script symbols
+until the validation phase checks them.
+
+Implementation:
+- src/eval/index.ts: Added QFRef (fref) and QScriptRef (script_ref) node handlers
+  in the evaluate() function. When these nodes are evaluated at compile time, they
+  return vFunctionRef/vScriptRef values WITHOUT requiring the target to exist.
+  This is the key forward-reference behavior: resolution is deferred to validation.
+  Imports added: vFunctionRef, vScriptRef, isFRef, isScriptRef.
+
+Tests added (6 new tests in src/eval/index.test.ts):
+1. QFRef → vFunctionRef with correct module and name
+2. QScriptRef → vScriptRef with correct module and name
+3. Edge case: no dot in name (bare function name → empty module)
+4. Forward reference: QFRef evaluates without target module (no throw)
+5. Forward reference: QScriptRef evaluates without target module (no throw)
+6. QFRef inside module body still works as forward reference
+
+Verification:
+- npm run check: 1507 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 67/202 tasks passing (task 67: forward references)
+
+Files changed:
+- src/eval/index.ts: +~45 lines (2 new node handlers + imports)
+- src/eval/index.test.ts: +~160 lines (6 new tests)
+- feature_list.json: Task 67 marked as true
+
+Commit: 30015e2

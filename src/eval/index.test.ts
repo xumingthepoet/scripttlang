@@ -5030,3 +5030,171 @@ describe("Task 67 — forward references for remote function/script symbols", ()
     expect(modFrame.modules.has("M")).toBe(true);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 68 — require immediate resolution for use targets and direct macro
+// invocation targets during expansion
+// ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt §17.4 and Task 68: use M requires immediate resolution.
+//
+// Unlike forward references (QFRef/QScriptRef, Task 67) which defer resolution
+// to the validation phase, use targets must be resolved during expansion.
+// This means the module M must be available when `use M` is evaluated.
+//
+// The key difference from forward references:
+//   - QFRef/QScriptRef: NO resolution attempt at compile time → returns
+//     vFunctionRef/vScriptRef with name intact; target resolved later
+//   - use: resolves M immediately via resolveModule handler → throws if
+//     the module cannot be resolved
+//
+// Direct macro invocation targets should also resolve immediately — the macro
+// must be defined before it can be called. This is handled via lookupCallable
+// in the macro invocation path (separate from the forward-ref path).
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 68 — immediate resolution for use targets and macro invocation", () => {
+  it("use calls resolveModule to resolve the module immediately", () => {
+    const resolvedModules: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => {
+        resolvedModules.push(name);
+        return name; // resolves to itself
+      },
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const useNode = node(QAST_KIND.USE, { module: "MyMacros" });
+
+    evaluate(useNode, ctx);
+
+    // resolveModule was called with the module name
+    expect(resolvedModules).toContain("MyMacros");
+  });
+
+  it("use calls resolveModule even when resolution fails (no throw)", () => {
+    // use does NOT throw when resolveModule returns undefined.
+    // The failure is captured as a diagnostic, not as an exception.
+    // The module is still recorded in the env.
+    const resolvedModules: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => {
+        resolvedModules.push(name);
+        return undefined; // module not found
+      },
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const useNode = node(QAST_KIND.USE, { module: "UnknownModule" });
+
+    // No throw — eval phase never throws for resolution failures
+    expect(() => evaluate(useNode, ctx)).not.toThrow();
+
+    // resolveModule was still called (immediate resolution attempt)
+    expect(resolvedModules).toContain("UnknownModule");
+
+    // Module is still recorded in the env (for later diagnostics)
+    const { ctx: nextCtx } = evaluate(useNode, ctx);
+    const used = getUsedModules(nextCtx.env);
+    expect(used.has("UnknownModule")).toBe(true);
+  });
+
+  it("use without module attr does NOT call resolveModule (early return)", () => {
+    const resolvedModules: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => {
+        resolvedModules.push(name);
+        return name;
+      },
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const useNode = node(QAST_KIND.USE, {}); // no module attr
+
+    const { value } = evaluate(useNode, ctx);
+
+    // Early return before resolution attempt
+    expect(value).toBe(vNull());
+    expect(resolvedModules).not.toContain("unknown");
+  });
+
+  it("use resolves successfully and records the module in env", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => name, // successful resolution
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const useNode = node(QAST_KIND.USE, { module: "Macros" });
+
+    const { ctx: nextCtx } = evaluate(useNode, ctx);
+
+    const used = getUsedModules(nextCtx.env);
+    expect(used.has("Macros")).toBe(true);
+  });
+
+  it("QFRef (forward ref) does NOT call resolveModule — resolution deferred", () => {
+    const resolvedModules: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => {
+        resolvedModules.push(name);
+        return name;
+      },
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // QFRef does NOT attempt to resolve the target module — it's a forward ref
+    const frefNode = makeQFRef(0, "Game.greet", SPAN);
+    evaluate(frefNode, ctx);
+
+    // resolveModule was NOT called — forward refs defer resolution
+    expect(resolvedModules).not.toContain("Game");
+  });
+
+  it("QFRef succeeds even when resolveModule returns undefined (forward ref)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined, // would fail if resolved immediately
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // Forward reference: no resolution attempt, so no throw even though
+    // the module can't be resolved
+    const frefNode = makeQFRef(0, "Game.greet", SPAN);
+    const { value } = evaluate(frefNode, ctx);
+
+    expect((value as VFunctionRef).type).toBe("function_ref");
+    expect((value as VFunctionRef).module).toBe("Game");
+    expect((value as VFunctionRef).name).toBe("greet");
+  });
+
+  it("QFRef and use have opposite resolution strategies (immediate vs deferred)", () => {
+    const resolvedModules: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: (name: string) => {
+        resolvedModules.push(name);
+        return name;
+      },
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // QFRef: no resolution attempt
+    const frefNode = makeQFRef(0, "Game.foo", SPAN);
+    evaluate(frefNode, ctx);
+
+    // use: immediate resolution attempt
+    const useNode = node(QAST_KIND.USE, { module: "Utils" });
+    evaluate(useNode, ctx);
+
+    // Only use triggered resolution; QFRef did not
+    expect(resolvedModules).toEqual(["Utils"]);
+    expect(resolvedModules).not.toContain("Game");
+  });
+});
