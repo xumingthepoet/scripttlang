@@ -2132,3 +2132,280 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     expect(frameC!.modules.has("C")).toBe(true);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 47: Preserve deterministic child ordering for file-level and module-level
+// compile-block nodes.
+//
+// The full compile pipeline (parse → QAST → normalize → IR) must preserve
+// source order for all compile-block children.  This is verified end-to-end
+// through the pipeline artifacts (parsedAst, normalizedAst, ir).
+//
+// Key behaviors:
+//   1. File-top modules/functions/scripts appear in source order in normalizedAst
+//   2. Module-level children appear in source order (directives removed in-place)
+//   3. __meta entries from collectPersistAttrs are in pre-order traversal order
+//   4. IR instructions follow source order for script bodies
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: file-level child ordering is preserved end-to-end (Task 47)", () => {
+  it("file-top modules appear in normalizedAst in source order", () => {
+    const result = compileSource(
+      `<module name="First"/><module name="Second"/><module name="Third"/>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNames = compileBlock.children.map(
+      (c) => c.attrs.get("name") as string,
+    );
+    expect(moduleNames).toEqual(["First", "Second", "Third"]);
+  });
+
+  it("file-top modules and nested modules inside one module preserve source order", () => {
+    // Mix: module at file top + nested module inside another module.
+    const result = compileSource(
+      `<module name="A"><module name="A1"/></module><module name="B"/>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNames = compileBlock.children.map(
+      (c) => c.attrs.get("name") as string,
+    );
+    // File-top modules: A, B — source order preserved
+    expect(moduleNames).toEqual(["A", "B"]);
+    // A's nested module: A1
+    const moduleA = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE && c.attrs.get("name") === "A",
+    )!;
+    const nestedNames = moduleA.children
+      .filter((c) => c.kind === QAST_KIND.MODULE)
+      .map((c) => c.attrs.get("name") as string);
+    expect(nestedNames).toEqual(["A1"]);
+  });
+
+  it("directive removal from module body does not disturb sibling order", () => {
+    // Directives inside a module; after removal, remaining items stay in source order.
+    const result = compileSource(
+      `<module name="M">
+        <alias as="X" from="Y"/>
+        <function name="f"/>
+        <require module="R"/>
+        <script name="s"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const kinds = moduleNode.children.map((c) => c.kind);
+    // alias + require removed; function and script remain in source order
+    expect(kinds).toEqual([QAST_KIND.FUNCTION, QAST_KIND.SCRIPT]);
+  });
+
+  it("normalizedAst children of module are in source order", () => {
+    const result = compileSource(
+      `<module name="M">
+        <function name="f1"/>
+        <function name="f2"/>
+        <script name="s1"/>
+        <script name="s2"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const names = moduleNode.children.map((c) => c.attrs.get("name") as string);
+    expect(names).toEqual(["f1", "f2", "s1", "s2"]);
+  });
+
+  it("nested compile blocks inside module preserve source order of items", () => {
+    // Items inside compile_block must be compile-block items (temp, code, if, etc.)
+    // Items at module level: function, script, module, compile_block.
+    const result = compileSource(
+      `<module name="M">
+        <compile_block><temp name="t1"/></compile_block>
+        <function name="f"/>
+        <compile_block><temp name="t2"/></compile_block>
+        <script name="s"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    // Module's direct children: [compile_block(cb1), function, compile_block(cb2), script]
+    expect(moduleNode.children.map((c) => c.kind)).toEqual([
+      QAST_KIND.COMPILE_BLOCK,
+      QAST_KIND.FUNCTION,
+      QAST_KIND.COMPILE_BLOCK,
+      QAST_KIND.SCRIPT,
+    ]);
+    // cb1's child: temp(t1); cb2's child: temp(t2)
+    expect(
+      (moduleNode.children[0] as QAst).children.map((c) => c.attrs.get("name")),
+    ).toEqual(["t1"]);
+    expect(
+      (moduleNode.children[2] as QAst).children.map((c) => c.attrs.get("name")),
+    ).toEqual(["t2"]);
+  });
+});
+
+describe("compileSource: __meta ordering through the full pipeline (Task 47)", () => {
+  it("__meta entries are in source pre-order traversal order, not alphabetical", () => {
+    // Source order: attr "z_first", attr "a_second", attr "m_third"
+    // Alphabetical:  "a_second", "m_third", "z_first"
+    const result = compileSource(
+      `<module name="M">
+        <attr name="z_first" mode="persist" value="1"/>
+        <attr name="a_second" mode="persist" value="2"/>
+        <attr name="m_third" mode="persist" value="3"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    const names = __meta.map((e) => e.name);
+    // Source order preserved
+    expect(names).toEqual(["z_first", "a_second", "m_third"]);
+    // Explicitly NOT alphabetical
+    expect(names).not.toEqual(["a_second", "m_third", "z_first"]);
+  });
+
+  it("__meta pre-order traversal: parent attr before nested module's attr", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="parent_attr" mode="persist" value="p"/>
+        <module name="Inner">
+          <attr name="inner_attr" mode="persist" value="i"/>
+        </module>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    const names = __meta.map((e) => e.name);
+    // Pre-order: parent attr before nested module's attr
+    expect(names).toEqual(["parent_attr", "inner_attr"]);
+  });
+
+  it("__meta pre-order: compile_block attr before nested module attr", () => {
+    const result = compileSource(
+      `<module name="M">
+        <compile_block>
+          <attr name="cb_attr" mode="persist" value="cb"/>
+        </compile_block>
+        <module name="Inner">
+          <attr name="inner_attr" mode="persist" value="i"/>
+        </module>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const norm = result.normalizedAst as QAst;
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    const names = __meta.map((e) => e.name);
+    // Pre-order traversal of module's children: compile_block attr, then nested module attr
+    expect(names).toEqual(["cb_attr", "inner_attr"]);
+  });
+});
+
+describe("compileSource: IR instruction order reflects source order (Task 47)", () => {
+  it("script IR instructions are in source order", () => {
+    const result = compileSource(
+      `<module name="M">
+        <script name="main">
+          <text>Hello</text>
+          <text>World</text>
+          <input bind="name" prompt=">"/>
+          <text>Bye</text>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.ir.length).toBe(1);
+    const instrs = result.ir[0]!.instructions;
+    const kinds = instrs.map((i) => i.kind);
+    expect(kinds).toEqual(["text", "text", "input", "text"]);
+  });
+
+  it("nested groups in script produce IR instructions in source order", () => {
+    const result = compileSource(
+      `<module name="M">
+        <script name="main">
+          <group>
+            <text>A</text>
+            <group>
+              <text>B</text>
+              <text>C</text>
+            </group>
+            <text>D</text>
+          </group>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const instrs = result.ir[0]!.instructions;
+    const texts = instrs.map((i) => (i as { text?: string }).text);
+    expect(texts).toEqual(["A", "B", "C", "D"]);
+  });
+});

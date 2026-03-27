@@ -2387,3 +2387,323 @@ describe("normalize: string normalization in when/from/code/transform attributes
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 47: Preserve deterministic child ordering for file-level and module-level
+// compile-block nodes.
+//
+// The normalize pass must preserve source order for children of compile-block
+// nodes (FILE → COMPILE_BLOCK, MODULE → items, and nested COMPILE_BLOCK).
+//
+// collectPersistAttrs traverses in pre-order (parent before children), so
+// __meta entries are in source-traversal order, not alphabetical order.
+//
+// Test strategy:
+//   - Explicitly check children arrays WITHOUT sorting (unlike existing tests
+//     that use .sort() to avoid ordering assertions)
+//   - Check __meta order WITHOUT sorting to verify pre-order traversal order
+//   - Cover: file-top compile block, module-level children, nested compile
+//     blocks, mixed directives and core nodes, mixed attr + other children
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: file-level compile-block children preserve source order (Task 47)", () => {
+  it("file-top modules appear in normalizedAst in source order", () => {
+    const cst = parseXml(
+      `<module name="A"/><module name="B"/><module name="C"/>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    // FILE → COMPILE_BLOCK → [module A, module B, module C]
+    const compileBlock = norm.children[0] as QAst;
+    const childKinds = compileBlock.children.map((c) => c.kind);
+    expect(childKinds).toEqual([
+      QAST_KIND.MODULE,
+      QAST_KIND.MODULE,
+      QAST_KIND.MODULE,
+    ]);
+    const names = compileBlock.children.map(
+      (c) => c.attrs.get("name") as string,
+    );
+    expect(names).toEqual(["A", "B", "C"]);
+  });
+
+  it("file-top functions and scripts appear in source order", () => {
+    const cst = parseXml(
+      `<module name="M"><function name="f"/><script name="s"/></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const kinds = moduleNode.children.map((c) => c.kind);
+    expect(kinds).toEqual([QAST_KIND.FUNCTION, QAST_KIND.SCRIPT]);
+  });
+
+  it("directive removal does not disturb sibling ordering", () => {
+    // Directives are removed, but core nodes must stay in order.
+    const cst = parseXml(
+      `<module name="M">
+        <alias as="X" from="Y"/>
+        <function name="f"/>
+        <require module="R"/>
+        <script name="s"/>
+        <temp name="t"/>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const kinds = moduleNode.children.map((c) => c.kind);
+    // alias + require removed; function, script, temp remain in source order
+    expect(kinds).toEqual([
+      QAST_KIND.FUNCTION,
+      QAST_KIND.SCRIPT,
+      QAST_KIND.TEMP,
+    ]);
+  });
+
+  it("file-top compile block with mixed modules, functions, and scripts — source order preserved", () => {
+    // Multiple modules at file top, each with distinct children.
+    const cst = parseXml(
+      `<module name="A"><function name="fa"/></module>
+       <module name="B"><script name="sb"/></module>
+       <module name="C"><macro name="mc"/></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNames = compileBlock.children.map(
+      (c) => c.attrs.get("name") as string,
+    );
+    expect(moduleNames).toEqual(["A", "B", "C"]);
+    // Each module's own children are also in source order
+    const moduleB = compileBlock.children[1] as QAst;
+    expect(moduleB.children.map((c) => c.kind)).toEqual([QAST_KIND.SCRIPT]);
+  });
+});
+
+describe("normalize: __meta order reflects source traversal order (Task 47)", () => {
+  it("__meta entries are in pre-order traversal order (attr before nested module's attr)", () => {
+    // Source order: first attr → nested module's attr
+    // Pre-order traversal: first attr (parent before children), then nested
+    const cst = parseXml(
+      `<module name="M">
+        <attr name="first" mode="persist" value="1"/>
+        <module name="Inner">
+          <attr name="second" mode="persist" value="2"/>
+        </module>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    // Pre-order: parent attr first, then nested module's attr
+    const names = __meta.map((e) => e.name);
+    expect(names).toEqual(["first", "second"]);
+  });
+
+  it("__meta entries are in pre-order order: compile_block attr before module's nested attr", () => {
+    // Source order: compile_block attr → module's attr
+    // Pre-order traversal: parent (module) attr comes first
+    // Wait: module's children = [compile_block, module(Nested)]
+    // Pre-order: module's attr first, then compile_block's attr, then nested module's attr
+    // But there is no module-level attr here — only compile_block attr and nested module attr
+    const cst = parseXml(
+      `<module name="M">
+        <compile_block><attr name="cb_attr" mode="persist" value="1"/></compile_block>
+        <module name="Inner">
+          <attr name="inner_attr" mode="persist" value="2"/>
+        </module>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    // Pre-order traversal of module's children:
+    //   1. compile_block → attr "cb_attr"
+    //   2. module(Inner) → attr "inner_attr"
+    const names = __meta.map((e) => e.name);
+    expect(names).toEqual(["cb_attr", "inner_attr"]);
+  });
+
+  it("multiple attrs at same nesting level appear in source order in __meta", () => {
+    const cst = parseXml(
+      `<module name="M">
+        <attr name="a" mode="persist" value="1"/>
+        <attr name="b" mode="persist" value="2"/>
+        <attr name="c" mode="persist" value="3"/>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    // Source order should be preserved (no sorting)
+    const names = __meta.map((e) => e.name);
+    expect(names).toEqual(["a", "b", "c"]);
+  });
+
+  it("__meta order is NOT alphabetical — it is source-order pre-order traversal", () => {
+    // Use attrs with names that would sort differently than source order.
+    // Source order: z_attr, a_attr, m_attr
+    // Alphabetical:   a_attr, m_attr, z_attr
+    const cst = parseXml(
+      `<module name="M">
+        <attr name="z_attr" mode="persist" value="z"/>
+        <attr name="a_attr" mode="persist" value="a"/>
+        <attr name="m_attr" mode="persist" value="m"/>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (moduleNode.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    const names = __meta.map((e) => e.name);
+    // Must be in source order, NOT alphabetical order
+    expect(names).toEqual(["z_attr", "a_attr", "m_attr"]);
+    // Explicitly verify this is NOT alphabetical
+    const sortedNames = [...names].sort();
+    expect(names).not.toEqual(sortedNames);
+  });
+
+  it("nested modules attrs bubble up in pre-order source order", () => {
+    // Three levels of nested modules, each with an attr.
+    // Source order: outer → mid → inner
+    // Pre-order traversal: outer_attr, mid_attr, inner_attr
+    const cst = parseXml(
+      `<module name="Outer">
+        <attr name="outer_attr" mode="persist" value="1"/>
+        <module name="Mid">
+          <attr name="mid_attr" mode="persist" value="2"/>
+          <module name="Inner">
+            <attr name="inner_attr" mode="persist" value="3"/>
+          </module>
+        </module>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const outerModule = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const __meta =
+      (outerModule.attrs.get("__meta") as readonly {
+        name: string;
+        value: unknown;
+      }[]) ?? [];
+    const names = __meta.map((e) => e.name);
+    // Pre-order traversal: outer before mid before inner
+    expect(names).toEqual(["outer_attr", "mid_attr", "inner_attr"]);
+  });
+});
+
+describe("normalize: module-level compile-block children preserve source order (Task 47)", () => {
+  it("module children appear in source order (directives interleaved with core nodes)", () => {
+    const cst = parseXml(
+      `<module name="M">
+        <alias as="X" from="Y"/>
+        <function name="f"/>
+        <import function="fn" from="M"/>
+        <script name="s"/>
+        <macro name="mac"/>
+        <temp name="t"/>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    // Directives removed; remaining core nodes in source order
+    const kinds = moduleNode.children.map((c) => c.kind);
+    expect(kinds).toEqual([
+      QAST_KIND.FUNCTION,
+      QAST_KIND.SCRIPT,
+      QAST_KIND.MACRO,
+      QAST_KIND.TEMP,
+    ]);
+  });
+
+  it("nested compile blocks inside module preserve child order", () => {
+    const cst = parseXml(
+      `<module name="M">
+        <compile_block>
+          <temp name="t1"/>
+          <function name="f"/>
+        </compile_block>
+        <script name="s"/>
+        <compile_block>
+          <temp name="t2"/>
+          <macro name="mac"/>
+        </compile_block>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    // module children: [compile_block(cb1), script, compile_block(cb2)]
+    expect(moduleNode.children.map((c) => c.kind)).toEqual([
+      QAST_KIND.COMPILE_BLOCK,
+      QAST_KIND.SCRIPT,
+      QAST_KIND.COMPILE_BLOCK,
+    ]);
+    // cb2's children: [temp(t2), macro]
+    const cb2 = moduleNode.children[2] as QAst;
+    expect(cb2.children.map((c) => c.kind)).toEqual([
+      QAST_KIND.TEMP,
+      QAST_KIND.MACRO,
+    ]);
+  });
+
+  it("if/while/for_each inside module compile block preserve source order", () => {
+    const cst = parseXml(
+      `<module name="M">
+        <if when="true"><temp name="a"/></if>
+        <while when="false"><temp name="b"/></while>
+        <for_each as="x" from="xs"><temp name="c"/></for_each>
+        <group><temp name="d"/></group>
+      </module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0] as QAst;
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const kinds = moduleNode.children.map((c) => c.kind);
+    expect(kinds).toEqual([
+      QAST_KIND.IF,
+      QAST_KIND.WHILE,
+      QAST_KIND.FOR_EACH,
+      QAST_KIND.GROUP,
+    ]);
+  });
+});

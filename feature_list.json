@@ -572,7 +572,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies preserve deterministic child ordering for file-level and module-level compile-block nodes."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",
