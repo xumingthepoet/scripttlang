@@ -45,8 +45,8 @@ import type { IrSpan } from "../ir/types.js";
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: produces all five artifacts", () => {
-  it("returns a PipelineArtifacts object", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("returns a PipelineArtifacts object", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(result).toBeDefined();
     expect("parsedAst" in result).toBe(true);
     expect("expandedAst" in result).toBe(true);
@@ -56,14 +56,14 @@ describe("compileSource: produces all five artifacts", () => {
     expect("diagnostics" in result).toBe(true);
   });
 
-  it("parsedAst.kind is 'file'", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("parsedAst.kind is 'file'", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     const parsed = result.parsedAst as QAst;
     expect(parsed?.kind).toBe(QAST_KIND.FILE);
   });
 
-  it("expandedAst is structurally same as parsedAst (macro expansion stub)", () => {
-    const result = compileSource(
+  it("expandedAst is structurally same as parsedAst (macro expansion stub)", async () => {
+    const result = await compileSource(
       `<module name="M"><compile_block><temp name="x"></temp></compile_block></module>`,
     );
     const parsed = result.parsedAst as QAst;
@@ -76,18 +76,18 @@ describe("compileSource: produces all five artifacts", () => {
     expect(countNodes(parsed)).toBe(countNodes(expanded));
   });
 
-  it("normalizedAst is not null for valid source", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("normalizedAst is not null for valid source", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(result.normalizedAst).not.toBeNull();
   });
 
-  it("ir is an array (possibly empty)", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("ir is an array (possibly empty)", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(Array.isArray(result.ir)).toBe(true);
   });
 
-  it("diagnostics is an array", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("diagnostics is an array", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
 });
@@ -97,19 +97,19 @@ describe("compileSource: produces all five artifacts", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: compileEnv is populated by compile evaluation", () => {
-  it("compileEnv is not null for valid source", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("compileEnv is not null for valid source", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("compileEnv has file-level frame", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("compileEnv has file-level frame", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     const env = result.compileEnv as { frames: readonly object[] };
     expect(env.frames.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("module definition appears in compileEnv callables", () => {
-    const result = compileSource(`<module name="Game"/>`);
+  it("module definition appears in compileEnv callables", async () => {
+    const result = await compileSource(`<module name="Game"/>`);
     // The module itself is not a callable, but compileEnv should be populated
     expect(result.compileEnv).not.toBeNull();
     expect(
@@ -117,8 +117,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     ).toHaveLength(0);
   });
 
-  it("alias at file top appears in compileEnv modules namespace", () => {
-    const result = compileSource(
+  it("alias at file top appears in compileEnv modules namespace", async () => {
+    const result = await compileSource(
       `<alias as="X" from="MyModule"/><module name="M"/>`,
     );
     const env = result.compileEnv as {
@@ -133,8 +133,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(entry.from).toBe("MyModule");
   });
 
-  it("function at file top appears in compileEnv callables", () => {
-    const result = compileSource(
+  it("function at file top appears in compileEnv callables", async () => {
+    const result = await compileSource(
       `<module name="M"><function name="greet"><compile_block><code text="x"/></compile_block></function></module>`,
     );
     const env = result.compileEnv as {
@@ -147,8 +147,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(lastFrame.locals.has("greet")).toBe(true);
   });
 
-  it("script inside module appears in compileEnv callables", () => {
-    const result = compileSource(
+  it("script inside module appears in compileEnv callables", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="start"><text>hello</text></script></module>`,
     );
     const env = result.compileEnv as {
@@ -161,8 +161,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(lastFrame.locals.has("start")).toBe(true);
   });
 
-  it("alias at file top appears in compileEnv modules namespace", () => {
-    const result = compileSource(
+  it("alias at file top appears in compileEnv modules namespace", async () => {
+    const result = await compileSource(
       `<alias as="X" from="MyModule"/><module name="M"/>`,
     );
     const env = result.compileEnv as {
@@ -178,8 +178,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(entry.from).toBe("MyModule");
   });
 
-  it("multiple items at file top: alias and module registered sequentially", () => {
-    const result = compileSource(
+  it("multiple items at file top: alias and module registered sequentially", async () => {
+    const result = await compileSource(
       `<alias as="U" from="Utils"/><module name="M"><function name="helper"/><script name="main"/></module>`,
     );
     const env = result.compileEnv as {
@@ -196,8 +196,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(lastFrame.locals.has("main")).toBe(true);
   });
 
-  it("nested module items are registered in compileEnv", () => {
-    const result = compileSource(
+  it("nested module items are registered in compileEnv", async () => {
+    const result = await compileSource(
       `<module name="Game"><function name="init"/><script name="start"/></module>`,
     );
     const env = result.compileEnv as {
@@ -216,8 +216,8 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(moduleFrame.locals.has("start")).toBe(true);
   });
 
-  it("diagnostics is empty for clean source (compile evaluation succeeds)", () => {
-    const result = compileSource(`<module name="M"/><module name="N"/>`);
+  it("diagnostics is empty for clean source (compile evaluation succeeds)", async () => {
+    const result = await compileSource(`<module name="M"/><module name="N"/>`);
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
@@ -231,8 +231,10 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
 // elements at file top, preserving source order and compile visibility.
 
 describe("compileSource: multiple top-level modules (Task 10)", () => {
-  it("both modules appear in parsedAst children", () => {
-    const result = compileSource(`<module name="Alpha"/><module name="Beta"/>`);
+  it("both modules appear in parsedAst children", async () => {
+    const result = await compileSource(
+      `<module name="Alpha"/><module name="Beta"/>`,
+    );
     const parsed = result.parsedAst as QAst;
     // File → compile_block → [module_Alpha, module_Beta]
     const compileBlock = parsed.children[0] as QAst;
@@ -245,8 +247,10 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(modB.attrs.get("name")).toBe("Beta");
   });
 
-  it("both modules registered in compileEnv after compile evaluation", () => {
-    const result = compileSource(`<module name="Game"/><module name="UI"/>`);
+  it("both modules registered in compileEnv after compile evaluation", async () => {
+    const result = await compileSource(
+      `<module name="Game"/><module name="UI"/>`,
+    );
     const env = result.compileEnv as {
       frames: readonly {
         modules: Map<string, unknown>;
@@ -258,8 +262,8 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(env.frames[2]!.modules.has("UI")).toBe(true);
   });
 
-  it("three modules all registered in compileEnv", () => {
-    const result = compileSource(
+  it("three modules all registered in compileEnv", async () => {
+    const result = await compileSource(
       `<module name="Core"/><module name="Lib"/><module name="App"/>`,
     );
     const env = result.compileEnv as {
@@ -274,8 +278,8 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(env.frames[3]!.modules.has("App")).toBe(true);
   });
 
-  it("modules with nested items: all scripts and functions registered", () => {
-    const result = compileSource(
+  it("modules with nested items: all scripts and functions registered", async () => {
+    const result = await compileSource(
       `<module name="Game"><script name="start"/><function name="init"/></module>` +
         `<module name="Utils"><function name="helper"/></module>`,
     );
@@ -300,8 +304,8 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(utilsFrame.locals.has("helper")).toBe(true);
   });
 
-  it("source-order visibility: alias before module is in compileEnv", () => {
-    const result = compileSource(
+  it("source-order visibility: alias before module is in compileEnv", async () => {
+    const result = await compileSource(
       `<alias as="G" from="GameLib"/><module name="App"/>`,
     );
     const env = result.compileEnv as {
@@ -319,11 +323,11 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(appFrame.modules.has("App")).toBe(true);
   });
 
-  it("file-top temp does NOT leak into module body (compileEnv verification)", () => {
+  it("file-top temp does NOT leak into module body (compileEnv verification)", async () => {
     // Per goal.txt §7.4: file-top temp does not enter module body.
     // The temp is in a COMPILE_BLOCK frame that is discarded after FILE evaluation.
     // We verify: (a) compileEnv has MODULE frame, (b) FILE frame has no temp.
-    const result = compileSource(
+    const result = await compileSource(
       `<temp name="file_temp"><code text="x"/></temp><module name="M"/>`,
     );
     expect(
@@ -347,8 +351,10 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect(env.frames[1]!.modules.has("M")).toBe(true); // module IS registered
   });
 
-  it("normalizedAst preserves both modules", () => {
-    const result = compileSource(`<module name="Alpha"/><module name="Beta"/>`);
+  it("normalizedAst preserves both modules", async () => {
+    const result = await compileSource(
+      `<module name="Alpha"/><module name="Beta"/>`,
+    );
     const norm = result.normalizedAst as QAst;
     // Both modules should survive normalization (directives are removed, modules are not)
     const compileBlock = norm.children[0] as QAst;
@@ -360,8 +366,8 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     expect((mods[1] as QAst).attrs.get("name")).toBe("Beta");
   });
 
-  it("no diagnostics for valid multi-module source", () => {
-    const result = compileSource(
+  it("no diagnostics for valid multi-module source", async () => {
+    const result = await compileSource(
       `<module name="A"/><module name="B"/><module name="C"/>`,
     );
     expect(
@@ -384,56 +390,56 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
     return n;
   }
 
-  it("alias removed from normalizedAst", () => {
-    const result = compileSource(
+  it("alias removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><alias as="X" from="Y"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "alias")).toBe(0);
   });
 
-  it("import removed from normalizedAst", () => {
-    const result = compileSource(
+  it("import removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><import function="f" from="M"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "import")).toBe(0);
   });
 
-  it("require removed from normalizedAst", () => {
-    const result = compileSource(
+  it("require removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><require module="X"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "require")).toBe(0);
   });
 
-  it("use removed from normalizedAst", () => {
-    const result = compileSource(
+  it("use removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><use module="Macros"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "use")).toBe(0);
   });
 
-  it("attr mode=inline removed from normalizedAst", () => {
-    const result = compileSource(
+  it("attr mode=inline removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><attr name="v" mode="inline" value="1"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "attr")).toBe(0);
   });
 
-  it("attr mode=compile removed from normalizedAst", () => {
-    const result = compileSource(
+  it("attr mode=compile removed from normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><attr name="v" mode="compile" value="1"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "attr")).toBe(0);
   });
 
-  it("core nodes preserved in normalizedAst", () => {
-    const result = compileSource(
+  it("core nodes preserved in normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="M"><alias as="X" from="Y"/><var name="x"/><function name="f"><code text="1"/></function></module>`,
     );
     const norm = result.normalizedAst as QAst;
@@ -448,16 +454,16 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: IR artifact contains scripts", () => {
-  it("single script → one ScriptUnit in ir", () => {
-    const result = compileSource(
+  it("single script → one ScriptUnit in ir", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>hello</text></script></module>`,
     );
     expect(result.ir.length).toBe(1);
     expect(result.ir[0]?.name).toBe("s1");
   });
 
-  it("multiple scripts → multiple ScriptUnits", () => {
-    const result = compileSource(
+  it("multiple scripts → multiple ScriptUnits", async () => {
+    const result = await compileSource(
       `<module name="M">
         <script name="s1"><text>a</text></script>
         <script name="s2"><text>b</text></script>
@@ -468,31 +474,31 @@ describe("compileSource: IR artifact contains scripts", () => {
     expect(result.ir.map((u) => u.name)).toEqual(["s1", "s2", "s3"]);
   });
 
-  it("no script → empty ir", () => {
-    const result = compileSource(
+  it("no script → empty ir", async () => {
+    const result = await compileSource(
       `<module name="M"><function name="f"><code text="1"/></function></module>`,
     );
     expect(result.ir.length).toBe(0);
   });
 
-  it("ScriptUnit.instructions contains IrText for <text>", () => {
-    const result = compileSource(
+  it("ScriptUnit.instructions contains IrText for <text>", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>Hello world</text></script></module>`,
     );
     const instrKinds = result.ir[0]?.instructions.map((i) => i.kind) ?? [];
     expect(instrKinds).toContain("text");
   });
 
-  it("ScriptUnit.instructions contains IrInput for <input>", () => {
-    const result = compileSource(
+  it("ScriptUnit.instructions contains IrInput for <input>", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><input bind="n" prompt="Name?"/></script></module>`,
     );
     const instrKinds = result.ir[0]?.instructions.map((i) => i.kind) ?? [];
     expect(instrKinds).toContain("input");
   });
 
-  it("ScriptUnit.instructions contains IrEnd for <end>", () => {
-    const result = compileSource(
+  it("ScriptUnit.instructions contains IrEnd for <end>", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><end/></script></module>`,
     );
     const instrKinds = result.ir[0]?.instructions.map((i) => i.kind) ?? [];
@@ -510,8 +516,8 @@ describe("compileSource: IR artifact contains scripts", () => {
 //   - IrInput with fields: bind, prompt, transform (null if no body)
 // ─────────────────────────────────────────────────────────────────────────────
 describe("compileSource: input canonical form (Task 35)", () => {
-  it("input with body: IrInput.transform is the body code string", () => {
-    const result = compileSource(
+  it("input with body: IrInput.transform is the body code string", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><input bind="n" prompt=">">n.to_int()</input></script></module>`,
     );
     const inputInstr = result.ir[0]?.instructions.find(
@@ -521,8 +527,8 @@ describe("compileSource: input canonical form (Task 35)", () => {
     expect(inputInstr?.transform).toBe("n.to_int()");
   });
 
-  it("input without body: IrInput.transform is null", () => {
-    const result = compileSource(
+  it("input without body: IrInput.transform is null", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><input bind="n" prompt="?"/></script></module>`,
     );
     const inputInstr = result.ir[0]?.instructions.find(
@@ -532,8 +538,8 @@ describe("compileSource: input canonical form (Task 35)", () => {
     expect(inputInstr?.transform).toBeNull();
   });
 
-  it("input with body: bind and prompt attrs preserved in IrInput", () => {
-    const result = compileSource(
+  it("input with body: bind and prompt attrs preserved in IrInput", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><input bind="score" prompt="Score:">score.trim().to_int()</input></script></module>`,
     );
     const inputInstr = result.ir[0]?.instructions.find(
@@ -544,8 +550,8 @@ describe("compileSource: input canonical form (Task 35)", () => {
     expect(inputInstr?.transform).toBe("score.trim().to_int()");
   });
 
-  it("input with body: surface normalization applied before IrInput.transform", () => {
-    const result = compileSource(
+  it("input with body: surface normalization applied before IrInput.transform", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><input bind="n" prompt=">">n LTE 100</input></script></module>`,
     );
     const inputInstr = result.ir[0]?.instructions.find(
@@ -560,22 +566,22 @@ describe("compileSource: input canonical form (Task 35)", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: diagnostics", () => {
-  it("clean source → empty diagnostics", () => {
-    const result = compileSource(
+  it("clean source → empty diagnostics", async () => {
+    const result = await compileSource(
       `<module name="M"><compile_block><temp name="x"></temp></compile_block></module>`,
     );
     expect(result.diagnostics).toHaveLength(0);
   });
 
-  it("comment-only source → empty diagnostics", () => {
-    const result = compileSource(
+  it("comment-only source → empty diagnostics", async () => {
+    const result = await compileSource(
       `<!-- comment --><?proc instr?><module name="M"/>`,
     );
     expect(result.diagnostics).toHaveLength(0);
   });
 
-  it("empty source → empty diagnostics", () => {
-    const result = compileSource(``);
+  it("empty source → empty diagnostics", async () => {
+    const result = await compileSource(``);
     // Empty source may produce a parse error — check diagnostics
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
@@ -586,21 +592,21 @@ describe("compileSource: diagnostics", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: source spans preserved through pipeline", () => {
-  it("parsedAst has source spans", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("parsedAst has source spans", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     const parsed = result.parsedAst as QAst;
     expect(parsed?.meta?.span).toBeDefined();
     expect(parsed?.meta?.span?.start?.line).toBeGreaterThan(0);
   });
 
-  it("normalizedAst has source spans", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("normalizedAst has source spans", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     const norm = result.normalizedAst as QAst;
     expect(norm?.meta?.span).toBeDefined();
   });
 
-  it("ir instructions have source spans", () => {
-    const result = compileSource(
+  it("ir instructions have source spans", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>hello</text></script></module>`,
     );
     const textInstr = result.ir[0]?.instructions.find(
@@ -616,8 +622,10 @@ describe("compileSource: source spans preserved through pipeline", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: mixed module bodies with compile-block nodes (Task 13)", () => {
-  it("module with <temp> as direct child compiles without errors", () => {
-    const result = compileSource(`<module name="M"><temp name="x"/></module>`);
+  it("module with <temp> as direct child compiles without errors", async () => {
+    const result = await compileSource(
+      `<module name="M"><temp name="x"/></module>`,
+    );
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
@@ -629,8 +637,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(env.frames.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("module with <code> as direct child compiles without errors", () => {
-    const result = compileSource(
+  it("module with <code> as direct child compiles without errors", async () => {
+    const result = await compileSource(
       `<module name="M"><code text="1+1"/></module>`,
     );
     expect(
@@ -639,16 +647,18 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("module with <if> as direct child compiles without errors", () => {
-    const result = compileSource(`<module name="M"><if when="true"/></module>`);
+  it("module with <if> as direct child compiles without errors", async () => {
+    const result = await compileSource(
+      `<module name="M"><if when="true"/></module>`,
+    );
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("module with <while> as direct child compiles without errors", () => {
-    const result = compileSource(
+  it("module with <while> as direct child compiles without errors", async () => {
+    const result = await compileSource(
       `<module name="M"><while when="false"/></module>`,
     );
     expect(
@@ -657,8 +667,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("module with <for_each> as direct child compiles without errors", () => {
-    const result = compileSource(
+  it("module with <for_each> as direct child compiles without errors", async () => {
+    const result = await compileSource(
       `<module name="M"><for_each as="item" from="items"/></module>`,
     );
     expect(
@@ -667,17 +677,17 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("module with <group> as direct child compiles without errors", () => {
-    const result = compileSource(`<module name="M"><group/></module>`);
+  it("module with <group> as direct child compiles without errors", async () => {
+    const result = await compileSource(`<module name="M"><group/></module>`);
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("module with fully mixed content: directives, attrs, vars, functions, macros, scripts, and compile-block nodes", () => {
+  it("module with fully mixed content: directives, attrs, vars, functions, macros, scripts, and compile-block nodes", async () => {
     // This is the canonical mixed-module fixture per goal.txt §9.2
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="Game">
         <alias as="U" from="Utils"/>
         <attr name="version" value="1"/>
@@ -709,8 +719,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(result.ir[0]?.name).toBe("main");
   });
 
-  it("compileEnv reflects module body evaluation: attrs, temps, functions registered", () => {
-    const result = compileSource(
+  it("compileEnv reflects module body evaluation: attrs, temps, functions registered", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="val" value="42"/>
         <temp name="local_tmp"/>
@@ -742,8 +752,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     expect(moduleFrame.locals.has("main")).toBe(true);
   });
 
-  it("normalizedAst preserves compile-block items inside module body", () => {
-    const result = compileSource(
+  it("normalizedAst preserves compile-block items inside module body", async () => {
+    const result = await compileSource(
       `<module name="M"><temp name="x"/><if when="true"/><function name="f"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
@@ -766,18 +776,18 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: edge case sources", () => {
-  it("file with only whitespace", () => {
-    const result = compileSource(`   \n\n  `);
+  it("file with only whitespace", async () => {
+    const result = await compileSource(`   \n\n  `);
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
 
-  it("file with only XML comment", () => {
-    const result = compileSource(`<!-- only a comment -->`);
+  it("file with only XML comment", async () => {
+    const result = await compileSource(`<!-- only a comment -->`);
     expect(result.normalizedAst).toBeDefined();
   });
 
-  it("nested module with script", () => {
-    const result = compileSource(
+  it("nested module with script", async () => {
+    const result = await compileSource(
       `<module name="Outer">
         <module name="Inner">
           <script name="s1"><text>deep</text></script>
@@ -794,8 +804,8 @@ describe("compileSource: edge case sources", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: full pipeline integration", () => {
-  it("text → parsedAst → normalizedAst → ir:text instruction", () => {
-    const result = compileSource(
+  it("text → parsedAst → normalizedAst → ir:text instruction", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>Hello</text></script></module>`,
     );
 
@@ -824,8 +834,8 @@ describe("compileSource: full pipeline integration", () => {
     expect(result.normalizedAst).not.toBeNull();
   });
 
-  it("control flow: while → ir:if + ir:goto + ir:label instructions", () => {
-    const result = compileSource(
+  it("control flow: while → ir:if + ir:goto + ir:label instructions", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s1"><while when="running"><text>looping</text></while></script></module>`,
     );
     const kinds = result.ir[0]?.instructions.map((i) => i.kind) ?? [];
@@ -834,8 +844,8 @@ describe("compileSource: full pipeline integration", () => {
     expect(kinds.filter((k) => k === "label").length).toBeGreaterThanOrEqual(2); // entry + exit
   });
 
-  it("nested if inside while → both control structures in ir", () => {
-    const result = compileSource(
+  it("nested if inside while → both control structures in ir", async () => {
+    const result = await compileSource(
       `<module name="M">
         <script name="s1">
           <while when="true">
@@ -861,8 +871,8 @@ describe("compileSource: full pipeline integration", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: file-top attrs visible to following items and modules (Task 11)", () => {
-  it("file-top attr stored in compileEnv FILE frame values namespace", () => {
-    const result = compileSource(
+  it("file-top attr stored in compileEnv FILE frame values namespace", async () => {
+    const result = await compileSource(
       `<attr name="version" value="1"/><module name="M"/>`,
     );
     expect(result.compileEnv).not.toBeNull();
@@ -876,8 +886,8 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(fileFrame.attrs.get("version")).toBeDefined();
   });
 
-  it("file-top attr visible to following module (frame-chain lookup)", () => {
-    const result = compileSource(
+  it("file-top attr visible to following module (frame-chain lookup)", async () => {
+    const result = await compileSource(
       `<attr name="app_name" value='"MyApp"'/><module name="App"/>`,
     );
     expect(result.compileEnv).not.toBeNull();
@@ -895,8 +905,8 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(appFrame.modules.has("App")).toBe(true);
   });
 
-  it("multiple attrs at file top all stored in compileEnv", () => {
-    const result = compileSource(
+  it("multiple attrs at file top all stored in compileEnv", async () => {
+    const result = await compileSource(
       `<attr name="x" value="1"/><attr name="y" value="2"/><module name="M"/>`,
     );
     expect(result.compileEnv).not.toBeNull();
@@ -908,9 +918,9 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(fileFrame.attrs.has("y")).toBe(true);
   });
 
-  it("attr before module before second module: attr visible to both modules", () => {
+  it("attr before module before second module: attr visible to both modules", async () => {
     // Per goal.txt §7.4: file-top attr 对后续 module 可见 (all modules)
-    const result = compileSource(
+    const result = await compileSource(
       `<attr name="shared" value='"common"'/><module name="Core"/><module name="UI"/>`,
     );
     expect(result.compileEnv).not.toBeNull();
@@ -928,8 +938,8 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(env.frames[2]!.modules.has("UI")).toBe(true);
   });
 
-  it("attr before alias before module: all visible", () => {
-    const result = compileSource(
+  it("attr before alias before module: all visible", async () => {
+    const result = await compileSource(
       `<attr name="base_path" value='"/data"'/><alias as="G" from="GameLib"/><module name="App"/>`,
     );
     expect(result.compileEnv).not.toBeNull();
@@ -945,8 +955,8 @@ describe("compileSource: file-top attrs visible to following items and modules (
     expect(env.frames[1]!.modules.has("App")).toBe(true);
   });
 
-  it("no diagnostics for valid source with file-top attr", () => {
-    const result = compileSource(
+  it("no diagnostics for valid source with file-top attr", async () => {
+    const result = await compileSource(
       `<attr name="version" value="1"/><module name="M"/>`,
     );
     expect(
@@ -962,73 +972,73 @@ describe("compileSource: file-top attrs visible to following items and modules (
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: rejects runtime-only nodes at file top level (Task 14)", () => {
-  it("reports a diagnostic error for <text> at file top level", () => {
-    const result = compileSource(`<text>hello</text>`);
+  it("reports a diagnostic error for <text> at file top level", async () => {
+    const result = await compileSource(`<text>hello</text>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/text|compile_block|not allowed/i);
   });
 
-  it("reports a diagnostic error for <input> at file top level", () => {
-    const result = compileSource(`<input bind="name" prompt="Name:"/>`);
+  it("reports a diagnostic error for <input> at file top level", async () => {
+    const result = await compileSource(`<input bind="name" prompt="Name:"/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/input|compile_block|not allowed/i);
   });
 
-  it("reports a diagnostic error for <call> at file top level", () => {
-    const result = compileSource(`<call script="@M.s"/>`);
+  it("reports a diagnostic error for <call> at file top level", async () => {
+    const result = await compileSource(`<call script="@M.s"/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/call|compile_block|not allowed/i);
   });
 
-  it("reports a diagnostic error for <goto> at file top level", () => {
-    const result = compileSource(`<goto script="@M.t"/>`);
+  it("reports a diagnostic error for <goto> at file top level", async () => {
+    const result = await compileSource(`<goto script="@M.t"/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/goto|compile_block|not allowed/i);
   });
 
-  it("reports a diagnostic error for <return> at file top level", () => {
-    const result = compileSource(`<return code="42"/>`);
+  it("reports a diagnostic error for <return> at file top level", async () => {
+    const result = await compileSource(`<return code="42"/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/return|compile_block|not allowed/i);
   });
 
-  it("reports a diagnostic error for <end> at file top level", () => {
-    const result = compileSource(`<end/>`);
+  it("reports a diagnostic error for <end> at file top level", async () => {
+    const result = await compileSource(`<end/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
     const messages = errors.map((e) => e.message).join(" ");
     expect(messages).toMatch(/end|compile_block|not allowed/i);
   });
 
-  it("reports at least one error when multiple runtime-only nodes appear at file top", () => {
+  it("reports at least one error when multiple runtime-only nodes appear at file top", async () => {
     // Note: lowerFile throws on the first runtime-only element (stop-on-first).
     // The key guarantee is that invalid source produces >= 1 error.
-    const result = compileSource(
+    const result = await compileSource(
       `<text>hi</text><input bind="x" prompt="?"/><end/>`,
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("error diagnostic includes line number for file-top violation", () => {
-    const result = compileSource(`<text>hello</text>`);
+  it("error diagnostic includes line number for file-top violation", async () => {
+    const result = await compileSource(`<text>hello</text>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors[0]).toHaveProperty("line");
     expect(typeof errors[0].line).toBe("number");
   });
 
-  it("valid file with <text> inside a script inside a module compiles cleanly", () => {
-    const result = compileSource(
+  it("valid file with <text> inside a script inside a module compiles cleanly", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><text>hello</text></script></module>`,
     );
     expect(
@@ -1036,8 +1046,8 @@ describe("compileSource: rejects runtime-only nodes at file top level (Task 14)"
     ).toHaveLength(0);
   });
 
-  it("valid file with <input> inside a script compiles cleanly", () => {
-    const result = compileSource(
+  it("valid file with <input> inside a script compiles cleanly", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><input bind="n" prompt="?"/></script></module>`,
     );
     expect(
@@ -1051,7 +1061,7 @@ describe("compileSource: rejects runtime-only nodes at file top level (Task 14)"
 // pipeline stage for downstream diagnostics and logs.
 //
 // Per goal.txt and the task description, sourceFile is threaded through:
-//   - compileSource(source, sourcePath) → sourcePath carried as sourceFile
+//   - await compileSource(source, sourcePath) → sourcePath carried as sourceFile
 //   - lowerFile(cst, sourceFile) → set on every QAST node's meta.sourceFile
 //   - normalizeQast preserves meta.sourceFile from input nodes
 //   - lowerToIr(normalizedAst, sourceFile) → set on every IrSpan
@@ -1059,28 +1069,31 @@ describe("compileSource: rejects runtime-only nodes at file top level (Task 14)"
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: sourceFile metadata carried through pipeline (Task 18)", () => {
-  it("PipelineArtifacts.sourceFile is undefined when no path given", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("PipelineArtifacts.sourceFile is undefined when no path given", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect(result.sourceFile).toBeUndefined();
   });
 
-  it("PipelineArtifacts.sourceFile equals the provided sourcePath", () => {
-    const result = compileSource(
+  it("PipelineArtifacts.sourceFile equals the provided sourcePath", async () => {
+    const result = await compileSource(
       `<module name="M"/>`,
       "/project/src/game.narr",
     );
     expect(result.sourceFile).toBe("/project/src/game.narr");
   });
 
-  it("sourceFile preserved on file node in parsedAst", () => {
-    const result = compileSource(`<module name="M"/>`, "test/path/game.narr");
+  it("sourceFile preserved on file node in parsedAst", async () => {
+    const result = await compileSource(
+      `<module name="M"/>`,
+      "test/path/game.narr",
+    );
     const parsed = result.parsedAst as QAst;
     const fileMeta = (parsed as { meta: { sourceFile?: string } }).meta;
     expect(fileMeta.sourceFile).toBe("test/path/game.narr");
   });
 
-  it("sourceFile preserved on module node in parsedAst", () => {
-    const result = compileSource(`<module name="M"/>`, "/src/main.narr");
+  it("sourceFile preserved on module node in parsedAst", async () => {
+    const result = await compileSource(`<module name="M"/>`, "/src/main.narr");
     const parsed = result.parsedAst as QAst;
     const compileBlock = parsed.children[0] as QAst;
     const moduleNode = compileBlock.children[0] as QAst;
@@ -1089,8 +1102,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(moduleMeta.sourceFile).toBe("/src/main.narr");
   });
 
-  it("sourceFile preserved through normalize to normalizedAst", () => {
-    const result = compileSource(
+  it("sourceFile preserved through normalize to normalizedAst", async () => {
+    const result = await compileSource(
       `<module name="Game"><script name="start"><text>hello</text></script></module>`,
       "/data/story.narr",
     );
@@ -1100,8 +1113,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(moduleMeta.sourceFile).toBe("/data/story.narr");
   });
 
-  it("sourceFile appears on IrSpan of IrText instruction", () => {
-    const result = compileSource(
+  it("sourceFile appears on IrSpan of IrText instruction", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><text>Hello world</text></script></module>`,
       "/src/scene.narr",
     );
@@ -1111,8 +1124,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(textInstr?.span?.sourceFile).toBe("/src/scene.narr");
   });
 
-  it("sourceFile appears on IrSpan of IrInput instruction", () => {
-    const result = compileSource(
+  it("sourceFile appears on IrSpan of IrInput instruction", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><input bind="name" prompt="Your name?"/></script></module>`,
       "/input/form.narr",
     );
@@ -1122,8 +1135,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(inputInstr?.span?.sourceFile).toBe("/input/form.narr");
   });
 
-  it("sourceFile appears on IrSpan of IrEnd instruction", () => {
-    const result = compileSource(
+  it("sourceFile appears on IrSpan of IrEnd instruction", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><end/></script></module>`,
       "/end/case.narr",
     );
@@ -1133,8 +1146,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(endInstr?.span?.sourceFile).toBe("/end/case.narr");
   });
 
-  it("sourceFile is absent on IrSpan when no sourcePath given", () => {
-    const result = compileSource(
+  it("sourceFile is absent on IrSpan when no sourcePath given", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="main"><text>hi</text></script></module>`,
     );
     const textInstr = result.ir[0]?.instructions.find(
@@ -1143,16 +1156,19 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(textInstr?.span?.sourceFile).toBeUndefined();
   });
 
-  it("sourceFile appears in error diagnostics when path is provided", () => {
-    const result = compileSource(`<text>bare text</text>`, "/error/file.narr");
+  it("sourceFile appears in error diagnostics when path is provided", async () => {
+    const result = await compileSource(
+      `<text>bare text</text>`,
+      "/error/file.narr",
+    );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors.length).toBeGreaterThan(0);
     // sourceFile is available on the artifacts for diagnostics to use
     expect(result.sourceFile).toBe("/error/file.narr");
   });
 
-  it("sourceFile preserved on deeply nested module nodes", () => {
-    const result = compileSource(
+  it("sourceFile preserved on deeply nested module nodes", async () => {
+    const result = await compileSource(
       `<module name="Outer">
         <module name="Inner">
           <script name="deep"><text>nested</text></script>
@@ -1189,8 +1205,8 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
-  it("source with <quote> at file top compiles without errors", () => {
-    const result = compileSource(`<quote><code>1</code></quote>`);
+  it("source with <quote> at file top compiles without errors", async () => {
+    const result = await compileSource(`<quote><code>1</code></quote>`);
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
@@ -1200,15 +1216,15 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("source with <unquote> at file top produces a compile error", () => {
-    const result = compileSource(`<unquote code="1 + 1"/>`);
+  it("source with <unquote> at file top produces a compile error", async () => {
+    const result = await compileSource(`<unquote code="1 + 1"/>`);
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
     expect(errors[0]!.message).toContain("unquote");
   });
 
-  it("source with <quote> inside module compiles without errors", () => {
-    const result = compileSource(
+  it("source with <quote> inside module compiles without errors", async () => {
+    const result = await compileSource(
       `<module name="M"><quote><code>1</code></quote></module>`,
     );
     expect(
@@ -1217,10 +1233,10 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("source with <quote> inside macro body compiles without errors", () => {
+  it("source with <quote> inside macro body compiles without errors", async () => {
     // QUOTE is valid in macro bodies (macro body is a compile block per COMPILE_BLOCK_ITEMS).
     // FUNCTION bodies are restricted to only CODE children (goal.txt §8.3).
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><macro name="m"><quote><code>1</code></quote></macro></module>`,
     );
     expect(
@@ -1228,8 +1244,8 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     ).toHaveLength(0);
   });
 
-  it("quote node is absent from normalizedAst (removed by normalization)", () => {
-    const result = compileSource(`<quote><code>1</code></quote>`);
+  it("quote node is absent from normalizedAst (removed by normalization)", async () => {
+    const result = await compileSource(`<quote><code>1</code></quote>`);
     const norm = result.normalizedAst as QAst;
     let hasQuote = false;
     const walk = (n: QAst) => {
@@ -1240,9 +1256,9 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(hasQuote).toBe(false);
   });
 
-  it("unquote node is absent from normalizedAst (removed by normalization)", () => {
+  it("unquote node is absent from normalizedAst (removed by normalization)", async () => {
     // unquote is only valid inside quote, so we test with quote containing unquote
-    const result = compileSource(`<quote><unquote code="1"/></quote>`);
+    const result = await compileSource(`<quote><unquote code="1"/></quote>`);
     const norm = result.normalizedAst as QAst;
     let hasUnquote = false;
     const walk = (n: QAst) => {
@@ -1264,9 +1280,9 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: Task 26 — unquote splice-in in source order", () => {
-  it("quote at file top is removed and replaced by its child in expandedAst", () => {
+  it("quote at file top is removed and replaced by its child in expandedAst", async () => {
     // <quote><code>42</code></quote> → compile_block.children = [code]
-    const result = compileSource(`<quote><code>42</code></quote>`);
+    const result = await compileSource(`<quote><code>42</code></quote>`);
     const expanded = result.expandedAst as QAst;
     const cb = expanded.children[0] as QAst;
     expect(cb.kind).toBe("compile_block");
@@ -1279,18 +1295,18 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(normCb.children[0]!.kind).toBe("code");
   });
 
-  it("quote with no children produces empty compile block in expandedAst", () => {
-    const result = compileSource(`<quote/>`);
+  it("quote with no children produces empty compile block in expandedAst", async () => {
+    const result = await compileSource(`<quote/>`);
     const expanded = result.expandedAst as QAst;
     const cb = expanded.children[0] as QAst;
     expect(cb.kind).toBe("compile_block");
     expect(cb.children.length).toBe(0);
   });
 
-  it("unquote result is spliced in source order — unquote before text", () => {
+  it("unquote result is spliced in source order — unquote before text", async () => {
     // <quote><unquote code="x"/><text>hello</text></quote>
     // → [code(x_result), text(hello)] in expandedAst
-    const result = compileSource(
+    const result = await compileSource(
       `<quote><unquote code="x"/><text>hello</text></quote>`,
     );
     const expanded = result.expandedAst as QAst;
@@ -1303,10 +1319,10 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(cb.children[1]!.kind).toBe("text");
   });
 
-  it("unquote result is spliced in source order — text before and after unquote", () => {
+  it("unquote result is spliced in source order — text before and after unquote", async () => {
     // <quote><text>pre</text><unquote code="1"/><text>post</text></quote>
     // → [text(pre), code(1), text(post)] — source order preserved
-    const result = compileSource(
+    const result = await compileSource(
       `<quote><text>pre</text><unquote code="1"/><text>post</text></quote>`,
     );
     const expanded = result.expandedAst as QAst;
@@ -1317,10 +1333,10 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(cb.children[2]!.kind).toBe("text");
   });
 
-  it("quote inside module body is removed and replaced by its children", () => {
+  it("quote inside module body is removed and replaced by its children", async () => {
     // <module name="M"><quote><code>a</code><code>b</code></quote></module>
     // expandedAst = FILE > COMPILE_BLOCK > MODULE > [code, code]
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><quote><code>a</code><code>b</code></quote></module>`,
     );
     const expanded = result.expandedAst as QAst;
@@ -1333,10 +1349,10 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(mod.children[1]!.kind).toBe("code");
   });
 
-  it("multiple unquote nodes each splice at their own source positions", () => {
+  it("multiple unquote nodes each splice at their own source positions", async () => {
     // <quote><unquote code="a"/><unquote code="b"/><unquote code="c"/></quote>
     // → [code(a), code(b), code(c)] in expandedAst
-    const result = compileSource(
+    const result = await compileSource(
       `<quote><unquote code="a"/><unquote code="b"/><unquote code="c"/></quote>`,
     );
     const expanded = result.expandedAst as QAst;
@@ -1347,9 +1363,9 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     }
   });
 
-  it("quote inside function body is removed and replaced by its children", () => {
+  it("quote inside function body is removed and replaced by its children", async () => {
     // expandedAst = FILE > COMPILE_BLOCK > MODULE > FUNCTION > [code]
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
     );
     const expanded = result.expandedAst as QAst;
@@ -1363,8 +1379,8 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(fn.children[0]!.kind).toBe("code");
   });
 
-  it("expandedAst no longer contains quote nodes", () => {
-    const result = compileSource(`<quote><code>1</code></quote>`);
+  it("expandedAst no longer contains quote nodes", async () => {
+    const result = await compileSource(`<quote><code>1</code></quote>`);
     const expanded = result.expandedAst as QAst;
     let hasQuote = false;
     const walk = (n: QAst) => {
@@ -1407,8 +1423,10 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Stage 1–2: parse → QAST ────────────────────────────────────────────────
 
-  it("parsedAst: <code> element creates QCode node with string `text` attribute", () => {
-    const result = compileSource(`<module name="M"><code>42</code></module>`);
+  it("parsedAst: <code> element creates QCode node with string `text` attribute", async () => {
+    const result = await compileSource(
+      `<module name="M"><code>42</code></module>`,
+    );
     const parsed = result.parsedAst as QAst;
     const codeNodes = collectCodeNodes(parsed);
     expect(codeNodes).toHaveLength(1);
@@ -1417,8 +1435,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.attrs.get("text")).toBe("42");
   });
 
-  it("parsedAst: QCode node has kind='code', never 'rhai_ast' or similar", () => {
-    const result = compileSource(
+  it("parsedAst: QCode node has kind='code', never 'rhai_ast' or similar", async () => {
+    const result = await compileSource(
       `<module name="M"><code>x + 1</code></module>`,
     );
     const parsed = result.parsedAst as QAst;
@@ -1429,8 +1447,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.kind).not.toBe("stmt");
   });
 
-  it("parsedAst: QCode node is a leaf (no children), not a lowered AST", () => {
-    const result = compileSource(
+  it("parsedAst: QCode node is a leaf (no children), not a lowered AST", async () => {
+    const result = await compileSource(
       `<module name="M"><code>some_expr()</code></module>`,
     );
     const parsed = result.parsedAst as QAst;
@@ -1443,8 +1461,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Stage 3–4: expand (quote/unquote) ────────────────────────────────────
 
-  it("expandedAst: QCode inside <quote> is preserved as QCode (not evaluated)", () => {
-    const result = compileSource(`<quote><code>a + b</code></quote>`);
+  it("expandedAst: QCode inside <quote> is preserved as QCode (not evaluated)", async () => {
+    const result = await compileSource(`<quote><code>a + b</code></quote>`);
     const expanded = result.expandedAst as QAst;
     const codeNodes = collectCodeNodes(expanded);
     // The QCode was NOT evaluated; it was cloned as a QCode node in the quoted AST
@@ -1455,19 +1473,19 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
   });
 
-  it("expandedAst: QCode inside <quote> has fresh ID (hygiene) but same `text`", () => {
+  it("expandedAst: QCode inside <quote> has fresh ID (hygiene) but same `text`", async () => {
     // Original parse gives QCode an ID; after quote expansion it gets a new ID.
     // But the `text` attr is unchanged — code was NOT re-parsed.
-    const result = compileSource(`<quote><code>42</code></quote>`);
+    const result = await compileSource(`<quote><code>42</code></quote>`);
     const expanded = result.expandedAst as QAst;
     const codeNodes = collectCodeNodes(expanded);
     expect(codeNodes[0]!.attrs.get("text")).toBe("42");
   });
 
-  it("expandedAst: quote/unquote — QCode after unquote is escaped QCode (not Rhai AST)", () => {
+  it("expandedAst: quote/unquote — QCode after unquote is escaped QCode (not Rhai AST)", async () => {
     // <quote><unquote>x</unquote></quote> → the unquote result (x evaluated) is
     // escaped as a QCode node with `text` attr, NOT as a Rhai-parsed AST.
-    const result = compileSource(`<quote><unquote>x</unquote></quote>`);
+    const result = await compileSource(`<quote><unquote>x</unquote></quote>`);
     const expanded = result.expandedAst as QAst;
     const codeNodes = collectCodeNodes(expanded);
     // The unquote result is a QCode node with `text` = "x" (escaped variable value)
@@ -1478,8 +1496,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Stage 5: normalize ────────────────────────────────────────────────────
 
-  it("normalizedAst: QCode kind is preserved — code is a leaf, not lowered further", () => {
-    const result = compileSource(
+  it("normalizedAst: QCode kind is preserved — code is a leaf, not lowered further", async () => {
+    const result = await compileSource(
       `<module name="M"><code>x LT y</code></module>`,
     );
     const normalized = result.normalizedAst as QAst;
@@ -1490,8 +1508,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.attrs.get("text")).toBe("x < y");
   });
 
-  it("normalizedAst: QCode text attr is a normalized string, not an AST object", () => {
-    const result = compileSource(
+  it("normalizedAst: QCode text attr is a normalized string, not an AST object", async () => {
+    const result = await compileSource(
       `<module name="M"><code>flag AND cond</code></module>`,
     );
     const normalized = result.normalizedAst as QAst;
@@ -1503,8 +1521,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.children).toHaveLength(0);
   });
 
-  it("normalizedAst: directive nodes removed but QCode preserved", () => {
-    const result = compileSource(
+  it("normalizedAst: directive nodes removed but QCode preserved", async () => {
+    const result = await compileSource(
       `<alias as="X" from="Y"/><module name="M"><code>1 + 1</code></module>`,
     );
     const normalized = result.normalizedAst as QAst;
@@ -1524,8 +1542,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Stage 6: IR ───────────────────────────────────────────────────────────
 
-  it("IR: QCode node lowers to IrCode instruction with code as string (not AST)", () => {
-    const result = compileSource(
+  it("IR: QCode node lowers to IrCode instruction with code as string (not AST)", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s"><code>42</code></script></module>`,
     );
     // result.ir is ScriptUnit[]; each ScriptUnit has an instructions array
@@ -1543,8 +1561,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeInstrs[0]!.code).toBe("42");
   });
 
-  it("IR: multiple QCode nodes become multiple IrCode instructions with code strings", () => {
-    const result = compileSource(
+  it("IR: multiple QCode nodes become multiple IrCode instructions with code strings", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s"><code>x</code><code>y + 1</code></script></module>`,
     );
     const scriptUnits = result.ir as readonly {
@@ -1560,10 +1578,10 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeInstrs[1]!.code).toBe("y + 1");
   });
 
-  it("IR: text interpolation QCode children lower to IrText with interpolations array", () => {
+  it("IR: text interpolation QCode children lower to IrText with interpolations array", async () => {
     // <text>hello ${name}</text> → QCode child for `${name}` → IrText with interpolations
     // Use \$ in template literal to produce a literal ${name} string
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s"><text>hello \${name}</text></script></module>`,
     );
     const scriptUnits = result.ir as readonly {
@@ -1586,8 +1604,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Negative: no second internal AST ──────────────────────────────────────
 
-  it("normalizedAst: no node has a 'rhai_ast' or similar internal AST kind", () => {
-    const result = compileSource(
+  it("normalizedAst: no node has a 'rhai_ast' or similar internal AST kind", async () => {
+    const result = await compileSource(
       `<module name="M"><code>1</code><if when="true"><code>2</code></if></module>`,
     );
     const normalized = result.normalizedAst as QAst;
@@ -1601,8 +1619,8 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(foundRhaiKind).toBe(false);
   });
 
-  it("IR: IrCode instruction code field is always a string, never an object/array", () => {
-    const result = compileSource(
+  it("IR: IrCode instruction code field is always a string, never an object/array", async () => {
+    const result = await compileSource(
       `<module name="M"><script name="s"><code>a LT b</code></script></module>`,
     );
     const ir = result.ir as readonly { kind: string; code?: unknown }[];
@@ -1626,9 +1644,9 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", () => {
-  it("empty text node: parsedAst → normalizedAst → ir:text instruction (text=undefined)", () => {
+  it("empty text node: parsedAst → normalizedAst → ir:text instruction (text=undefined)", async () => {
     // <text></text> → QAST TEXT node with no `text` attr → normalized unchanged → IrText with text=""
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text></text></script></module>`,
     );
     // Pipeline produces all artifacts without errors
@@ -1645,9 +1663,9 @@ describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", ()
     expect(textInstr?.text).toBe("");
   });
 
-  it("pure-whitespace text node: preserved through normalizedAst and ir:text instruction", () => {
+  it("pure-whitespace text node: preserved through normalizedAst and ir:text instruction", async () => {
     // <text>   </text> → whitespace is NOT trimmed → IrText with text="   "
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>   </text></script></module>`,
     );
     expect(result.diagnostics).toHaveLength(0);
@@ -1663,9 +1681,9 @@ describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", ()
     expect(textInstr?.text).toBe("   ");
   });
 
-  it("multi-line whitespace text node: preserved through pipeline", () => {
+  it("multi-line whitespace text node: preserved through pipeline", async () => {
     // Whitespace including newlines/tabs is also preserved
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>\n\t  \n</text></script></module>`,
     );
     expect(result.diagnostics).toHaveLength(0);
@@ -1677,10 +1695,10 @@ describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", ()
     expect(textInstr?.text).toBe("\n\t  \n");
   });
 
-  it("normalizedAst: whitespace text node passes through without adding children", () => {
+  it("normalizedAst: whitespace text node passes through without adding children", async () => {
     // In the normalize pass, whitespace-only text has no interpolation → no split
     // → node passes through unchanged (no children added)
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>  </text></script></module>`,
     );
     const norm = result.normalizedAst as QAst;
@@ -1701,9 +1719,9 @@ describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", ()
     expect(foundText).toBe(true);
   });
 
-  it("multiple whitespace text nodes in a script: all preserved independently", () => {
+  it("multiple whitespace text nodes in a script: all preserved independently", async () => {
     // Multiple whitespace-only text nodes in one script are all preserved
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s1"><text>  </text><text>\n</text><text>   </text></script></module>`,
     );
     expect(result.diagnostics).toHaveLength(0);
@@ -1753,9 +1771,9 @@ describe("Task 33: Preserve the text tag attribute as raw string metadata", () =
       | undefined;
   }
 
-  it("literal text with tag: tag preserved in parsedAst, normalizedAst, and IrText", () => {
+  it("literal text with tag: tag preserved in parsedAst, normalizedAst, and IrText", async () => {
     const src = `<module name="M"><script name="s1"><text tag="autosave">Hello world</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1780,9 +1798,9 @@ describe("Task 33: Preserve the text tag attribute as raw string metadata", () =
     expect(textInstr!.tag).toBe("autosave");
   });
 
-  it("interpolated text with tag: tag preserved in parsedAst, normalizedAst, and IrText", () => {
+  it("interpolated text with tag: tag preserved in parsedAst, normalizedAst, and IrText", async () => {
     const src = `<module name="M"><script name="s1"><text tag="choice">Select: \${n}</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1807,11 +1825,11 @@ describe("Task 33: Preserve the text tag attribute as raw string metadata", () =
     expect(textInstr!.tag).toBe("choice");
   });
 
-  it("tag is not subject to code-surface normalization (LTE → <=, LT → <, AND → &&)", () => {
+  it("tag is not subject to code-surface normalization (LTE → <=, LT → <, AND → &&)", async () => {
     // tag values that happen to look like keywords must be preserved as-is.
     // The compiler does not interpret tag; it is raw string metadata for the host.
     const src = `<module name="M"><script name="s1"><text tag="LTE">Warning</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1825,45 +1843,45 @@ describe("Task 33: Preserve the text tag attribute as raw string metadata", () =
     expect(textInstr!.tag).toBe("LTE");
   });
 
-  it("tag with LT-like value is preserved exactly (not normalized to <)", () => {
+  it("tag with LT-like value is preserved exactly (not normalized to <)", async () => {
     const src = `<module name="M"><script name="s1"><text tag="LT">Alert</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
     const textInstr = findIrText(result.ir[0]!.instructions);
     expect(textInstr!.tag).toBe("LT"); // not normalized to <
   });
 
-  it("tag with AND-like value is preserved exactly (not normalized to &&)", () => {
+  it("tag with AND-like value is preserved exactly (not normalized to &&)", async () => {
     const src = `<module name="M"><script name="s1"><text tag="AND">Note</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
     const textInstr = findIrText(result.ir[0]!.instructions);
     expect(textInstr!.tag).toBe("AND"); // not normalized to &&
   });
 
-  it("empty tag is preserved (tag='')", () => {
+  it("empty tag is preserved (tag='')", async () => {
     const src = `<module name="M"><script name="s1"><text tag="">Hello</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
     const textInstr = findIrText(result.ir[0]!.instructions);
     expect(textInstr!.tag).toBe("");
   });
 
-  it("no tag attribute: tag is null in IrText (not an empty string)", () => {
+  it("no tag attribute: tag is null in IrText (not an empty string)", async () => {
     const src = `<module name="M"><script name="s1"><text>Hello</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
     const textInstr = findIrText(result.ir[0]!.instructions);
     expect(textInstr!.tag).toBeNull(); // absent → null
   });
 
-  it("text with tag and interpolation: tag is on parent TEXT, not on split children", () => {
+  it("text with tag and interpolation: tag is on parent TEXT, not on split children", async () => {
     const src = `<module name="M"><script name="s1"><text tag="autosave">\${x} + \${y}</text></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1903,10 +1921,10 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
     return null;
   }
 
-  it("group in script (runtime context) compiles without errors and preserves children", () => {
+  it("group in script (runtime context) compiles without errors and preserves children", async () => {
     // GROUP is a runtime-block item; it can wrap other runtime-block children.
     const src = `<module name="M"><script name="main"><group><text>hello</text><code>log("world")</code></group></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1932,10 +1950,10 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
     expect(textInstr).toBeDefined();
   });
 
-  it("group in module body (compile context) compiles without errors and preserves children", () => {
+  it("group in module body (compile context) compiles without errors and preserves children", async () => {
     // GROUP is a compile-block item; it can wrap compile-block children.
     const src = `<module name="M"><group><temp name="x"/><code>1 + 1</code></group></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -1957,15 +1975,17 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("empty group compiles without errors in both compile and runtime contexts", () => {
+  it("empty group compiles without errors in both compile and runtime contexts", async () => {
     // Empty group at module level (compile context)
-    const compileResult = compileSource(`<module name="M"><group/></module>`);
+    const compileResult = await compileSource(
+      `<module name="M"><group/></module>`,
+    );
     expect(
       compileResult.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
 
     // Empty group inside script (runtime context)
-    const runtimeResult = compileSource(
+    const runtimeResult = await compileSource(
       `<module name="M"><script name="main"><group/></script></module>`,
     );
     expect(
@@ -1973,10 +1993,10 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
     ).toHaveLength(0);
   });
 
-  it("nested groups preserve child ordering through the pipeline", () => {
+  it("nested groups preserve child ordering through the pipeline", async () => {
     // Multiple nesting levels; order must be deterministic.
     const src = `<module name="M"><script name="main"><group><text>A</text><group><text>B</text><text>C</text></group><text>D</text></group></script></module>`;
-    const result = compileSource(src);
+    const result = await compileSource(src);
 
     expect(result.diagnostics).toHaveLength(0);
 
@@ -2010,8 +2030,8 @@ describe("Task 44: GROUP as generic ordered child container in compile and runti
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: absolute module names (Task 46)", () => {
-  it("absolute module name is registered in compileEnv with the dotted name", () => {
-    const result = compileSource(`<module name="Game.UI"/>`);
+  it("absolute module name is registered in compileEnv with the dotted name", async () => {
+    const result = await compileSource(`<module name="Game.UI"/>`);
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
@@ -2024,8 +2044,8 @@ describe("compileSource: absolute module names (Task 46)", () => {
     expect(moduleFrame.modules.has("Game.UI")).toBe(true);
   });
 
-  it("normalizedAst preserves absolute module name in module attrs", () => {
-    const result = compileSource(`<module name="Alpha.Beta"/>`);
+  it("normalizedAst preserves absolute module name in module attrs", async () => {
+    const result = await compileSource(`<module name="Alpha.Beta"/>`);
     const norm = result.normalizedAst as QAst;
     const compileBlock = norm.children[0] as QAst;
     const mod = compileBlock.children[0] as QAst;
@@ -2033,17 +2053,17 @@ describe("compileSource: absolute module names (Task 46)", () => {
     expect(mod.attrs.get("name")).toBe("Alpha.Beta");
   });
 
-  it("ir contains no instructions for module declaration (only definitions)", () => {
+  it("ir contains no instructions for module declaration (only definitions)", async () => {
     // Module declarations don't emit runtime instructions; scripts do.
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M"><script name="s"><text>x</text></script></module>`,
     );
     expect(result.ir.length).toBeGreaterThan(0);
     // The module node itself doesn't produce instructions.
   });
 
-  it("absolute name module and sibling nested module coexist without conflict", () => {
-    const result = compileSource(
+  it("absolute name module and sibling nested module coexist without conflict", async () => {
+    const result = await compileSource(
       `<module name="Flat.Name"/><module name="Outer"><module name="Inner"/></module>`,
     );
     expect(
@@ -2064,8 +2084,8 @@ describe("compileSource: absolute module names (Task 46)", () => {
 });
 
 describe("compileSource: nested modules distinct from absolute names (Task 46)", () => {
-  it("nested module keeps its own name (not flattened to parent.child)", () => {
-    const result = compileSource(
+  it("nested module keeps its own name (not flattened to parent.child)", async () => {
+    const result = await compileSource(
       `<module name="A"><module name="B"/></module>`,
     );
     expect(
@@ -2084,8 +2104,8 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     expect(flatKey).toBeUndefined();
   });
 
-  it("alias with dotted from target produces lint warning but no error", () => {
-    const result = compileSource(`<alias as="X" from="Some.Long.Name"/>`);
+  it("alias with dotted from target produces lint warning but no error", async () => {
+    const result = await compileSource(`<alias as="X" from="Some.Long.Name"/>`);
     // No compile error — the alias is syntactically valid.
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
@@ -2097,8 +2117,8 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     expect(warnings.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("alias with simple from produces no warning", () => {
-    const result = compileSource(
+  it("alias with simple from produces no warning", async () => {
+    const result = await compileSource(
       `<alias as="U" from="Utils"/><module name="M"/>`,
     );
     const warnings = result.diagnostics.filter(
@@ -2108,8 +2128,8 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     expect(warnings).toHaveLength(0);
   });
 
-  it("deeply nested modules (3 levels) all registered with distinct names", () => {
-    const result = compileSource(
+  it("deeply nested modules (3 levels) all registered with distinct names", async () => {
+    const result = await compileSource(
       `<module name="A"><module name="B"><module name="C"/></module></module>`,
     );
     expect(
@@ -2147,8 +2167,8 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("compileSource: file-level child ordering is preserved end-to-end (Task 47)", () => {
-  it("file-top modules appear in normalizedAst in source order", () => {
-    const result = compileSource(
+  it("file-top modules appear in normalizedAst in source order", async () => {
+    const result = await compileSource(
       `<module name="First"/><module name="Second"/><module name="Third"/>`,
     );
     expect(
@@ -2163,9 +2183,9 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
     expect(moduleNames).toEqual(["First", "Second", "Third"]);
   });
 
-  it("file-top modules and nested modules inside one module preserve source order", () => {
+  it("file-top modules and nested modules inside one module preserve source order", async () => {
     // Mix: module at file top + nested module inside another module.
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="A"><module name="A1"/></module><module name="B"/>`,
     );
     expect(
@@ -2189,9 +2209,9 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
     expect(nestedNames).toEqual(["A1"]);
   });
 
-  it("directive removal from module body does not disturb sibling order", () => {
+  it("directive removal from module body does not disturb sibling order", async () => {
     // Directives inside a module; after removal, remaining items stay in source order.
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M">
         <alias as="X" from="Y"/>
         <function name="f"/>
@@ -2213,8 +2233,8 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
     expect(kinds).toEqual([QAST_KIND.FUNCTION, QAST_KIND.SCRIPT]);
   });
 
-  it("normalizedAst children of module are in source order", () => {
-    const result = compileSource(
+  it("normalizedAst children of module are in source order", async () => {
+    const result = await compileSource(
       `<module name="M">
         <function name="f1"/>
         <function name="f2"/>
@@ -2235,10 +2255,10 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
     expect(names).toEqual(["f1", "f2", "s1", "s2"]);
   });
 
-  it("nested compile blocks inside module preserve source order of items", () => {
+  it("nested compile blocks inside module preserve source order of items", async () => {
     // Items inside compile_block must be compile-block items (temp, code, if, etc.)
     // Items at module level: function, script, module, compile_block.
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M">
         <compile_block><temp name="t1"/></compile_block>
         <function name="f"/>
@@ -2273,10 +2293,10 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
 });
 
 describe("compileSource: __meta ordering through the full pipeline (Task 47)", () => {
-  it("__meta entries are in source pre-order traversal order, not alphabetical", () => {
+  it("__meta entries are in source pre-order traversal order, not alphabetical", async () => {
     // Source order: attr "z_first", attr "a_second", attr "m_third"
     // Alphabetical:  "a_second", "m_third", "z_first"
-    const result = compileSource(
+    const result = await compileSource(
       `<module name="M">
         <attr name="z_first" mode="persist" value="1"/>
         <attr name="a_second" mode="persist" value="2"/>
@@ -2304,8 +2324,8 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
     expect(names).not.toEqual(["a_second", "m_third", "z_first"]);
   });
 
-  it("__meta: direct attr only — nested module attrs stay in nested module's __meta", () => {
-    const result = compileSource(
+  it("__meta: direct attr only — nested module attrs stay in nested module's __meta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="parent_attr" mode="persist" value="p"/>
         <module name="Inner">
@@ -2341,8 +2361,8 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
     expect(innerMeta.map((e) => e.name)).toEqual(["inner_attr"]);
   });
 
-  it("__meta: compile_block attr only — nested module attrs stay in nested module's __meta", () => {
-    const result = compileSource(
+  it("__meta: compile_block attr only — nested module attrs stay in nested module's __meta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <compile_block>
           <attr name="cb_attr" mode="persist" value="cb"/>
@@ -2382,8 +2402,8 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
 });
 
 describe("compileSource: IR instruction order reflects source order (Task 47)", () => {
-  it("script IR instructions are in source order", () => {
-    const result = compileSource(
+  it("script IR instructions are in source order", async () => {
+    const result = await compileSource(
       `<module name="M">
         <script name="main">
           <text>Hello</text>
@@ -2402,8 +2422,8 @@ describe("compileSource: IR instruction order reflects source order (Task 47)", 
     expect(kinds).toEqual(["text", "text", "input", "text"]);
   });
 
-  it("nested groups in script produce IR instructions in source order", () => {
-    const result = compileSource(
+  it("nested groups in script produce IR instructions in source order", async () => {
+    const result = await compileSource(
       `<module name="M">
         <script name="main">
           <group>
@@ -2471,8 +2491,8 @@ function collectKinds(node: QAst): string[] {
 }
 
 describe("Task 48: normalized AST strips forward-declared symbols", () => {
-  it("normalized AST has no alias/import/require/use nodes", () => {
-    const result = compileSource(
+  it("normalized AST has no alias/import/require/use nodes", async () => {
+    const result = await compileSource(
       `<module name="M">
         <alias as="X" from="Y"/>
         <import function="foo" from="M"/>
@@ -2491,7 +2511,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).toContain(QAST_KIND.TEMP);
   });
 
-  it("normalized AST has no fref nodes", () => {
+  it("normalized AST has no fref nodes", async () => {
     const fref = makeQFRef(2, "Game.fn", SPAN);
     const file = qnode(QAST_KIND.FILE, {}, [
       qnode(QAST_KIND.COMPILE_BLOCK, {}, [fref]),
@@ -2501,7 +2521,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).not.toContain(QAST_KIND.FREF);
   });
 
-  it("normalized AST has no script_ref nodes", () => {
+  it("normalized AST has no script_ref nodes", async () => {
     const scriptRef = makeQScriptRef(2, "Game.s1", SPAN);
     const file = qnode(QAST_KIND.FILE, {}, [
       qnode(QAST_KIND.COMPILE_BLOCK, {}, [scriptRef]),
@@ -2511,7 +2531,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
   });
 
-  it("call with fref child — normalized AST sets script attr and strips fref", () => {
+  it("call with fref child — normalized AST sets script attr and strips fref", async () => {
     const fref = makeQFRef(2, "Game.greet", SPAN);
     const callNode = qnode(QAST_KIND.CALL, {}, [fref], 1);
     const file = qnode(QAST_KIND.FILE, {}, [
@@ -2525,7 +2545,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(collectKinds(call)).not.toContain(QAST_KIND.FREF);
   });
 
-  it("goto with script_ref child — normalized AST sets script attr and strips script_ref", () => {
+  it("goto with script_ref child — normalized AST sets script attr and strips script_ref", async () => {
     const scriptRef = makeQScriptRef(2, "Game.scene1", SPAN);
     const gotoNode = qnode(QAST_KIND.GOTO, {}, [scriptRef], 1);
     const file = qnode(QAST_KIND.FILE, {}, [
@@ -2539,8 +2559,8 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(collectKinds(goto)).not.toContain(QAST_KIND.SCRIPT_REF);
   });
 
-  it("normalized AST has no quote/unquote nodes", () => {
-    const result = compileSource(
+  it("normalized AST has no quote/unquote nodes", async () => {
+    const result = await compileSource(
       `<module name="M">
         <compile_block><quote><code>1</code></quote></compile_block>
       </module>`,
@@ -2551,8 +2571,8 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).not.toContain(QAST_KIND.UNQUOTE);
   });
 
-  it("normalized AST has no mode=inline or mode=compile attrs", () => {
-    const result = compileSource(
+  it("normalized AST has no mode=inline or mode=compile attrs", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="inline_val" mode="inline" value="42"/>
         <attr name="compile_val" mode="compile" value="true"/>
@@ -2571,7 +2591,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).toContain(QAST_KIND.TEMP);
   });
 
-  it("normalized AST of mixed compile directives and forward refs has only core nodes", () => {
+  it("normalized AST of mixed compile directives and forward refs has only core nodes", async () => {
     const fref = makeQFRef(2, "Game.fn", SPAN);
     const scriptRef = makeQScriptRef(3, "Game.s1", SPAN);
     const aliasNode = qnode(QAST_KIND.ALIAS, { as: "X", from: "Y" });
@@ -2617,14 +2637,14 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Task 49: persist attrs as module metadata in downstream IR", () => {
-  it("moduleMeta field is present in pipeline artifacts", () => {
-    const result = compileSource(`<module name="M"/>`);
+  it("moduleMeta field is present in pipeline artifacts", async () => {
+    const result = await compileSource(`<module name="M"/>`);
     expect("moduleMeta" in result).toBe(true);
     expect(Array.isArray(result.moduleMeta)).toBe(true);
   });
 
-  it("single module with persist attrs → moduleMeta has one entry", () => {
-    const result = compileSource(
+  it("single module with persist attrs → moduleMeta has one entry", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <attr name="title" mode="persist" value="My Game"/>
         <attr name="version" mode="persist" value="1.0"/>
@@ -2637,8 +2657,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(attrs.map((a) => a.value)).toEqual(["My Game", "1.0"]);
   });
 
-  it("module without persist attrs → not in moduleMeta", () => {
-    const result = compileSource(
+  it("module without persist attrs → not in moduleMeta", async () => {
+    const result = await compileSource(
       `<module name="Empty">
         <temp name="x"/>
       </module>`,
@@ -2646,8 +2666,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(result.moduleMeta).toHaveLength(0);
   });
 
-  it("module with no mode attr defaults to persist and appears in moduleMeta", () => {
-    const result = compileSource(
+  it("module with no mode attr defaults to persist and appears in moduleMeta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="default_attr" value="default_val"/>
       </module>`,
@@ -2659,8 +2679,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     ]);
   });
 
-  it("multiple modules with persist attrs → multiple moduleMeta entries in source order", () => {
-    const result = compileSource(
+  it("multiple modules with persist attrs → multiple moduleMeta entries in source order", async () => {
+    const result = await compileSource(
       `<module name="A">
         <attr name="a_val" mode="persist" value="a"/>
       </module>
@@ -2679,8 +2699,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     ]);
   });
 
-  it("nested modules: each module appears separately in moduleMeta with its own attrs", () => {
-    const result = compileSource(
+  it("nested modules: each module appears separately in moduleMeta with its own attrs", async () => {
+    const result = await compileSource(
       `<module name="Outer">
         <attr name="outer_attr" mode="persist" value="o"/>
         <module name="Inner">
@@ -2700,8 +2720,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(byName["Inner"]).toEqual(["inner_attr"]);
   });
 
-  it("mode=inline attrs are NOT in moduleMeta", () => {
-    const result = compileSource(
+  it("mode=inline attrs are NOT in moduleMeta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="inline_val" mode="inline" value="42"/>
         <attr name="persist_val" mode="persist" value="keep"/>
@@ -2713,8 +2733,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     ]);
   });
 
-  it("mode=compile attrs are NOT in moduleMeta", () => {
-    const result = compileSource(
+  it("mode=compile attrs are NOT in moduleMeta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="compile_val" mode="compile" value="cache"/>
         <attr name="persist_val" mode="persist" value="keep"/>
@@ -2726,8 +2746,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     ]);
   });
 
-  it("file-level persist attrs accessible via normalizedAst FILE node __meta (not in moduleMeta)", () => {
-    const result = compileSource(
+  it("file-level persist attrs accessible via normalizedAst FILE node __meta (not in moduleMeta)", async () => {
+    const result = await compileSource(
       `<attr name="file_attr" mode="persist" value="file_val"/>
       <module name="M"/>`,
     );
@@ -2746,8 +2766,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(fileMeta![0]).toEqual({ name: "file_attr", value: "file_val" });
   });
 
-  it("no persist attrs anywhere → moduleMeta is empty array", () => {
-    const result = compileSource(
+  it("no persist attrs anywhere → moduleMeta is empty array", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="inline_val" mode="inline" value="42"/>
         <attr name="compile_val" mode="compile" value="true"/>
@@ -2757,8 +2777,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(result.moduleMeta).toHaveLength(0);
   });
 
-  it("persist attrs in compile_block inside module appear in moduleMeta", () => {
-    const result = compileSource(
+  it("persist attrs in compile_block inside module appear in moduleMeta", async () => {
+    const result = await compileSource(
       `<module name="M">
         <compile_block>
           <attr name="cb_attr" mode="persist" value="cb_val"/>
@@ -2772,8 +2792,8 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     ]);
   });
 
-  it("moduleMeta is frozen and immutable", () => {
-    const result = compileSource(
+  it("moduleMeta is frozen and immutable", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="val" mode="persist" value="1"/>
       </module>`,

@@ -2051,7 +2051,7 @@ describe("normalize: text splitting with precise spans during normalization", ()
     expect(textNode.meta.span.offsets).toBeDefined();
   });
 
-  it("empty interpolation (${}): treated as empty-code child", () => {
+  it("empty interpolation (${}): treated as empty-code child", async () => {
     // ${} has empty expression → produces a QCODE child with text=""
     const src =
       '<module name="M"><script name="s1"><text>${}${hello</text></script></module>';
@@ -2986,8 +2986,8 @@ import {
 } from "./view.js";
 
 describe("Task 50: normalized AST contains only core nodes and resolved names", () => {
-  it("validateNormalizedAst returns allCoreNodes=true for a simple normalized AST", () => {
-    const result = compileSource(
+  it("validateNormalizedAst returns allCoreNodes=true for a simple normalized AST", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <script name="start">
           <text>Hello</text>
@@ -3000,8 +3000,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.nonCoreKinds).toHaveLength(0);
   });
 
-  it("validateNormalizedAst collects script names from the tree", () => {
-    const result = compileSource(
+  it("validateNormalizedAst collects script names from the tree", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <script name="start">
           <text>Start</text>
@@ -3019,8 +3019,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.scriptNames.length).toBe(2);
   });
 
-  it("validateNormalizedAst collects call/goto targets", () => {
-    const result = compileSource(
+  it("validateNormalizedAst collects call/goto targets", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <script name="start">
           <call script="@Game.next"/>
@@ -3041,8 +3041,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.callGotoTargets.length).toBe(2);
   });
 
-  it("allTargetsResolve returns true when all call/goto targets exist", () => {
-    const result = compileSource(
+  it("allTargetsResolve returns true when all call/goto targets exist", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <script name="start">
           <call script="@Game.mid"/>
@@ -3060,8 +3060,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(allTargetsResolve(validation)).toBe(true);
   });
 
-  it("allTargetsResolve returns false when a call target does not exist", () => {
-    const result = compileSource(
+  it("allTargetsResolve returns false when a call target does not exist", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <script name="start">
           <call script="@Game.nonexistent"/>
@@ -3074,8 +3074,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(allTargetsResolve(validation)).toBe(false);
   });
 
-  it("normalized AST has no directive nodes (alias/import/require/use)", () => {
-    const result = compileSource(
+  it("normalized AST has no directive nodes (alias/import/require/use)", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <alias as="X" from="Other"/>
         <import function="foo" from="Lib"/>
@@ -3090,8 +3090,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.nonCoreKinds).toHaveLength(0);
   });
 
-  it("normalized AST has no quote/unquote nodes", () => {
-    const result = compileSource(
+  it("normalized AST has no quote/unquote nodes", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <compile_block>
           <quote><code>42</code></quote>
@@ -3104,8 +3104,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.nonCoreKinds).toHaveLength(0);
   });
 
-  it("normalized AST has no mode=inline or mode=compile attrs", () => {
-    const result = compileSource(
+  it("normalized AST has no mode=inline or mode=compile attrs", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <attr name="inline_val" mode="inline" value="42"/>
         <attr name="compile_val" mode="compile" value="true"/>
@@ -3121,8 +3121,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.nonCoreKinds).toHaveLength(0);
   });
 
-  it("complex nested structure: all nodes are core nodes", () => {
-    const result = compileSource(
+  it("complex nested structure: all nodes are core nodes", async () => {
+    const result = await compileSource(
       `<module name="Game">
         <var name="counter"/>
         <function name="helper">
@@ -3167,8 +3167,8 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
     expect(validation.callGotoTargets.length).toBe(2);
   });
 
-  it("isNormalizedCoreNode returns true for all core node kinds", () => {
-    const result = compileSource(
+  it("isNormalizedCoreNode returns true for all core node kinds", async () => {
+    const result = await compileSource(
       `<module name="M">
         <attr name="persist_val" value="1"/>
         <var name="v"/>

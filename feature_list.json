@@ -1076,7 +1076,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies suspend on input events and resume after binding the host-provided text through the input transform body."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -1086,7 +1086,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies raise runtime errors when input transform bodies fail instead of retrying implicitly in the core runtime."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

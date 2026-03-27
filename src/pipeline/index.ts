@@ -60,11 +60,11 @@ import { vNull } from "../value/types.js";
  * The expand phase uses a compile-capable context with no-op code evaluation
  * (unquote results are escaped as null/code nodes in the no-op case).
  */
-function expandAst(root: QAst): QAst {
+async function expandAst(root: QAst): Promise<QAst> {
   const ctx = makeExpandCtx();
   // expandNode returns QAst[] to support quote splice-in.
   // For the root (a FILE), we expect exactly one child (the compile block).
-  const result = expandNode(root, ctx);
+  const result = await expandNode(root, ctx);
   // The root is always a FILE, so result should be a single-element array.
   if (result.length === 1) {
     return result[0]!;
@@ -103,12 +103,12 @@ function makeExpandCtx(): EvalCtx {
  * to N children, those N children replace the single quote node in the
  * parent's child list.
  */
-function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
+async function expandNode(node: QAst, ctx: EvalCtx): Promise<QAst[]> {
   if (node.kind === QAST_KIND.QUOTE) {
     // Evaluate the quote: lowerQuote processes children and splices unquote results.
     // lowerQuote returns a GROUP node whose children are the quoted content.
     // Task 41: pass node.meta so callSite is preserved for diagnostics.
-    const expanded = lowerQuote(node.children, ctx, node.meta);
+    const expanded = await lowerQuote(node.children, ctx, node.meta);
     // Return the children as an array (quote → multiple nodes splice-in).
     return expandChildren(expanded.children, ctx);
   }
@@ -118,7 +118,7 @@ function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
     // The FILE's children is always [compile_block]. We must return a new FILE
     // (with the same id/attrs/meta) containing the expanded compile block.
     const [cb] = node.children as readonly [QAst];
-    const expandedCbArr = expandNode(cb, ctx);
+    const expandedCbArr = await expandNode(cb, ctx);
     // expandedCbArr is always a single-element array [expandedCompileBlock].
     // Spread it directly into children (not [...[expandedCb]]).
     const expandedCb = expandedCbArr[0]!;
@@ -131,7 +131,7 @@ function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
   }
 
   // All other node kinds: recursively expand children, return as single element.
-  const expandedChildren = expandChildren(node.children, ctx);
+  const expandedChildren = await expandChildren(node.children, ctx);
   return [
     Object.freeze({
       ...node,
@@ -141,12 +141,15 @@ function expandNode(node: QAst, ctx: EvalCtx): QAst[] {
 }
 
 /** Expand children, flattening any quote-splice results (quote → N children). */
-function expandChildren(children: readonly QAst[], ctx: EvalCtx): QAst[] {
+async function expandChildren(
+  children: readonly QAst[],
+  ctx: EvalCtx,
+): Promise<QAst[]> {
   const result: QAst[] = [];
   for (const child of children) {
     // expandNode returns QAst[] to support quote splice-in.
     // Flatten the result directly into our parent's children list.
-    result.push(...expandNode(child, ctx));
+    result.push(...(await expandNode(child, ctx)));
   }
   return result;
 }
@@ -234,10 +237,10 @@ function collectModuleMetaImpl(node: QAst, out: ModuleMeta[]): void {
  * If any stage fails, the artifacts up to that point are still returned
  * (with the error recorded in diagnostics).
  */
-export function compileSource(
+export async function compileSource(
   source: string,
   sourcePath?: string,
-): PipelineArtifacts {
+): Promise<PipelineArtifacts> {
   const diagnostics: PipelineDiagnostic[] = [];
 
   // ── Stage 1: Parse XML → CST ────────────────────────────────────────────
@@ -288,7 +291,7 @@ export function compileSource(
   // with their expanded children (unquote results spliced in source order).
   let expandedAst: QAst;
   try {
-    expandedAst = expandAst(parsedAst);
+    expandedAst = await expandAst(parsedAst);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
@@ -310,7 +313,7 @@ export function compileSource(
   // sequential visibility order.
   let compileEnv: Env;
   try {
-    compileEnv = runCompileEvaluation(parsedAst);
+    compileEnv = await runCompileEvaluation(parsedAst);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
@@ -409,7 +412,7 @@ function emptyArtifacts(
  *
  * The returned Env carries all compile-time state for use by subsequent passes.
  */
-function runCompileEvaluation(parsedAst: QAst): Env {
+async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
   const env = emptyEnv();
   const handlers = Object.freeze({
     evalCode: () => vNull(),
@@ -417,7 +420,7 @@ function runCompileEvaluation(parsedAst: QAst): Env {
     resolveModule: () => undefined,
   });
   const ctx = makeCompileCtx(env, handlers);
-  const { ctx: finalCtx } = evaluate(parsedAst, ctx);
+  const { ctx: finalCtx } = await evaluate(parsedAst, ctx);
   return finalCtx.env;
 }
 

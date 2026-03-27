@@ -170,9 +170,14 @@ export class EvalCodeError extends Error {
  * @param ctx        The current evaluation context.
  * @param node       The QAST node whose span to use for diagnostics.
  */
-function evalCodeWithSpan(code: string, ctx: EvalCtx, node: QAst): Value {
+async function evalCodeWithSpan(
+  code: string,
+  ctx: EvalCtx,
+  node: QAst,
+): Promise<Value> {
   try {
-    return ctx.handlers.evalCode(code, ctx.env);
+    const result = ctx.handlers.evalCode(code, ctx.env);
+    return result instanceof Promise ? await result : result;
   } catch (err) {
     const line = node.meta.span.start.line;
     const col = node.meta.span.start.col;
@@ -203,10 +208,10 @@ function evalCodeWithSpan(code: string, ctx: EvalCtx, node: QAst): Value {
  * @returns { value, ctx } where value is a Value, EvalSignal, or vNull()
  *          and ctx carries any accumulated env changes for use by callers.
  */
-export function evaluate(
+export async function evaluate(
   node: QAst,
   ctx: EvalCtx,
-): { value: Value | EvalSignal; ctx: EvalCtx } {
+): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   // ── Sync env phase with ctx phase ──────────────────────────────────────────
   // Per goal.txt §6.4 and Task 58: compile temps must stay out of runtime state.
   // When the same evaluator core is reused across phases (e.g. REPL), the env's
@@ -261,7 +266,7 @@ export function evaluate(
 
     // Phase 1a: evaluate attrs directly in FILE frame.
     for (const attrNode of attrNodes) {
-      const { value: av, ctx: attrCtx } = evaluate(attrNode, ctx);
+      const { value: av, ctx: attrCtx } = await evaluate(attrNode, ctx);
       ctx = attrCtx;
       if (isSignal(av)) return { value: av, ctx };
     }
@@ -269,7 +274,7 @@ export function evaluate(
     // Phase 1b: evaluate var declarations directly in FILE frame.
     // Per goal.txt §11.3: var is a module-level runtime global — must persist.
     for (const varNode of varNodes) {
-      const { value: vv, ctx: varCtx } = evaluate(varNode, ctx);
+      const { value: vv, ctx: varCtx } = await evaluate(varNode, ctx);
       ctx = varCtx;
       if (isSignal(vv)) return { value: vv, ctx };
     }
@@ -279,7 +284,7 @@ export function evaluate(
     if (compileTimeItems.length > 0) {
       const blockFrameEnv = enterCompileBlock(ctx.env);
       const blockCtx = { ...ctx, env: blockFrameEnv };
-      const { value: blockResult, ctx: blockResultCtx } = evalSeq(
+      const { value: blockResult, ctx: blockResultCtx } = await evalSeq(
         compileTimeItems,
         blockCtx,
       );
@@ -310,7 +315,7 @@ export function evaluate(
     // registered; Phase 3b handles body evaluation directly.
     if (ctx.phase !== PHASE.RUNTIME) {
       for (const item of moduleDefiningItems) {
-        const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+        const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
         ctx = itemCtx;
         if (isSignal(iv)) return { value: iv, ctx };
       }
@@ -334,14 +339,14 @@ export function evaluate(
           // In runtime phase, function/macro nodes are not runtime-capable.
           // Directly evaluate the body via evalSeq (the callable is pre-registered
           // in compileEnv from the compile phase).
-          const { value: lv, ctx: bodyCtx } = evalSeq(item.children, ctx);
+          const { value: lv, ctx: bodyCtx } = await evalSeq(item.children, ctx);
           ctx = bodyCtx;
           if (isSignal(lv)) return { value: lv, ctx };
         } else if (alreadyRegistered) {
           // Callable already registered in Phase 3a; skip re-registration but
           // still evaluate the body to maintain compile-time effects.
           const bodyCtx = { ...ctx, env: ctx.env };
-          const { value: lv, ctx: bodyResultCtx } = evalSeq(
+          const { value: lv, ctx: bodyResultCtx } = await evalSeq(
             item.children,
             bodyCtx,
           );
@@ -349,12 +354,12 @@ export function evaluate(
           if (isSignal(lv)) return { value: lv, ctx };
         } else {
           // First registration — call evaluate which will register the callable.
-          const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+          const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
           ctx = itemCtx;
           if (isSignal(iv)) return { value: iv, ctx };
         }
       } else if (isScript(item)) {
-        const { value: iv, ctx: itemCtx } = evaluate(item, ctx);
+        const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
         ctx = itemCtx;
         if (isSignal(iv)) return { value: iv, ctx };
       }
@@ -366,7 +371,7 @@ export function evaluate(
   // ── Compile block (file-top, module body, function body, macro body) ─────
   if (isCompileBlock(node)) {
     requireCapability(ctx, node.kind);
-    return evalSeq(node.children, ctx);
+    return await evalSeq(node.children, ctx);
   }
 
   // ── Module declaration ───────────────────────────────────────────────────
@@ -473,7 +478,7 @@ export function evaluate(
 
     // Phase 1: attrs in MODULE frame.
     for (const attrNode of attrNodes) {
-      const { value: av, ctx: attrCtx } = evaluate(attrNode, innerCtx);
+      const { value: av, ctx: attrCtx } = await evaluate(attrNode, innerCtx);
       if (isSignal(av)) return { value: av, ctx };
       innerCtx = attrCtx;
     }
@@ -481,14 +486,14 @@ export function evaluate(
     // Phase 2: register all moduleDefiningItems (including nested MODULEs) in
     // MODULE frame. Callable bodies are NOT evaluated (compile phase skips them).
     for (const item of moduleDefiningItems) {
-      const { value: iv, ctx: itemCtx } = evaluate(item, innerCtx);
+      const { value: iv, ctx: itemCtx } = await evaluate(item, innerCtx);
       if (isSignal(iv)) return { value: iv, ctx };
       innerCtx = itemCtx;
     }
 
     // Phase 3: compile-time items in MODULE frame (persist; callable bodies see them).
     for (const ctItem of compileTimeItems) {
-      const { value: cv, ctx: ctCtx } = evaluate(ctItem, innerCtx);
+      const { value: cv, ctx: ctCtx } = await evaluate(ctItem, innerCtx);
       if (isSignal(cv)) return { value: cv, ctx };
       innerCtx = ctCtx;
     }
@@ -526,7 +531,7 @@ export function evaluate(
         ctx: { ...ctx, env: callableEnv },
       };
     }
-    const { value: lv, ctx: scriptResultCtx } = evalSeq(
+    const { value: lv, ctx: scriptResultCtx } = await evalSeq(
       node.children,
       scriptCtx,
     );
@@ -572,7 +577,7 @@ export function evaluate(
 
     const callableEnv = registerFunction(ctx.env, name, node);
     const fnCtx = { ...ctx, env: callableEnv };
-    const { value: lv, ctx: fnResultCtx } = evalSeq(node.children, fnCtx);
+    const { value: lv, ctx: fnResultCtx } = await evalSeq(node.children, fnCtx);
     return { value: lv, ctx: fnResultCtx };
   }
 
@@ -612,7 +617,10 @@ export function evaluate(
 
     const callableEnv = registerMacro(ctx.env, name, node);
     const macCtx = { ...ctx, env: callableEnv };
-    const { value: lv, ctx: macResultCtx } = evalSeq(node.children, macCtx);
+    const { value: lv, ctx: macResultCtx } = await evalSeq(
+      node.children,
+      macCtx,
+    );
     return { value: lv, ctx: macResultCtx };
   }
 
@@ -622,7 +630,7 @@ export function evaluate(
     const name = node.attrs.get("name") as string | undefined;
     if (!name) return { value: vNull(), ctx };
     const valueExpr = (node.attrs.get("value") as string | undefined) ?? "null";
-    const attrValue = evalCodeWithSpan(valueExpr, ctx, node);
+    const attrValue = await evalCodeWithSpan(valueExpr, ctx, node);
     const newEnv = setAttr(ctx.env, name, attrValue);
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
@@ -646,7 +654,10 @@ export function evaluate(
     if (!name) throw new Error("[eval] <temp> missing name attribute");
     const newEnv = setTemp(ctx.env, name, vNull());
     const tempCtx = { ...ctx, env: newEnv };
-    const { value: lv, ctx: tempResultCtx } = evalSeq(node.children, tempCtx);
+    const { value: lv, ctx: tempResultCtx } = await evalSeq(
+      node.children,
+      tempCtx,
+    );
     return { value: lv, ctx: tempResultCtx };
   }
 
@@ -654,7 +665,7 @@ export function evaluate(
   if (isCode(node)) {
     requireCapability(ctx, node.kind);
     const text = (node.attrs.get("text") as string | undefined) ?? "";
-    const result = evalCodeWithSpan(text, ctx, node);
+    const result = await evalCodeWithSpan(text, ctx, node);
     return { value: result, ctx };
   }
 
@@ -663,9 +674,9 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const when = node.attrs.get("when") as string | undefined;
     if (when !== undefined) {
-      const cond = evalCodeWithSpan(when, ctx, node);
+      const cond = await evalCodeWithSpan(when, ctx, node);
       if (cond !== null && cond !== false) {
-        return evalSeq(node.children, ctx);
+        return await evalSeq(node.children, ctx);
       }
     }
     return { value: vNull(), ctx };
@@ -681,10 +692,10 @@ export function evaluate(
     let loopCtx = { ...ctx, env: loopEnv };
 
     while (true) {
-      const cond = evalCodeWithSpan(when, loopCtx, node);
+      const cond = await evalCodeWithSpan(when, loopCtx, node);
       if (cond === null || cond === false) break;
 
-      const { value: bodyResult, ctx: bodyCtx } = evalSeq(
+      const { value: bodyResult, ctx: bodyCtx } = await evalSeq(
         node.children,
         loopCtx,
       );
@@ -707,7 +718,7 @@ export function evaluate(
     const from = node.attrs.get("from") as string | undefined;
     if (!as || !from) return { value: vNull(), ctx };
 
-    const collection = evalCodeWithSpan(from, ctx, node);
+    const collection = await evalCodeWithSpan(from, ctx, node);
     let items: unknown[];
     if (Array.isArray(collection)) {
       items = collection;
@@ -734,7 +745,7 @@ export function evaluate(
       const iterEnv = setTemp(loopCtx.env, as, itemVal);
       loopCtx = { ...loopCtx, env: iterEnv };
 
-      const { value: bodyResult, ctx: bodyCtx } = evalSeq(
+      const { value: bodyResult, ctx: bodyCtx } = await evalSeq(
         node.children,
         loopCtx,
       );
@@ -775,7 +786,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     const code = node.attrs.get("code") as string | undefined;
     const value: Value =
-      code !== undefined ? evalCodeWithSpan(code, ctx, node) : vNull();
+      code !== undefined ? await evalCodeWithSpan(code, ctx, node) : vNull();
     return { value: { type: "return", value }, ctx };
   }
 
@@ -804,7 +815,7 @@ export function evaluate(
       for (const child of node.children) {
         if (isCode(child)) {
           const code = (child.attrs.get("text") as string | undefined) ?? "";
-          const codeVal = evalCodeWithSpan(code, ctx, child);
+          const codeVal = await evalCodeWithSpan(code, ctx, child);
           textValue += String(codeVal ?? "");
         } else {
           // Literal text segment — use the `text` attr value.
@@ -824,7 +835,50 @@ export function evaluate(
   // ── input (runtime only) ───────────────────────────────────────────────
   if (isInput(node)) {
     requireCapability(ctx, node.kind);
-    return evalSeq(node.children, ctx);
+    const bind = (node.attrs.get("bind") as string | undefined) ?? "";
+    const prompt = (node.attrs.get("prompt") as string | undefined) ?? "";
+
+    // Per goal.txt §27 and Task 88: two input paths exist.
+    //
+    // Path 1 — Host-provided input (emitInput):
+    //   If the runtime handler provides emitInput, call it to collect input from the
+    //   host. The host applies the optional transform and returns the input text.
+    //   This path supports async suspension for real user interaction.
+    //
+    // Path 2 — Transform fallback (evalSeq):
+    //   If emitInput is not provided, fall back to evaluating children via evalSeq.
+    //   The children represent the transform expression (e.g. <input>name.to_upper()</input>).
+    //   This maintains backward compatibility with existing tests.
+    let inputValue: Value;
+    if (ctx.handlers.emitInput != null) {
+      const transform =
+        (node.attrs.get("transform") as string | undefined) ?? null;
+      const rawInput = await ctx.handlers.emitInput(prompt, transform, ctx.env);
+      inputValue = vString(rawInput);
+    } else {
+      // No emitInput: fall back to evaluating children as transform.
+      // Per goal.txt: children represent the transform expression.
+      if (node.children.length > 0) {
+        const { value: transformed, ctx: inputCtx } = await evalSeq(
+          node.children,
+          ctx,
+        );
+        // Propagate control-flow signals; otherwise use the transformed value.
+        if (isSignal(transformed)) return { value: transformed, ctx: inputCtx };
+        inputValue = transformed;
+        ctx = inputCtx;
+      } else {
+        // No children and no emitInput: return null (backward compatible).
+        inputValue = vNull();
+      }
+    }
+
+    // Bind the input value to the named variable.
+    if (bind) {
+      const newEnv = setTemp(ctx.env, bind, inputValue);
+      ctx = { ...ctx, env: newEnv };
+    }
+    return { value: inputValue, ctx };
   }
 
   // ── call (runtime only) ──────────────────────────────────────────────────
@@ -863,7 +917,7 @@ export function evaluate(
     // returns its last value as a Value-level computation.
     const callEnv = enterScript(ctx.env, script);
     const callCtx = { ...ctx, env: callEnv };
-    const { value: callResult, ctx: callResultCtx } = evalSeq(
+    const { value: callResult, ctx: callResultCtx } = await evalSeq(
       bodyChildren,
       callCtx,
     );
@@ -977,7 +1031,7 @@ export function evaluate(
   // ── group ───────────────────────────────────────────────────────────────
   if (isGroup(node)) {
     requireCapability(ctx, node.kind);
-    return evalSeq(node.children, ctx);
+    return await evalSeq(node.children, ctx);
   }
 
   // ── quote ───────────────────────────────────────────────────────────────
@@ -987,7 +1041,7 @@ export function evaluate(
     requireCapability(ctx, node.kind);
     // Pass the quote node's meta so lowerQuote can preserve the <quote> block's
     // source location as the callSite for all produced nodes (Task 41).
-    const quoted = lowerQuote(node.children, ctx, node.meta);
+    const quoted = await lowerQuote(node.children, ctx, node.meta);
     return { value: vAst(quoted), ctx };
   }
 
@@ -998,7 +1052,7 @@ export function evaluate(
   if (isUnquote(node)) {
     requireCapability(ctx, node.kind);
     const code = (node.attrs.get("code") as string | undefined) ?? "null";
-    const value = evalCodeWithSpan(code, ctx, node);
+    const value = await evalCodeWithSpan(code, ctx, node);
     return { value, ctx };
   }
 
@@ -1044,13 +1098,13 @@ export function evaluate(
  * Both `<call script="...">` and function calls in code strings (`evalCode`)
  * route through here for consistent semantics.
  */
-export function evalSeq(
+export async function evalSeq(
   nodes: readonly QAst[],
   ctx: EvalCtx,
-): { value: Value | EvalSignal; ctx: EvalCtx } {
+): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   let last: Value | EvalSignal = vNull();
   for (const node of nodes) {
-    const { value: nv, ctx: nextCtx } = evaluate(node, ctx);
+    const { value: nv, ctx: nextCtx } = await evaluate(node, ctx);
     last = nv;
     ctx = nextCtx;
     if (isSignal(last)) return { value: last, ctx };
@@ -1100,11 +1154,11 @@ function extractCallSite(meta: QMeta):
  * @param ctx          The current evaluation context.
  * @param quoteMeta    The meta of the <quote> node itself (provides callSite).
  */
-export function lowerQuote(
+export async function lowerQuote(
   children: readonly QAst[],
   ctx: EvalCtx,
   quoteMeta: QMeta,
-): QAst {
+): Promise<QAst> {
   const result: QAst[] = [];
   let nextId = 0;
 
@@ -1116,7 +1170,7 @@ export function lowerQuote(
     if (isUnquote(child)) {
       // Evaluate the unquote expression in the current context.
       const code = (child.attrs.get("code") as string | undefined) ?? "null";
-      const value = evalCodeWithSpan(code, ctx, child);
+      const value = await evalCodeWithSpan(code, ctx, child);
       // Splice the evaluated result into the quoted AST.
       // Pass callSite so the unquote result's origin points to the <quote> source.
       const astNodes = escapeToAst(value, child.meta, nextId, callSite);
@@ -1530,7 +1584,7 @@ export function makeCallableAwareHandlers(
   baseEvalCode: (code: string, env: Env) => Value,
 ): EvalHandlers {
   // Extract evalCode into a named const so it can reference itself in callableAware.
-  const evalCodeFn = (code: string, env: Env): Value => {
+  const evalCodeFn = async (code: string, env: Env): Promise<Value> => {
     // Extract the first function call from the code string.
     const callableName = extractFirstCallableName(code);
     if (callableName !== undefined) {
@@ -1559,7 +1613,7 @@ export function makeCallableAwareHandlers(
           env: callEnv,
           handlers: callableAware,
         };
-        const { value: callResult } = evalSeq(bodyChildren, callCtx);
+        const { value: callResult } = await evalSeq(bodyChildren, callCtx);
         // evalCode must return a Value, not an EvalSignal.
         // Extract the value from return signals; treat other signals as null.
         if (isSignal(callResult)) {
@@ -1607,11 +1661,11 @@ export function makeCallableAwareHandlers(
  * @returns The final Value or EvalSignal from the script body.
  * @throws Error if the script is not found in the environment.
  */
-export function executeScript(
+export async function executeScript(
   env: Env,
   scriptName: string,
   handlers: EvalHandlers,
-): { value: Value | EvalSignal; ctx: EvalCtx } {
+): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   if (!isCallableBound(env, scriptName)) {
     throw new Error(
       `[runtime] cannot execute script "${scriptName}"; no script with this name is registered`,
@@ -1644,5 +1698,5 @@ export function executeScript(
 
   // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
   // commit side effects, and propagate signals (return/end/goto/break/continue).
-  return evalSeq(bodyChildren, runtimeCtx);
+  return await evalSeq(bodyChildren, runtimeCtx);
 }

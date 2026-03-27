@@ -200,7 +200,7 @@ export interface EvalHandlers {
    * @param env     The current lexical environment.
    * @returns The Value produced by evaluating the code.
    */
-  readonly evalCode: (code: string, env: Env) => Value;
+  readonly evalCode: (code: string, env: Env) => Value | Promise<Value>;
 
   /**
    * Look up a callable by its local name in the current environment.
@@ -235,6 +235,31 @@ export interface EvalHandlers {
    * @param env   The current lexical environment (for context lookups).
    */
   readonly emitText?: (text: string, tag: string | undefined, env: Env) => void;
+
+  /**
+   * Emit an input runtime event, suspending until the host provides text.
+   *
+   * Called by the evaluator when processing an INPUT node.  The handler shows the
+   * prompt to the user, collects their input, applies the optional transform
+   * expression, and returns the resulting text.
+   *
+   * Per goal.txt §27: Input { prompt } is the core runtime VM event.
+   * Per goal.txt §28: the host is responsible for collecting and returning input.
+   *
+   * This method returns a Promise so the evaluator can suspend and resume after
+   * the host provides input (Tasks 88, 89).
+   *
+   * @param prompt    The prompt string to show the user (from `prompt` attr).
+   * @param transform Optional Rhai expression applied to the raw input text
+   *                  (from `transform` attr). If absent, raw input is used.
+   * @param env       The current lexical environment (for transform evaluation).
+   * @returns A Promise resolving to the transformed input text.
+   */
+  readonly emitInput?: (
+    prompt: string,
+    transform: string | null,
+    env: Env,
+  ) => Promise<string>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
