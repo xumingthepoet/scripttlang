@@ -636,7 +636,7 @@
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "env",

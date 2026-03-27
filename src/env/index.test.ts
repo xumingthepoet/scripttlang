@@ -766,6 +766,225 @@ describe("cross-namespace integration", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Task 51: Lexical Env frames — file, module, function/macro args, temps
+//
+// Verifies that the Env model provides distinct lexical frames for:
+//   - file top level   (emptyEnv → FILE frame)
+//   - module bodies    (enterModule → MODULE frame)
+//   - function args    (enterFunction → FUNCTION frame; setValue for args)
+//   - macro args       (enterMacro → MACRO frame; setValue for args)
+//   - compile temps    (enterCompileBlock → COMPILE_BLOCK frame; setValue)
+//   - runtime temps    (enterScript → SCRIPT frame; setValue)
+//
+// Each frame type creates an independent lexical scope; bindings are isolated
+// unless explicitly declared in an outer scope.  The test walks a realistic
+// compile → expand → runtime evaluation path to confirm all frames coexist
+// correctly in a single canonical Env structure.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 51 — lexical Env frames for all scope types", () => {
+  it("FILE frame: emptyEnv creates a root file-level frame", () => {
+    const env = emptyEnv();
+    expect(env.frames).toHaveLength(1);
+    expect(env.frames[0]!.frameType).toBe(FRAME_TYPE.FILE);
+    expect(env.currentModule).toBeNull();
+    expect(env.caller).toBeNull();
+    // Three namespaces are present and empty
+    expect(env.frames[0]!.values.size).toBe(0);
+    expect(env.frames[0]!.callables.size).toBe(0);
+    expect(env.frames[0]!.modules.size).toBe(0);
+  });
+
+  it("MODULE frame: enterModule pushes a MODULE frame and registers the module", () => {
+    const gameRef = makeRef("Game", 1);
+    const env = enterModule(emptyEnv(), gameRef);
+    // Two frames: FILE + MODULE
+    expect(env.frames).toHaveLength(2);
+    expect(frameTypes(env)).toEqual([FRAME_TYPE.FILE, FRAME_TYPE.MODULE]);
+    expect(currentFrame(env).frameType).toBe(FRAME_TYPE.MODULE);
+    expect(currentFrame(env).name).toBe("Game");
+    // Module is registered in the MODULE frame's module namespace
+    expect(getModuleEntry(env, "Game")).not.toBeUndefined();
+    expect(getModuleContext(env)).toBe(gameRef);
+  });
+
+  it("FUNCTION frame + args: enterFunction creates an isolated function scope; args bound via setValue", () => {
+    // Simulate: <function name="add" args="x, y"> x + y </function>
+    const fnNode = mockNode(1, "function", "add");
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    // Register the function so it is visible in the enclosing scope
+    env = registerFunction(env, "add", fnNode);
+    // Enter the function body — pushes FUNCTION frame
+    env = enterFunction(env, "add");
+    expect(currentFrame(env).frameType).toBe(FRAME_TYPE.FUNCTION);
+    expect(currentFrame(env).name).toBe("add");
+    // Bind args (per §8.3: function body is a CodeChunk; args are declared via setValue)
+    const withArgs = setValue(
+      setValue(env, "x", 10 as import("./types.js").Value),
+      "y",
+      20 as import("./types.js").Value,
+    );
+    expect(getValue(withArgs, "x")).toBe(10);
+    expect(getValue(withArgs, "y")).toBe(20);
+    // Args are isolated to the function frame — not visible outside
+    const afterPop = popFrame(withArgs);
+    expect(getValue(afterPop, "x")).toBeUndefined();
+    expect(getValue(afterPop, "y")).toBeUndefined();
+    // The function callable is still visible after exiting the body
+    expect(isCallableBound(afterPop, "add")).toBe(true);
+  });
+
+  it("MACRO frame + args: enterMacro creates an isolated macro scope; args bound via setValue", () => {
+    // Simulate: <macro name="build_if" args="cond, then_, else_"> ... </macro>
+    const macroNode = mockNode(2, "macro", "build_if");
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = registerMacro(env, "build_if", macroNode);
+    env = enterMacro(env, "build_if");
+    expect(currentFrame(env).frameType).toBe(FRAME_TYPE.MACRO);
+    expect(currentFrame(env).name).toBe("build_if");
+    // Bind macro args
+    const withArgs = setValue(
+      setValue(
+        setValue(env, "cond", true as import("./types.js").Value),
+        "then_",
+        1 as import("./types.js").Value,
+      ),
+      "else_",
+      0 as import("./types.js").Value,
+    );
+    expect(getValue(withArgs, "cond")).toBe(true);
+    expect(getValue(withArgs, "then_")).toBe(1);
+    expect(getValue(withArgs, "else_")).toBe(0);
+    // Args isolated to macro frame
+    const afterPop = popFrame(withArgs);
+    expect(getValue(afterPop, "cond")).toBeUndefined();
+    expect(isCallableBound(afterPop, "build_if")).toBe(true);
+  });
+
+  it("COMPILE_BLOCK frame: compile temps live in COMPILE_BLOCK frames and are discarded on scope exit", () => {
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    // Compile block at file level (e.g. top-level <code>)
+    env = enterCompileBlock(env);
+    expect(currentFrame(env).frameType).toBe(FRAME_TYPE.COMPILE_BLOCK);
+    const withTemp = setValue(
+      env,
+      "compile_cache",
+      "abc" as import("./types.js").Value,
+    );
+    expect(getValue(withTemp, "compile_cache")).toBe("abc");
+    // Temp is discarded when block exits
+    const afterBlock = leaveCompileBlock(withTemp);
+    expect(getValue(afterBlock, "compile_cache")).toBeUndefined();
+    // Frame stack is back to 1 (just FILE)
+    expect(frameDepth(afterBlock)).toBe(1);
+  });
+
+  it("SCRIPT frame: runtime temps live in SCRIPT frames and are preserved during execution", () => {
+    const scriptNode = mockNode(3, "script", "start");
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+    env = registerFunction(env, "start", scriptNode); // script registered as callable
+    env = enterScript(env, "start");
+    expect(currentFrame(env).frameType).toBe(FRAME_TYPE.SCRIPT);
+    // Runtime temp
+    const withTemp = setValue(
+      env,
+      "player_score",
+      0 as import("./types.js").Value,
+    );
+    expect(getValue(withTemp, "player_score")).toBe(0);
+    // Runtime temp persists until script ends (not auto-discarded like compile temps)
+    const withUpdate = setValue(
+      withTemp,
+      "player_score",
+      42 as import("./types.js").Value,
+    );
+    expect(getValue(withUpdate, "player_score")).toBe(42);
+  });
+
+  it("Nested scopes: compile temps in module-level compile block, separate from function args", () => {
+    // Scenario: <module name="Game"><code>compile_temp = "...";</code><function name="run">...</function></module>
+    const gameRef = makeRef("Game", 1);
+    const fnNode = mockNode(4, "function", "run");
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+
+    // File → Module
+    env = enterModule(env, gameRef);
+    expect(frameDepth(env)).toBe(2);
+
+    // Module-level compile block with a compile temp
+    env = enterCompileBlock(env);
+    const withCompileTemp = setValue(
+      env,
+      "compile_cache_key",
+      "key123" as import("./types.js").Value,
+    );
+    expect(getValue(withCompileTemp, "compile_cache_key")).toBe("key123");
+
+    // Exit compile block — compile temp is gone
+    const afterBlock = leaveCompileBlock(withCompileTemp);
+    expect(getValue(afterBlock, "compile_cache_key")).toBeUndefined();
+
+    // Register and enter function — separate frame
+    const withFn = registerFunction(afterBlock, "run", fnNode);
+    const inFn = enterFunction(withFn, "run");
+    const withArg = setValue(inFn, "count", 0 as import("./types.js").Value);
+    expect(getValue(withArg, "count")).toBe(0);
+    // compile temp was not leaked into function frame
+    expect(getValue(withArg, "compile_cache_key")).toBeUndefined();
+  });
+
+  it("All frame types coexist: FILE → MODULE → FUNCTION → LOOP stack", () => {
+    const gameRef = makeRef("Game", 1);
+    const fnNode = mockNode(5, "function", "battle_loop");
+    let env: ReturnType<typeof emptyEnv> = emptyEnv();
+
+    env = enterModule(env, gameRef); // FILE → MODULE
+    env = registerFunction(env, "battle_loop", fnNode);
+    env = enterFunction(env, "battle_loop"); // MODULE → FUNCTION
+    env = enterLoop(env, "retry"); // FUNCTION → LOOP
+
+    expect(frameTypes(env)).toEqual([
+      FRAME_TYPE.FILE,
+      FRAME_TYPE.MODULE,
+      FRAME_TYPE.FUNCTION,
+      FRAME_TYPE.LOOP,
+    ]);
+    expect(frameDepth(env)).toBe(4);
+
+    // Bindings visible from innermost
+    const withTemp = setValue(env, "hp", 100 as import("./types.js").Value);
+    expect(getValue(withTemp, "hp")).toBe(100);
+    // Module still accessible
+    expect(getModuleContext(withTemp)).toBe(gameRef);
+    // Function callable still visible
+    expect(isCallableBound(withTemp, "battle_loop")).toBe(true);
+    // Inside loop guard
+    expect(isInsideLoop(withTemp)).toBe(true);
+    expect(getEnclosingLoop(withTemp)?.name).toBe("retry");
+  });
+
+  it("Each frame returns a new frozen Env; original is never mutated", () => {
+    const env0 = emptyEnv();
+    const env1 = enterModule(env0, makeRef("Game"));
+    const env2 = enterFunction(env1, "add");
+    const env3 = enterCompileBlock(env2);
+    const env4 = enterScript(env3, "start");
+    // All envs are distinct objects
+    expect(env1).not.toBe(env0);
+    expect(env2).not.toBe(env1);
+    expect(env3).not.toBe(env2);
+    expect(env4).not.toBe(env3);
+    // All are deeply frozen
+    for (const e of [env1, env2, env3, env4]) {
+      expect(isEnvFrozen(e)).toBe(true);
+    }
+    // Original emptyEnv is unchanged
+    expect(env0.frames).toHaveLength(1);
+    expect(frameTypes(env0)).toEqual([FRAME_TYPE.FILE]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // TypeScript exhaustiveness helpers (compile-time verification)
 // ─────────────────────────────────────────────────────────────────────────────
 
