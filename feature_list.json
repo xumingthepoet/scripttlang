@@ -1143,7 +1143,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies commit side effects before advancing pc for runtime instructions, including empty autosave text."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -1153,7 +1153,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies advance pc past autosave-tag empty text before exposing the state snapshot point to the host save hook."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

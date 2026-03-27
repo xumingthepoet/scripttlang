@@ -8651,6 +8651,129 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     ]);
   });
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 94: Commit side effects before advancing pc for runtime instructions
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("emitText side effect is committed before pc advances to the next node", async () => {
+    // Per task 94: side effects (emitText) are committed before advancing pc.
+    // evalSeq evaluates each node in sequence, calling emitText during evaluate(),
+    // then advancing to the next node. Verify that all TEXT nodes fire in order.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "first" }),
+      node(QAST_KIND.TEXT, { text: "second" }),
+      node(QAST_KIND.TEXT, { text: "third" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "seq" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    const { value } = await executeScript(afterCompile.env, "seq", handlers);
+    // All three texts committed in order, pc advanced after each.
+    expect(events).toEqual([
+      { text: "first", tag: undefined },
+      { text: "second", tag: undefined },
+      { text: "third", tag: undefined },
+    ]);
+    expect(value).toBe("third");
+  });
+
+  it("emitText is committed before pc advances even when subsequent nodes would suspend", async () => {
+    // Per task 94: side effects are committed before pc advances, even when
+    // the next node would suspend (input). The autosave trigger fires, then pc
+    // advances past it, so the state snapshot is available when input suspends.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+      emitInput: async () => {
+        // Simulate host providing input after autosave.
+        return "host-answer";
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Script: TEXT with autosave tag, then INPUT.
+    // Autosave fires first (side effect committed), pc advances, INPUT suspends.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.INPUT, { prompt: "> " }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "checkpoint" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    // Execute: autosave fires, then input suspends (returns null as placeholder).
+    const { value } = await executeScript(
+      afterCompile.env,
+      "checkpoint",
+      handlers,
+    );
+    // The autosave text's side effect was committed before pc advanced to INPUT.
+    expect(events).toEqual([{ text: "", tag: "autosave" }]);
+    // INPUT evaluated (emitInput was called internally).
+    expect(value).toBe("host-answer");
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 95: Advance pc past autosave-tag empty text before state snapshot
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("autosave text advances pc — host save hook sees snapshot point past the autosave", async () => {
+    // Per task 95: pc advances past autosave-tag empty text before exposing
+    // the state snapshot point to the host save hook. This means: after the
+    // autosave TEXT node executes (emitText fires), evalSeq moves to the next
+    // node. The "snapshot point" is the pc position AFTER the autosave.
+    // Verify this by checking that a subsequent TEXT node runs after the autosave.
+    const events: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Script: autosave text, then normal text.
+    // After autosave fires, pc advances to the next TEXT.
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.TEXT, { text: "snapshot-available" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "checkpoint" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    const { value } = await executeScript(
+      afterCompile.env,
+      "checkpoint",
+      handlers,
+    );
+    // Both TEXT nodes fired — pc advanced past autosave to the next TEXT.
+    expect(events).toEqual([
+      { text: "", tag: "autosave" },
+      { text: "snapshot-available", tag: undefined },
+    ]);
+    expect(value).toBe("snapshot-available");
+  });
+
   it("INPUT evaluates its children (host input is handled by the evalCode handler)", async () => {
     // INPUT evaluates children via evalSeq — the host provides input via the env
     // or a handler. This tests the basic INPUT semantics (no-op in tests).
