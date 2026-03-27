@@ -37,6 +37,8 @@ export interface IrSpan {
   readonly line: number;
   readonly col: number;
   readonly offset: number;
+  /** Optional source file path for this instruction's origin location. */
+  readonly sourceFile?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -256,6 +258,8 @@ export interface IrLabel {
  * These artifacts are deterministic and reproducible for the same source input.
  */
 export interface PipelineArtifacts {
+  /** The source file path passed to compileSource (undefined if no path given). */
+  readonly sourceFile?: string;
   /** The parsed QAST from CST lowering (source span preserved). */
   readonly parsedAst: unknown; // QAst — imported lazily to avoid circular deps
   /** The expanded QAST after macro expansion (stubbed as a copy of parsedAst). */

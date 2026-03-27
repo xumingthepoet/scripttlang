@@ -427,7 +427,7 @@ function injectOriginDeep(
 ): QAst {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const result: any = { ...node };
-  result.meta = makeQMeta(node.meta.span, origin);
+  result.meta = makeQMeta(node.meta.span, undefined, origin);
   if (result.children) {
     result.children = result.children.map((c: QAst) =>
       injectOriginDeep(c, origin),
@@ -974,7 +974,7 @@ describe("normalize: code-surface normalization preserves other AST properties",
       if (node.kind === QAST_KIND.CODE) {
         return {
           ...node,
-          meta: makeQMeta(node.meta.span, macroOrigin),
+          meta: makeQMeta(node.meta.span, undefined, macroOrigin),
         } as QAst;
       }
       return {

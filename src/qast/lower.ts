@@ -87,6 +87,7 @@ function makeNode<K extends QAstKind>(
   attrs: Record<Symbol, AttrValue>,
   children: readonly QAst[],
   span: SourceSpan,
+  sourceFile?: string,
 ): QAst {
   return {
     id: nextId(),
@@ -96,7 +97,7 @@ function makeNode<K extends QAstKind>(
       Object.freeze(new Map(Object.entries(attrs) as [Symbol, AttrValue][])),
     ),
     children: Object.freeze([...children]),
-    meta: makeQMeta(span),
+    meta: makeQMeta(span, sourceFile),
   } as QAst;
 }
 
@@ -108,18 +109,21 @@ function makeNode<K extends QAstKind>(
  *  Unlike file-level lowering, body content does NOT wrap in a compile block —
  *  the compile-block semantics apply at statement-list granularity, not
  *  element-child granularity. */
-function lowerBody(children: readonly XmlChildNode[]): readonly QAst[] {
+function lowerBody(
+  children: readonly XmlChildNode[],
+  sourceFile?: string,
+): readonly QAst[] {
   const result: QAst[] = [];
   for (const child of children) {
     if (isText(child)) {
       // Whitespace-only text nodes arise from indentation between child elements
       // in multi-line XML. Skip them — they are not meaningful script content.
       if (/^\s*$/.test(child.data)) continue;
-      result.push(lowerTextNode(child));
+      result.push(lowerTextNode(child, sourceFile));
     } else if (isComment(child) || isPi(child)) {
       // Drop comments and PIs inside element bodies.
     } else if (isElement(child)) {
-      result.push(lowerElement(child));
+      result.push(lowerElement(child, sourceFile));
     } else {
       // Unexpected CST node type inside element body — treat as skip.
     }
@@ -128,8 +132,18 @@ function lowerBody(children: readonly XmlChildNode[]): readonly QAst[] {
 }
 
 /** Lower an XmlText node to a QText QAST node. */
-function lowerTextNode(text: { data: string; span: SourceSpan }): QAst {
-  return makeNode(QAST_KIND.TEXT, QAST_KIND.TEXT, {}, [], text.span);
+function lowerTextNode(
+  text: { data: string; span: SourceSpan },
+  sourceFile?: string,
+): QAst {
+  return makeNode(
+    QAST_KIND.TEXT,
+    QAST_KIND.TEXT,
+    {},
+    [],
+    text.span,
+    sourceFile,
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -206,7 +220,7 @@ function isRuntimeElement(el: XmlElement): boolean {
 }
 
 /** Lower an XmlElement to its QAST equivalent. */
-function lowerElement(el: XmlElement): QAst {
+function lowerElement(el: XmlElement, sourceFile?: string): QAst {
   const qkind = TAG_TO_QAST.get(el.tag);
   if (!qkind) {
     // Unknown element tag — emit an error node or throw
@@ -235,16 +249,16 @@ function lowerElement(el: XmlElement): QAst {
   switch (qkind) {
     case QAST_KIND.COMPILE_BLOCK: {
       // compile_block wraps its children as compile block items
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.MODULE:
     case QAST_KIND.SCRIPT:
     case QAST_KIND.FUNCTION:
     case QAST_KIND.MACRO: {
       // Declarative containers: body becomes compile block items
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.ATTR:
     case QAST_KIND.VAR:
@@ -254,37 +268,37 @@ function lowerElement(el: XmlElement): QAst {
     case QAST_KIND.REQUIRE:
     case QAST_KIND.USE: {
       // Leaf-level declarations: no children
-      return makeNode(qkind, qkind, attrs, [], span);
+      return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     case QAST_KIND.IF:
     case QAST_KIND.WHILE: {
       // Control flow: body becomes compile block items
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.FOR_EACH: {
       // for_each: body becomes compile block items
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.BREAK:
     case QAST_KIND.CONTINUE:
     case QAST_KIND.END: {
       // Leaf control flow: no children
-      return makeNode(qkind, qkind, attrs, [], span);
+      return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     case QAST_KIND.GOTO: {
-      return makeNode(qkind, qkind, attrs, [], span);
+      return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     case QAST_KIND.RETURN: {
-      return makeNode(qkind, qkind, attrs, [], span);
+      return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     case QAST_KIND.TEXT: {
       // Per goal.txt §14.3 and §19.6: text content may contain `${...}`
       // interpolation expressions.
       const bodyText = extractTextContent(el);
       if (bodyText === undefined || bodyText.length === 0) {
-        return makeNode(qkind, qkind, attrs, [], span);
+        return makeNode(qkind, qkind, attrs, [], span, sourceFile);
       }
       const segments = parseTextSegments(bodyText);
       // If there are no interpolations, store the literal text as an attr
@@ -295,11 +309,11 @@ function lowerElement(el: XmlElement): QAst {
         // Pure literal text — store as `text` attr, no children.
         const finalAttrs: Record<Symbol, AttrValue> = { ...attrs };
         finalAttrs["text" as Symbol] = bodyText;
-        return makeNode(qkind, qkind, finalAttrs, [], span);
+        return makeNode(qkind, qkind, finalAttrs, [], span, sourceFile);
       }
       // Has interpolations — build mixed QTEXT + QCODE children.
-      const children = lowerTextSegments(segments, span);
-      return makeNode(qkind, qkind, attrs, children, span);
+      const children = lowerTextSegments(segments, span, sourceFile);
+      return makeNode(qkind, qkind, attrs, children, span, sourceFile);
     }
     case QAST_KIND.INPUT: {
       // Per goal.txt §15: input body is a result transformation.
@@ -312,19 +326,19 @@ function lowerElement(el: XmlElement): QAst {
         finalAttrs["transform" as Symbol] = transformText;
       }
       // Children are NOT lowered to QAST — the transform is the code string.
-      return makeNode(qkind, qkind, finalAttrs, [], span);
+      return makeNode(qkind, qkind, finalAttrs, [], span, sourceFile);
     }
     case QAST_KIND.CALL: {
       // Call: arguments become children
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.GROUP: {
-      const items = lowerBody(el.children);
-      return makeNode(qkind, qkind, attrs, items, span);
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.CODE: {
-      return makeNode(qkind, qkind, attrs, [], span);
+      return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     default: {
       // Should not reach here; treat as error
@@ -410,12 +424,20 @@ function parseTextSegments(bodyText: string): readonly TextSegment[] {
 function lowerTextSegments(
   segments: readonly TextSegment[],
   defaultSpan: SourceSpan,
+  sourceFile?: string,
 ): readonly QAst[] {
   const children: QAst[] = [];
   for (const seg of segments) {
     if (seg._tag === "literal") {
       children.push(
-        makeNode(QAST_KIND.TEXT, QAST_KIND.TEXT, {}, [], defaultSpan),
+        makeNode(
+          QAST_KIND.TEXT,
+          QAST_KIND.TEXT,
+          {},
+          [],
+          defaultSpan,
+          sourceFile,
+        ),
       );
       // Annotate the literal text via a special attr on the TEXT node.
       // We use "text" attr to carry the literal string so the evaluator can
@@ -426,6 +448,7 @@ function lowerTextSegments(
         { text: seg.value } as Record<Symbol, AttrValue>,
         [],
         defaultSpan,
+        sourceFile,
       );
     } else {
       children.push(
@@ -435,6 +458,7 @@ function lowerTextSegments(
           { text: seg.value } as Record<Symbol, AttrValue>,
           [],
           defaultSpan,
+          sourceFile,
         ),
       );
     }
@@ -468,7 +492,7 @@ function extractTextContent(el: XmlElement): string | undefined {
  * Throws a CompileError if a runtime-only node (text, input, call, goto,
  * return, end) appears at file top level.
  */
-export function lowerFile(doc: XmlDocument): QFile {
+export function lowerFile(doc: XmlDocument, sourceFile?: string): QFile {
   resetIds();
 
   // Claim the first two IDs for file (0) and compile-block (1) before lowering.
@@ -505,7 +529,7 @@ export function lowerFile(doc: XmlDocument): QFile {
         );
       }
 
-      compileItems.push(lowerElement(node));
+      compileItems.push(lowerElement(node, sourceFile));
     }
   }
 
@@ -519,7 +543,7 @@ export function lowerFile(doc: XmlDocument): QFile {
     head: QAST_KIND.COMPILE_BLOCK,
     attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
     children: Object.freeze(compileItems) as readonly QAst[],
-    meta: makeQMeta(fileSpan),
+    meta: makeQMeta(fileSpan, sourceFile),
   };
 
   return {
@@ -528,7 +552,7 @@ export function lowerFile(doc: XmlDocument): QFile {
     head: QAST_KIND.FILE,
     attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
     children: Object.freeze([compileBlock]) as readonly [QCompileBlock],
-    meta: makeQMeta(fileSpan),
+    meta: makeQMeta(fileSpan, sourceFile),
   };
 }
 

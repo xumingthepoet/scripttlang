@@ -1085,3 +1085,95 @@ Key architectural decisions made during this session
 - Text interpolation handling in QAST lowering is a future feature; tests for
   interpolation normalization verify the correct structure is in place for when
   that feature is added, without blocking the current implementation
+
+═══════════════════════════════════════════════════════════════
+Session 18 (2026-03-27) — CodeChunk leaves: input transforms + text interpolation
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 17: Treat code bodies, when attributes, return code, input
+  transforms, and text interpolation expressions as CodeChunk leaves.
+- <input> body: extracted as `transform` attr (CodeChunk leaf), matching how
+  <code> bodies use `text` attr. Evaluator processes this via evalCode.
+- Text interpolation `${...}`: parsed into mixed QTEXT (literal) + QCODE
+  (expression) children in QAST lowering. Evaluator concatenates literal strings
+  with evaluated code results.
+- Fixed parseTextSegments bug: after finding closing `}` at end of string,
+  j++ made j == bodyText.length, triggering the j>=length guard and pushing
+  a spurious literal. Fixed with foundClosing flag.
+- normalize: handles input `transform` attr via normalizeCodeSurface (LT→<,
+  LTE→<=, AND→&&). Handles text interpolation CODE children via
+  normalizeTextChildren.
+- eval: TEXT nodes return their content as vString(); empty TEXT returns "".
+- Added 23 new tests covering input transforms and text interpolation.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (621 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 17 marked as passing in feature_list.json
+
+Completion status
+- 17/200 tasks passing
+
+Current worktree notes
+- Commit 61a3705: this session (Task 17: CodeChunk leaves implementation)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 18 (index 17): "Quote/unquote: <quote> subtree
+  becomes an Ast value; <unquote> inserts AST or escaped literal inside quote"
+
+Key architectural decisions made during this session
+- <input> children → `transform` attr (not QAST children). Rationale: input
+  body is a result transformation code string, not a compile block. Evaluator
+  calls evalCode on this string at runtime.
+- <text> interpolation: stored as mixed QTEXT (literal) + QCODE (expression) QAST
+  children. Rationale: QAST must represent both literal text segments and code
+  expressions that need evaluation.
+- Empty <text></text>: returns vString("") (not vNull()). Rationale: TEXT nodes
+  are value-producing; even empty text is a string value.
+- parseTextSegments: uses foundClosing flag instead of j>=length check after
+  j++ to correctly detect found closing brace at end of string.
+
+═══════════════════════════════════════════════════════════════
+Session 19 (2026-03-27) — Task 18: sourceFile metadata through pipeline
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 18: Carry file path and origin metadata from XML nodes
+  through every pipeline stage for downstream diagnostics and logs.
+- Added sourceFile?: string to QMeta interface in qast/types.ts
+- Updated makeQMeta to accept optional sourceFile parameter
+- Added sourceFile?: string to IrSpan interface in ir/types.ts
+- Updated lowerFile to accept and thread sourceFile through all QAST node creation
+- Updated IrEmitter to store sourceFile and include it in all IrSpan values
+- Updated spanOf to be an IrEmitter method that includes sourceFile
+- Updated lowerToIr to accept sourceFile and pass to IrEmitter
+- Updated normalize's makeNode to preserve sourceFile from input node meta
+- Updated compileSource to thread sourcePath as sourceFile and add it to all
+  PipelineArtifacts returns
+- Added sourceFile field to PipelineArtifacts interface
+- Added 11 new tests covering sourceFile on parsedAst, normalizedAst, and IR
+  instructions, including edge cases for absent sourceFile and nested nodes
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (632 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 18 marked as passing in feature_list.json
+
+Completion status
+- 18/200 tasks passing (tasks 1-18)
+
+Current worktree notes
+- Commit this session (Task 18: sourceFile through pipeline)
+- Next task to implement: Task 19 (index 18): "Preserve tag strings, empty text,
+  and pure-whitespace text without trimming or host-side interpretation"
+
+Key architectural decisions made during this session
+- sourceFile is threaded explicitly through the pipeline (lowerFile, lowerToIr)
+  even though QAST nodes already carry it in meta — this ensures sourceFile is
+  available on IR instructions where meta is not available
+- IrEmitter.spanOf uses this.sourceFile ?? node.meta.sourceFile — explicit param
+  takes precedence, falling back to meta.sourceFile from already-lowered nodes
+- PipelineArtifacts.sourceFile = sourcePath (the original caller-supplied path)
+- makeQMeta updated to accept (span, sourceFile?, origin?) signature; all callers
+  updated accordingly

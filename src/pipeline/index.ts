@@ -61,7 +61,6 @@ export function compileSource(
   sourcePath?: string,
 ): PipelineArtifacts {
   const diagnostics: PipelineDiagnostic[] = [];
-  void sourcePath; // Future: attach source path metadata to artifacts
 
   // ── Stage 1: Parse XML → CST ────────────────────────────────────────────
   let cst: ReturnType<typeof parseXml>;
@@ -70,16 +69,17 @@ export function compileSource(
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     // Cannot produce any artifacts without a valid CST.
-    return emptyArtifacts(diagnostics);
+    return emptyArtifacts(diagnostics, sourcePath);
   }
 
   // ── Stage 2: Lower CST → QAST (parsed AST) ─────────────────────────────
   let parsedAst: QAst;
   try {
-    parsedAst = lowerFile(cst);
+    parsedAst = lowerFile(cst, sourcePath);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
+      sourceFile: sourcePath,
       parsedAst: null,
       expandedAst: null,
       compileEnv: null,
@@ -112,6 +112,7 @@ export function compileSource(
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
+      sourceFile: sourcePath,
       parsedAst,
       expandedAst: null,
       compileEnv: null,
@@ -135,6 +136,7 @@ export function compileSource(
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
+      sourceFile: sourcePath,
       parsedAst,
       expandedAst,
       compileEnv,
@@ -147,10 +149,11 @@ export function compileSource(
   // ── Stage 7: Lower to Core IR ──────────────────────────────────────────
   let ir: ReturnType<typeof lowerToIr>;
   try {
-    ir = lowerToIr(normalizedAst);
+    ir = lowerToIr(normalizedAst, sourcePath);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
+      sourceFile: sourcePath,
       parsedAst,
       expandedAst,
       compileEnv,
@@ -161,6 +164,7 @@ export function compileSource(
   }
 
   return {
+    sourceFile: sourcePath,
     parsedAst,
     expandedAst,
     compileEnv,
@@ -175,8 +179,12 @@ export function compileSource(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Create an empty artifacts object for early-error cases. */
-function emptyArtifacts(diagnostics: PipelineDiagnostic[]): PipelineArtifacts {
+function emptyArtifacts(
+  diagnostics: PipelineDiagnostic[],
+  sourceFile?: string,
+): PipelineArtifacts {
   return {
+    sourceFile,
     parsedAst: null,
     expandedAst: null,
     compileEnv: null,

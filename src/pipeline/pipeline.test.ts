@@ -38,6 +38,7 @@ import { describe, expect, it } from "vitest";
 import { compileSource } from "./index.js";
 import { QAST_KIND } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
+import type { IrSpan } from "../ir/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Positive: all five artifacts are produced
@@ -982,5 +983,141 @@ describe("compileSource: rejects runtime-only nodes at file top level (Task 14)"
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 18: Carry file path and origin metadata from XML nodes through every
+// pipeline stage for downstream diagnostics and logs.
+//
+// Per goal.txt and the task description, sourceFile is threaded through:
+//   - compileSource(source, sourcePath) → sourcePath carried as sourceFile
+//   - lowerFile(cst, sourceFile) → set on every QAST node's meta.sourceFile
+//   - normalizeQast preserves meta.sourceFile from input nodes
+//   - lowerToIr(normalizedAst, sourceFile) → set on every IrSpan
+//   - PipelineArtifacts.sourceFile = the original sourcePath
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: sourceFile metadata carried through pipeline (Task 18)", () => {
+  it("PipelineArtifacts.sourceFile is undefined when no path given", () => {
+    const result = compileSource(`<module name="M"/>`);
+    expect(result.sourceFile).toBeUndefined();
+  });
+
+  it("PipelineArtifacts.sourceFile equals the provided sourcePath", () => {
+    const result = compileSource(
+      `<module name="M"/>`,
+      "/project/src/game.narr",
+    );
+    expect(result.sourceFile).toBe("/project/src/game.narr");
+  });
+
+  it("sourceFile preserved on file node in parsedAst", () => {
+    const result = compileSource(`<module name="M"/>`, "test/path/game.narr");
+    const parsed = result.parsedAst as QAst;
+    const fileMeta = (parsed as { meta: { sourceFile?: string } }).meta;
+    expect(fileMeta.sourceFile).toBe("test/path/game.narr");
+  });
+
+  it("sourceFile preserved on module node in parsedAst", () => {
+    const result = compileSource(`<module name="M"/>`, "/src/main.narr");
+    const parsed = result.parsedAst as QAst;
+    const compileBlock = parsed.children[0] as QAst;
+    const moduleNode = compileBlock.children[0] as QAst;
+    expect(moduleNode.kind).toBe("module");
+    const moduleMeta = (moduleNode as { meta: { sourceFile?: string } }).meta;
+    expect(moduleMeta.sourceFile).toBe("/src/main.narr");
+  });
+
+  it("sourceFile preserved through normalize to normalizedAst", () => {
+    const result = compileSource(
+      `<module name="Game"><script name="start"><text>hello</text></script></module>`,
+      "/data/story.narr",
+    );
+    const norm = result.normalizedAst as QAst;
+    const moduleNode = norm.children[0] as QAst;
+    const moduleMeta = (moduleNode as { meta: { sourceFile?: string } }).meta;
+    expect(moduleMeta.sourceFile).toBe("/data/story.narr");
+  });
+
+  it("sourceFile appears on IrSpan of IrText instruction", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><text>Hello world</text></script></module>`,
+      "/src/scene.narr",
+    );
+    const textInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "text",
+    ) as { span: IrSpan } | undefined;
+    expect(textInstr?.span?.sourceFile).toBe("/src/scene.narr");
+  });
+
+  it("sourceFile appears on IrSpan of IrInput instruction", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><input bind="name" prompt="Your name?"/></script></module>`,
+      "/input/form.narr",
+    );
+    const inputInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "input",
+    ) as { span: IrSpan } | undefined;
+    expect(inputInstr?.span?.sourceFile).toBe("/input/form.narr");
+  });
+
+  it("sourceFile appears on IrSpan of IrEnd instruction", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><end/></script></module>`,
+      "/end/case.narr",
+    );
+    const endInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "end",
+    ) as { span: IrSpan } | undefined;
+    expect(endInstr?.span?.sourceFile).toBe("/end/case.narr");
+  });
+
+  it("sourceFile is absent on IrSpan when no sourcePath given", () => {
+    const result = compileSource(
+      `<module name="M"><script name="main"><text>hi</text></script></module>`,
+    );
+    const textInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "text",
+    ) as { span: IrSpan } | undefined;
+    expect(textInstr?.span?.sourceFile).toBeUndefined();
+  });
+
+  it("sourceFile appears in error diagnostics when path is provided", () => {
+    const result = compileSource(`<text>bare text</text>`, "/error/file.narr");
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    // sourceFile is available on the artifacts for diagnostics to use
+    expect(result.sourceFile).toBe("/error/file.narr");
+  });
+
+  it("sourceFile preserved on deeply nested module nodes", () => {
+    const result = compileSource(
+      `<module name="Outer">
+        <module name="Inner">
+          <script name="deep"><text>nested</text></script>
+        </module>
+      </module>`,
+      "/deep/path.narr",
+    );
+    const parsed = result.parsedAst as QAst;
+    // Walk to find the inner module
+    function findDeepestModule(node: QAst): QAst | null {
+      if (
+        node.kind === "module" &&
+        (node.attrs.get("name") as string) === "Inner"
+      ) {
+        return node;
+      }
+      for (const child of node.children) {
+        const found = findDeepestModule(child as QAst);
+        if (found) return found;
+      }
+      return null;
+    }
+    const innerModule = findDeepestModule(parsed);
+    expect(innerModule).not.toBeNull();
+    const moduleMeta = (innerModule as { meta: { sourceFile?: string } }).meta;
+    expect(moduleMeta.sourceFile).toBe("/deep/path.narr");
   });
 });

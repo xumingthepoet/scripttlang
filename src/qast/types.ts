@@ -88,6 +88,12 @@ export interface QMeta {
   /** Source location of this node (line, col, offset range). */
   readonly span: SourceSpan;
   /**
+   * Optional source file path this node originated from.
+   * Carried from compileSource's sourcePath through CST→QAST→normalize→IR
+   * so that diagnostics and logs can report the originating file.
+   */
+  readonly sourceFile?: string;
+  /**
    * Optional origin metadata: how this node came to exist.
    * When absent, the node is a direct source node (equivalent to { _tag: "source" }).
    *
@@ -98,11 +104,20 @@ export interface QMeta {
 }
 
 /**
- * Construct a QMeta with span and optional origin.
+ * Construct a QMeta with span, optional sourceFile, and optional origin.
  * Prefer this helper over writing { span: ... } inline so that all meta
  * objects follow the same shape.
  */
-export function makeQMeta(span: SourceSpan, origin?: ExpansionOrigin): QMeta {
+export function makeQMeta(
+  span: SourceSpan,
+  sourceFile?: string,
+  origin?: ExpansionOrigin,
+): QMeta {
+  if (sourceFile) {
+    return origin
+      ? Object.freeze({ span, sourceFile, origin })
+      : Object.freeze({ span, sourceFile });
+  }
   return origin ? Object.freeze({ span, origin }) : Object.freeze({ span });
 }
 

@@ -51,13 +51,17 @@ import {
 /**
  * Lower a normalized QAST tree to a list of ScriptUnit IR objects.
  *
- * @param root  A normalized QAST tree (from normalizeQast).
+ * @param root        A normalized QAST tree (from normalizeQast).
+ * @param sourceFile  Optional source file path to attach to all IR instructions.
  * @returns A list of ScriptUnit objects, one per <script> in the tree.
  */
-export function lowerToIr(root: QAst): readonly ScriptUnit[] {
+export function lowerToIr(
+  root: QAst,
+  sourceFile?: string,
+): readonly ScriptUnit[] {
   const scripts: QAst[] = [];
   collectScripts(root, scripts);
-  return scripts.map((s) => lowerScript(s));
+  return scripts.map((s) => lowerScript(s, sourceFile));
 }
 
 /** Recursively collect all script nodes from the QAST tree. */
@@ -72,9 +76,9 @@ function collectScripts(node: QAst, out: QAst[]): void {
 }
 
 /** Lower a single QScript to a ScriptUnit. */
-function lowerScript(script: QAst): ScriptUnit {
+function lowerScript(script: QAst, sourceFile?: string): ScriptUnit {
   const name = (script.attrs.get("name") as string | undefined) ?? "";
-  const emitter = new IrEmitter();
+  const emitter = new IrEmitter(sourceFile);
   lowerBody(script.children, emitter);
   return {
     name,
@@ -89,10 +93,15 @@ function lowerScript(script: QAst): ScriptUnit {
 
 /** Accumulates IR instructions and manages label resolution. */
 class IrEmitter {
+  readonly sourceFile?: string;
   instructions: IrInstruction[] = [];
   nextId: IrId = 0;
   /** Stack of exit labels for active loops (innermost = top). */
   loopStack: { exitLabel: IrId }[] = [];
+
+  constructor(sourceFile?: string) {
+    this.sourceFile = sourceFile;
+  }
 
   emit(instr: IrInstruction): void {
     this.instructions.push(instr);
@@ -119,6 +128,20 @@ class IrEmitter {
   getExitLabel(): IrId {
     if (this.loopStack.length === 0) return this.nextId;
     return this.loopStack[this.loopStack.length - 1].exitLabel;
+  }
+
+  /** Extract an IrSpan from a QAST node's meta, including sourceFile. */
+  spanOf(node: QAst): IrSpan {
+    const start = node.meta.span.start;
+    return {
+      line: start.line,
+      col: start.col,
+      offset:
+        "offsets" in node.meta.span && node.meta.span.offsets
+          ? node.meta.span.offsets.start
+          : 0,
+      sourceFile: this.sourceFile ?? node.meta.sourceFile,
+    };
   }
 }
 
@@ -232,7 +255,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
         }
       }
       emitter.emit(
-        makeText(emitter.nextId, spanOf(node), "", interpolations, tag),
+        makeText(emitter.nextId, emitter.spanOf(node), "", interpolations, tag),
       );
       break;
     }
@@ -244,7 +267,13 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
       // Input body (compile block items); result transformation is future work.
       const transform: string | null = null;
       emitter.emit(
-        makeInput(emitter.nextId, spanOf(node), bind, prompt, transform),
+        makeInput(
+          emitter.nextId,
+          emitter.spanOf(node),
+          bind,
+          prompt,
+          transform,
+        ),
       );
       break;
     }
@@ -252,34 +281,34 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── Call ──────────────────────────────────────────────────────────────
     case QAST_KIND.CALL: {
       const script = (node.attrs.get("script") as string | undefined) ?? "";
-      emitter.emit(makeCall(emitter.nextId, spanOf(node), script));
+      emitter.emit(makeCall(emitter.nextId, emitter.spanOf(node), script));
       break;
     }
 
     // ── Goto ─────────────────────────────────────────────────────────────
     case QAST_KIND.GOTO: {
       const script = (node.attrs.get("script") as string | undefined) ?? "";
-      emitter.emit(makeGoto(emitter.nextId, spanOf(node), script));
+      emitter.emit(makeGoto(emitter.nextId, emitter.spanOf(node), script));
       break;
     }
 
     // ── Return ────────────────────────────────────────────────────────────
     case QAST_KIND.RETURN: {
       const code = (node.attrs.get("code") as string | undefined) ?? null;
-      emitter.emit(makeReturn(emitter.nextId, spanOf(node), code));
+      emitter.emit(makeReturn(emitter.nextId, emitter.spanOf(node), code));
       break;
     }
 
     // ── End ───────────────────────────────────────────────────────────────
     case QAST_KIND.END: {
-      emitter.emit(makeEnd(emitter.nextId, spanOf(node)));
+      emitter.emit(makeEnd(emitter.nextId, emitter.spanOf(node)));
       break;
     }
 
     // ── Temp ──────────────────────────────────────────────────────────────
     case QAST_KIND.TEMP: {
       const name = (node.attrs.get("name") as string | undefined) ?? "";
-      emitter.emit(makeTemp(emitter.nextId, spanOf(node), name));
+      emitter.emit(makeTemp(emitter.nextId, emitter.spanOf(node), name));
       lowerBody(node.children, emitter);
       break;
     }
@@ -287,14 +316,14 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── Code ─────────────────────────────────────────────────────────────
     case QAST_KIND.CODE: {
       const code = (node.attrs.get("text") as string | undefined) ?? "";
-      emitter.emit(makeCode(emitter.nextId, spanOf(node), code));
+      emitter.emit(makeCode(emitter.nextId, emitter.spanOf(node), code));
       break;
     }
 
     // ── If ───────────────────────────────────────────────────────────────
     case QAST_KIND.IF: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
-      const nodeSpan = spanOf(node);
+      const nodeSpan = emitter.spanOf(node);
       const exitLabelId = emitter.emitLabel(nodeSpan);
       emitter.emit(makeIf(emitter.nextId, nodeSpan, when, exitLabelId));
       lowerBody(node.children, emitter);
@@ -305,7 +334,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── While ─────────────────────────────────────────────────────────────
     case QAST_KIND.WHILE: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
-      const nodeSpan = spanOf(node);
+      const nodeSpan = emitter.spanOf(node);
       const continueLabelId = emitter.nextId;
       emitter.emitLabel(nodeSpan); // continue label
       const exitLabelId = emitter.emitLabel(nodeSpan); // exit label
@@ -324,7 +353,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.FOR_EACH: {
       const as = (node.attrs.get("as") as string | undefined) ?? "";
       const from = (node.attrs.get("from") as string | undefined) ?? "[]";
-      const nodeSpan = spanOf(node);
+      const nodeSpan = emitter.spanOf(node);
       const exitLabelId = emitter.emitLabel(nodeSpan);
       emitter.emit(
         makeForEach(emitter.nextId, nodeSpan, as, from, exitLabelId),
@@ -340,7 +369,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.BREAK: {
       const label = (node.attrs.get("label") as string | undefined) ?? null;
       void label; // Future: named loop lookup
-      emitter.emit(makeBreak(emitter.nextId, spanOf(node), label));
+      emitter.emit(makeBreak(emitter.nextId, emitter.spanOf(node), label));
       break;
     }
 
@@ -348,7 +377,7 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.CONTINUE: {
       const label = (node.attrs.get("label") as string | undefined) ?? null;
       void label;
-      emitter.emit(makeContinue(emitter.nextId, spanOf(node), label));
+      emitter.emit(makeContinue(emitter.nextId, emitter.spanOf(node), label));
       break;
     }
 
@@ -376,16 +405,3 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** Extract an IrSpan from a QAST node's meta. */
-function spanOf(node: QAst): IrSpan {
-  const start = node.meta.span.start;
-  return {
-    line: start.line,
-    col: start.col,
-    offset:
-      "offsets" in node.meta.span && node.meta.span.offsets
-        ? node.meta.span.offsets.start
-        : 0,
-  };
-}

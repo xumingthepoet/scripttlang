@@ -478,7 +478,7 @@ function makeNode<K extends QAstKind>(
     head,
     attrs: freezeAttrs(attrs),
     children: Object.freeze([...children]),
-    meta: makeQMeta(meta.span, meta.origin),
+    meta: makeQMeta(meta.span, meta.sourceFile, meta.origin),
   } as QAst;
 }
 
