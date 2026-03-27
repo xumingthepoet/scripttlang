@@ -284,8 +284,9 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.INPUT: {
       const bind = (node.attrs.get("bind") as string | undefined) ?? "";
       const prompt = (node.attrs.get("prompt") as string | undefined) ?? "";
-      // Input body (compile block items); result transformation is future work.
-      const transform: string | null = null;
+      // transform attr: body content stored as CodeChunk string during QAST lowering
+      const transform =
+        (node.attrs.get("transform" as symbol) as string | undefined) ?? null;
       emitter.emit(
         makeInput(
           emitter.nextId,

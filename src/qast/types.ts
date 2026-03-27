@@ -418,6 +418,7 @@ export interface QInput extends QAstBase {
   readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
     get(k: "bind"): string | undefined;
     get(k: "prompt"): string | undefined;
+    get(k: "transform"): string | undefined;
   };
   readonly children: readonly QCompileBlock[]; // body: result transformation
 }

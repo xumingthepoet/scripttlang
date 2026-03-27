@@ -260,6 +260,40 @@ describe("lowerToIr: instruction structure", () => {
     expect(inputInstr?.prompt).toBe("Name?");
   });
 
+  it("IrInput with body: transform attr is wired through to IrInput.transform", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n.to_int()</input></script></module>`,
+    );
+    const inputInstr = u.instructions.find((i) => i.kind === "input") as
+      | { bind: string; prompt: string; transform: string | null }
+      | undefined;
+    expect(inputInstr).toBeDefined();
+    expect(inputInstr?.transform).toBe("n.to_int()");
+  });
+
+  it("IrInput with no body: transform is null", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">"/></script></module>`,
+    );
+    const inputInstr = u.instructions.find((i) => i.kind === "input") as
+      | { transform: string | null }
+      | undefined;
+    expect(inputInstr).toBeDefined();
+    expect(inputInstr?.transform).toBeNull();
+  });
+
+  it("IrInput with transform attr: normalized body flows to IrInput.transform", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n LT 10</input></script></module>`,
+    );
+    const inputInstr = u.instructions.find((i) => i.kind === "input") as
+      | { transform: string | null }
+      | undefined;
+    expect(inputInstr).toBeDefined();
+    // LT is normalized to < during the normalize pass
+    expect(inputInstr?.transform).toBe("n < 10");
+  });
+
   it("IrCall has script attribute", () => {
     const u = getScript(
       `<module name="M"><script name="s1"><call script="@M.s2"/></script></module>`,

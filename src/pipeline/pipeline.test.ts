@@ -500,6 +500,61 @@ describe("compileSource: IR artifact contains scripts", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Task 35: Parse input bind, prompt, as, and body into a canonical input node
+// representation.
+//
+// The canonical form is:
+//   - QAST QInput with attrs: bind (string), prompt (string), transform (string)
+//   - transform attr: body text stored as CodeChunk string during QAST lowering
+//   - IrInput with fields: bind, prompt, transform (null if no body)
+// ─────────────────────────────────────────────────────────────────────────────
+describe("compileSource: input canonical form (Task 35)", () => {
+  it("input with body: IrInput.transform is the body code string", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n.to_int()</input></script></module>`,
+    );
+    const inputInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "input",
+    ) as { transform: string | null } | undefined;
+    expect(inputInstr).toBeDefined();
+    expect(inputInstr?.transform).toBe("n.to_int()");
+  });
+
+  it("input without body: IrInput.transform is null", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s1"><input bind="n" prompt="?"/></script></module>`,
+    );
+    const inputInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "input",
+    ) as { transform: string | null } | undefined;
+    expect(inputInstr).toBeDefined();
+    expect(inputInstr?.transform).toBeNull();
+  });
+
+  it("input with body: bind and prompt attrs preserved in IrInput", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s1"><input bind="score" prompt="Score:">score.trim().to_int()</input></script></module>`,
+    );
+    const inputInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "input",
+    ) as { bind: string; prompt: string; transform: string | null } | undefined;
+    expect(inputInstr?.bind).toBe("score");
+    expect(inputInstr?.prompt).toBe("Score:");
+    expect(inputInstr?.transform).toBe("score.trim().to_int()");
+  });
+
+  it("input with body: surface normalization applied before IrInput.transform", () => {
+    const result = compileSource(
+      `<module name="M"><script name="s1"><input bind="n" prompt=">">n LTE 100</input></script></module>`,
+    );
+    const inputInstr = result.ir[0]?.instructions.find(
+      (i) => i.kind === "input",
+    ) as { transform: string | null } | undefined;
+    expect(inputInstr?.transform).toBe("n <= 100");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Positive: diagnostics
 // ─────────────────────────────────────────────────────────────────────────────
 
