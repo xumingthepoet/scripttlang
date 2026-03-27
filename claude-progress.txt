@@ -3873,3 +3873,35 @@ Files changed:
 - src/eval/index.ts: isCall handler now executes script body + returns last value
 - src/eval/index.test.ts: +363 lines (12 new tests + 2 updated)
 - feature_list.json: Task 83 marked as true, Task 75 marked as false
+
+Session (2026-03-28, continued 13)
+================================================
+
+Fixed Task 84 bug: makeCallableAwareHandlers was calling evalSeq with the outer
+no-op ctx (ctx.handlers = no-op), so CODE nodes in callable bodies were evaluated
+with no-op evalCode → returned null instead of the actual value.
+
+Root cause: makeCallableAwareHandlers captured evalSeq from module scope. When
+it called evalSeq(bodyChildren, callCtx) where callCtx = { ...ctx, env: callEnv },
+the ctx.handlers was still the outer no-op handler. CODE nodes in the callable
+body then used no-op evalCode → null.
+
+Fix: Inside evalCodeFn, build a callableAware EvalHandlers (evalCode = evalCodeFn)
+and pass it to evalSeq via callCtx. This ensures nested CODE nodes in callable
+bodies use baseEvalCode (or recursive callable lookup).
+
+Also fixed test bug: "evalCode propagates return signal value from callable body"
+had baseEvalCode = (_code) => vNull(), but the callable body RETURN code="99"
+evaluates "99" via baseEvalCode. Fixed baseEvalCode to return vInt(99) for "99".
+
+Completion status: 86/203 tasks passing (tasks 83, 84, 85 completed)
+
+Files changed:
+- src/eval/index.ts: makeCallableAwareHandlers now passes callableAware handlers
+  to evalSeq when evaluating callable bodies
+- src/eval/index.test.ts: Fixed baseEvalCode in return signal propagation test
+- feature_list.json: Tasks 83, 84, 85 marked as true
+
+Verification:
+- npm run check: 1632 tests, 0 lint errors, 0 format errors
+- npm run build: clean
