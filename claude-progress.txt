@@ -2280,3 +2280,63 @@ Key architectural decisions
 - SourceSpan serialization uses flat field layout for simplicity and stability,
   mapping nested { offsets: {start,end}, start: {line,col}, end: {line,col} }
   to flat { offset, endOffset, line, col, endLine, endCol }.
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 41 (2026-03-27) — Task 40: typed-view helpers over normalized core nodes
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 40 (index 40): "Expose typed-view helpers over normalized
+  core nodes without replacing QAST as the canonical representation."
+- Built src/normalize/view.ts: Classification and typed attribute getter helpers.
+  Design decisions:
+  * All helpers are total (return undefined for wrong node kinds, never throw)
+  * Helpers are thin typed wrappers over QAst type guards — QAST stays canonical
+  * getSpan() provides uniform { line, col, offset, endOffset, sourceFile? } access
+  * getOriginTag() returns "source"|"macro"|"compiler"|undefined for diagnostics
+  * No new types created — only plain JS objects returned
+  * Key fix: added isEnd to imports (was accidentally removed as "unused")
+- Built src/normalize/view.test.ts: 71 tests covering:
+  * Classification helpers (isNormalizedCoreNode, isBlockContainer,
+    isCompileBlockKind, isRuntimeBlock)
+  * 15 typed attribute getters (total — undefined for wrong kinds)
+  * getSpan() and getOriginTag() metadata helpers
+  * Integration tests: extraction from real normalized pipeline output
+
+Changes made:
+- src/normalize/view.ts: new file (typed-view helpers)
+- src/normalize/view.test.ts: new file (71 tests)
+- feature_list.json: task 40 marked as passing
+
+Bugs fixed during implementation:
+- isEnd missing from imports: accidentally removed as "unused" during cleanup.
+- getOriginTag tests failed: makeMeta() helper didn't accept origin parameter.
+  Fixed by adding optional origin param to makeMeta in test helper.
+- Prettier formatting: view.test.ts required extra prettier --write pass.
+- Integration test indices wrong: module.children are [function, script] at
+  indices [0, 1] (not [1, 2] as initially coded).
+- Integration test attr count: attr mode="persist" IS kept in module.children
+  AND accumulated into __meta. Fixed test to expect [attr, script] (2 children).
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1089 tests, 0 lint errors, 0 format errors)
+- Task 40 marked as passing in feature_list.json
+
+Completion status
+- 41/200 tasks passing (task 40 now passing)
+
+Current worktree notes
+- Commit 48b9e84: Implement Task 40: typed-view helpers over normalized core nodes
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 41 (index 41) — see feature_list.json
+
+Key architectural decisions
+- Helpers are thin wrappers over existing QAst type guards, not new abstractions.
+  QAST remains the single canonical representation per goal.txt §6.1.
+- All getters are total (return undefined on wrong kind) for ergonomic use in
+  map/filter chains without requiring type narrowing guards at each call site.
+- Classification helpers (isNormalizedCoreNode, isBlockContainer, etc.) provide
+  a vocabulary for talking about node categories without creating new types.
+- getSpan() unifies access to span metadata across all node kinds with a
+  consistent { line, col, offset, endOffset, sourceFile? } shape.
