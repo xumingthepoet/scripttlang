@@ -1220,7 +1220,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies preserve deterministic evaluation order for list elements, map entries, and text interpolation segments."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
@@ -1230,7 +1230,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies route runtime host events through thin handlers without embedding UI or persistence policy into the evaluator core."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

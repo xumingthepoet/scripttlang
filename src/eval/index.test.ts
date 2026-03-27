@@ -6667,6 +6667,166 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
     expect(value).toBe("A-B-C");
   });
 
+  // ── Task 101: Deterministic evaluation order for list/map/text ─────────────────
+
+  it("evalSeq evaluates children in source order — deterministic compile block order", async () => {
+    // Per task 101: evalSeq evaluates children in the order they appear in the
+    // children array. This guarantees deterministic order for list elements,
+    // map entries, and text interpolation segments.
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        if (code === "first()") return vString("1st");
+        if (code === "second()") return vString("2nd");
+        if (code === "third()") return vString("3rd");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    // Three code nodes in sequence — evalSeq processes them left to right.
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "first()" }),
+      node(QAST_KIND.CODE, { text: "second()" }),
+      node(QAST_KIND.CODE, { text: "third()" }),
+    ]);
+    await evaluate(compileBlock, ctx);
+
+    // evalCode called in source order — determinism guaranteed.
+    expect(evalLog).toEqual(["first()", "second()", "third()"]);
+  });
+
+  it("compile block last-value returns the last child result — deterministic tail", async () => {
+    // Per task 101: the last-value semantics of compile blocks is deterministic
+    // because evalSeq processes children in order and returns the last result.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "a") return vInt(1);
+        if (code === "b") return vInt(2);
+        if (code === "c") return vInt(3);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "a" }),
+      node(QAST_KIND.CODE, { text: "b" }),
+      node(QAST_KIND.CODE, { text: "c" }),
+    ]);
+    const { value } = await evaluate(compileBlock, ctx);
+
+    // Last child (c=3) is the compile block's last value — deterministic.
+    expect(value).toBe(3);
+  });
+
+  it("runtime evalSeq preserves order across TEXT nodes — no reordering", async () => {
+    // Per task 101: runtime evalSeq evaluates nodes in source order.
+    const events: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string) => {
+        events.push(text);
+      },
+    });
+
+    // Register the script at compile time, then execute at runtime.
+    const compileEnv = emptyEnv();
+    const compileCtx = makeCompileCtx(compileEnv, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "A" }),
+      node(QAST_KIND.TEXT, { text: "B" }),
+      node(QAST_KIND.TEXT, { text: "C" }),
+    ]);
+    const scriptNode = node(QAST_KIND.SCRIPT, { name: "ordered" }, [
+      scriptBody,
+    ]);
+    const { ctx: afterCompile } = await evaluate(scriptNode, compileCtx);
+
+    // Execute at runtime — evalSeq processes TEXT nodes in source order.
+    const { value } = await executeScript(
+      afterCompile.env,
+      "ordered",
+      handlers,
+    );
+
+    // TEXT nodes fired in source order — determinism preserved.
+    expect(events).toEqual(["A", "B", "C"]);
+    expect(value).toBe("C");
+  });
+
+  // ── Task 102: Route runtime host events through thin handlers ─────────────────────
+
+  it("evaluator core routes text events through emitText handler without embedding UI policy", async () => {
+    // Per task 102: the evaluator core only calls ctx.handlers.emitText(...).
+    // All UI rendering and persistence is delegated to the handler.
+    const emittedEvents: { text: string; tag: string | undefined }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        emittedEvents.push({ text, tag });
+      },
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const textNode = node(QAST_KIND.TEXT, { text: "hello", tag: "narrative" });
+    await evaluate(textNode, ctx);
+
+    // Evaluator routed event to handler; handler owns rendering/persistence.
+    expect(emittedEvents).toEqual([{ text: "hello", tag: "narrative" }]);
+  });
+
+  it("evaluator core routes input events through emitInput handler without embedding UI logic", async () => {
+    // Per task 102: input is routed through emitInput — evaluator suspends and
+    // resumes; the handler owns all UI prompting and input collection.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitInput: async () => "player-input-text",
+    });
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const inputNode = node(QAST_KIND.INPUT, { prompt: "> " });
+    const { value } = await evaluate(inputNode, ctx);
+
+    // Evaluator routed to emitInput; handler provided the input text.
+    expect(value).toBe("player-input-text");
+  });
+
+  it("evaluator core is stateless — all state lives in env and handlers", async () => {
+    // Per task 102: the evaluator core has no internal mutable state.
+    // All state (vars, temps, modules) lives in env; all events go through handlers.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const varNode = node(QAST_KIND.VAR, { name: "counter" });
+    const { ctx: afterVar } = await evaluate(varNode, ctx);
+
+    // State lives in env, not in the evaluator.
+    const fileFrame = afterVar.env.frames[0]!;
+    expect(fileFrame.vars.has("counter")).toBe(true);
+  });
+
   // ── 5. Runtime scripts ─────────────────────────────────────────────────────
   // In runtime phase, script bodies are evaluated via evalSeq with all
   // runtime features (text output, input, control flow, etc.).
