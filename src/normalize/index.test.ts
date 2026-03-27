@@ -257,31 +257,416 @@ describe("normalize: attr mode handling", () => {
     expect(countNodes(result, "attr")).toBe(0);
   });
 
-  it("attr without mode (default) is removed", () => {
-    // Default-mode attr (no mode attribute) — treated as persist
+  it("attr without mode (default) is kept as a node (treated as persist)", () => {
+    // Default-mode attr (no mode attribute) — treated as persist.
     const result = parseNormalize(
       `<module name="M"><attr name="title" value="Hello"/></module>`,
     );
-    expect(countNodes(result, "attr")).toBe(0);
+    // The attr node is kept in the tree (treated as persist).
+    expect(countNodes(result, "attr")).toBe(1);
   });
 
-  it("attr mode=persist: node removed but metadata preserved", () => {
+  it("attr mode=persist: node kept in tree AND collected in module __meta", () => {
     const result = parseNormalize(
       `<module name="M"><attr name="version" mode="persist" value="1.0"/></module>`,
     );
-    // The attr node itself is removed (no attr children in the module)
-    expect(countNodes(result, "attr")).toBe(0);
-    // But the module's __meta should contain it
+    // The attr node itself is kept in the module's children.
+    expect(countNodes(result, "attr")).toBe(1);
+    // The module's __meta should contain the persist attr data.
     const moduleNode = (result as { children: QAst[] }).children.find(
       (c) => c.kind === "module",
     );
     expect(moduleNode).toBeDefined();
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "version", value: "1.0" });
   });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Positive: file structure is preserved
+// Task 37: Represent attr modes inline, persist, and compile distinctly in
+// AST and normalization logic.
+//
+// Per goal.txt §11.4 and §24:
+//   - mode="inline":  compile-time inline — disappears from normalized AST
+//   - mode="compile": compile-time cache/state — disappears from normalized AST
+//   - mode="persist": kept as module metadata in __meta
+//   - no mode (default): treated as persist
+//
+// The QAST lowering preserves the mode attribute on attr nodes as a string.
+// The normalize pass distinguishes each mode:
+//   - inline/compile → SKIP (removed from tree)
+//   - persist/no-mode → kept as QAttr node in tree; collected into parent __meta
+//
+// collectPersistAttrs is recursive:
+//   - Traverses nested modules and compile_blocks
+//   - Does NOT recurse into scripts (attrs inside scripts are invalid per §9.3)
+//   - Collects all persist/no-mode attrs at file/module level at any nesting depth
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: distinct attr modes in AST and normalization", () => {
+  // ── mode="inline" ─────────────────────────────────────────────────────────
+
+  it("mode=inline attr is removed from normalized tree", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="inlined" mode="inline" value="42"/></module>`,
+    );
+    // inline attrs are SKIPped during normalization — not in the tree.
+    expect(countNodes(result, "attr")).toBe(0);
+  });
+
+  it("mode=inline attr does NOT appear in parent module __meta", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="inlined" mode="inline" value="42"/></module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[] | undefined;
+    // No __meta entry for inline attr.
+    expect(__meta).toBeUndefined();
+  });
+
+  // ── mode="compile" ────────────────────────────────────────────────────────
+
+  it("mode=compile attr is removed from normalized tree", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="cached" mode="compile" value="true"/></module>`,
+    );
+    // compile attrs are SKIPped during normalization — not in the tree.
+    expect(countNodes(result, "attr")).toBe(0);
+  });
+
+  it("mode=compile attr does NOT appear in parent module __meta", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="cached" mode="compile" value="true"/></module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[] | undefined;
+    expect(__meta).toBeUndefined();
+  });
+
+  // ── mode="persist" ────────────────────────────────────────────────────────
+
+  it("mode=persist attr is kept as a QAttr node in the normalized tree", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="title" mode="persist" value="My Game"/></module>`,
+    );
+    // The QAttr node is kept (not SKIPped).
+    expect(countNodes(result, "attr")).toBe(1);
+    // The attr node is a direct child of the module.
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const attrChildren = (moduleNode as { children: QAst[] }).children.filter(
+      (c) => c.kind === "attr",
+    );
+    expect(attrChildren.length).toBe(1);
+    expect(
+      (attrChildren[0] as { attrs: { get: (k: string) => unknown } }).attrs.get(
+        "name",
+      ),
+    ).toBe("title");
+    expect(
+      (attrChildren[0] as { attrs: { get: (k: string) => unknown } }).attrs.get(
+        "value",
+      ),
+    ).toBe("My Game");
+    expect(
+      (attrChildren[0] as { attrs: { get: (k: string) => unknown } }).attrs.get(
+        "mode",
+      ),
+    ).toBe("persist");
+  });
+
+  it("mode=persist attr is collected in parent module __meta as {name, value}", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="version" mode="persist" value="2.0"/></module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "version", value: "2.0" });
+  });
+
+  it("multiple mode=persist attrs are all collected in __meta", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <attr name="title" mode="persist" value="Game"/>
+        <attr name="author" mode="persist" value="Alice"/>
+        <attr name="version" mode="persist" value="1.0"/>
+      </module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(3);
+    const names = __meta.map((e) => e.name).sort();
+    expect(names).toEqual(["author", "title", "version"]);
+  });
+
+  it("mode=persist attr with different value types are preserved correctly", () => {
+    // Note: XML attr values are always strings. The value="42" here is stored
+    // as the string "42" in QAST attrs (not a numeric 42).
+    const result = parseNormalize(
+      `<module name="M">
+        <attr name="num" mode="persist" value="42"/>
+        <attr name="flag" mode="persist" value="true"/>
+        <attr name="desc" mode="persist" value="A narrative game"/>
+      </module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    const byName = Object.fromEntries(__meta.map((e) => [e.name, e.value]));
+    // XML attr values are always strings; QAST AttrValue = string | number | ...
+    // In this test all values are written as strings in XML.
+    expect(byName["num"]).toBe("42");
+    expect(byName["flag"]).toBe("true");
+    expect(byName["desc"]).toBe("A narrative game");
+  });
+
+  // ── no-mode (default = persist) ──────────────────────────────────────────
+
+  it("attr with no mode is kept as a node (default = persist)", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="default_attr" value="default_val"/></module>`,
+    );
+    // Default (no mode) is treated as persist — node is kept.
+    expect(countNodes(result, "attr")).toBe(1);
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    // The attr is in the module's children.
+    const attrChildren = (moduleNode as { children: QAst[] }).children.filter(
+      (c) => c.kind === "attr",
+    );
+    expect(attrChildren.length).toBe(1);
+  });
+
+  it("attr with no mode is collected in parent module __meta", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="default_attr" value="default_val"/></module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "default_attr", value: "default_val" });
+  });
+
+  // ── Distinct representation: inline/compile vs persist ─────────────────────
+
+  it("inline and persist attrs are represented distinctly (inline=SKIP, persist=kept)", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <attr name="keep" mode="persist" value="kept"/>
+        <attr name="drop" mode="inline" value="dropped"/>
+      </module>`,
+    );
+    // Only the persist attr remains in the tree.
+    expect(countNodes(result, "attr")).toBe(1);
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const attrChildren = (moduleNode as { children: QAst[] }).children.filter(
+      (c) => c.kind === "attr",
+    );
+    expect(attrChildren.length).toBe(1);
+    expect(
+      (attrChildren[0] as { attrs: { get: (k: string) => unknown } }).attrs.get(
+        "name",
+      ),
+    ).toBe("keep");
+    // __meta only has the persist attr.
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(__meta.map((e) => e.name)).toEqual(["keep"]);
+  });
+
+  it("compile and persist attrs are represented distinctly (compile=SKIP, persist=kept)", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <attr name="keep" mode="persist" value="kept"/>
+        <attr name="drop" mode="compile" value="dropped"/>
+      </module>`,
+    );
+    expect(countNodes(result, "attr")).toBe(1);
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(__meta.map((e) => e.name)).toEqual(["keep"]);
+  });
+
+  // ── File-level persist attrs ─────────────────────────────────────────────
+
+  it("file-level mode=persist attr is kept in tree and collected in file __meta", () => {
+    // File-level attrs are valid at file top (wrapped in compile_block).
+    const cst = parseXml(
+      `<attr name="file_attr" mode="persist" value="file_val"/>`,
+    );
+    const qast = lowerFile(cst);
+    const result = normalizeQast(qast);
+    // The attr node is in the compile block's children.
+    const compileBlock = result.children[0];
+    expect(countNodes(compileBlock as QAst, "attr")).toBe(1);
+    // The file's __meta contains it.
+    const __meta = (
+      result as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "file_attr", value: "file_val" });
+  });
+
+  it("file-level attr with no mode is collected in file __meta", () => {
+    const cst = parseXml(`<attr name="default_file_attr" value="default"/>`);
+    const qast = lowerFile(cst);
+    const result = normalizeQast(qast);
+    expect(countNodes(result.children[0] as QAst, "attr")).toBe(1);
+    const __meta = (
+      result as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(__meta.length).toBe(1);
+    expect(__meta[0].name).toBe("default_file_attr");
+  });
+
+  it("file-level mode=inline attr is NOT in file __meta", () => {
+    const cst = parseXml(
+      `<attr name="inline_file_attr" mode="inline" value="x"/>`,
+    );
+    const qast = lowerFile(cst);
+    const result = normalizeQast(qast);
+    // Attr is removed.
+    expect(countNodes(result.children[0] as QAst, "attr")).toBe(0);
+    const __meta = (
+      result as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[] | undefined;
+    expect(__meta).toBeUndefined();
+  });
+
+  // ── Nested module attrs bubble up ────────────────────────────────────────
+
+  it("persist attr inside nested module is collected in outer module __meta", () => {
+    const result = parseNormalize(
+      `<module name="Outer">
+        <module name="Inner">
+          <attr name="inner_attr" mode="persist" value="inner_val"/>
+        </module>
+      </module>`,
+    );
+    // The nested attr node is kept inside the inner module.
+    expect(countNodes(result, "attr")).toBe(1);
+    // Outer module's __meta contains the inner module's persist attr.
+    const outerModule = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      outerModule as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
+    expect(__meta).toBeDefined();
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "inner_attr", value: "inner_val" });
+  });
+
+  it("persist attrs from multiple nesting levels are all collected in outer __meta", () => {
+    const result = parseNormalize(
+      `<module name="Outer">
+        <attr name="outer_attr" mode="persist" value="outer_val"/>
+        <module name="Mid">
+          <attr name="mid_attr" mode="persist" value="mid_val"/>
+          <module name="Inner">
+            <attr name="inner_attr" mode="persist" value="inner_val"/>
+          </module>
+        </module>
+      </module>`,
+    );
+    // 3 attr nodes total (one at each level).
+    expect(countNodes(result, "attr")).toBe(3);
+    const outerModule = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      outerModule as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    // All 3 persist attrs bubble up to outer module's __meta.
+    expect(__meta.length).toBe(3);
+    const names = __meta.map((e) => e.name).sort();
+    expect(names).toEqual(["inner_attr", "mid_attr", "outer_attr"]);
+  });
+
+  // ── compile_block inside module with persist attrs ─────────────────────────
+
+  it("persist attr inside compile_block (file/module level) is collected", () => {
+    const result = parseNormalize(
+      `<module name="M">
+        <compile_block>
+          <attr name="cb_attr" mode="persist" value="cb_val"/>
+        </compile_block>
+      </module>`,
+    );
+    // The attr node is kept in the compile block's children.
+    expect(countNodes(result, "attr")).toBe(1);
+    // It's collected in the module's __meta (compile_block is traversed).
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const __meta = (
+      moduleNode as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(__meta.length).toBe(1);
+    expect(__meta[0]).toEqual({ name: "cb_attr", value: "cb_val" });
+  });
+
+  // ── Attr node mode attribute is preserved ─────────────────────────────────
+
+  it("mode attribute is preserved on the QAttr node in normalized tree", () => {
+    const result = parseNormalize(
+      `<module name="M"><attr name="x" mode="persist" value="1"/></module>`,
+    );
+    const moduleNode = (result as { children: QAst[] }).children.find(
+      (c) => c.kind === "module",
+    )!;
+    const attrNode = (moduleNode as { children: QAst[] }).children.find(
+      (c) => c.kind === "attr",
+    )!;
+    // The mode attribute is still on the QAttr node.
+    expect(
+      (attrNode as { attrs: { get: (k: string) => unknown } }).attrs.get(
+        "mode",
+      ),
+    ).toBe("persist");
+  });
+});
 
 describe("normalize: file structure is preserved", () => {
   it("file node is preserved", () => {

@@ -270,12 +270,23 @@ function normalizeNode(node: QAst): QAst {
     // ── File ────────────────────────────────────────────────────────────────
     case QAST_KIND.FILE: {
       const cb = node.children[0] as QCompileBlock;
+      // Normalize compile block first so collectPersistAttrs can traverse the
+      // fully-normalized tree for file-level mode="persist" attrs.
       const normCb = normalizeCompileBlock(cb);
+      const persistAttrs = collectPersistAttrs([normCb]);
+      const meta: Record<Symbol, AttrValue> = {};
+      if (persistAttrs.length > 0) {
+        meta["__meta" as Symbol] = persistAttrs;
+      }
+      const mergedAttrs =
+        Object.keys(meta).length > 0
+          ? mergeAttrs(node.attrs, meta)
+          : node.attrs;
       return makeNode(
         node.id,
         QAST_KIND.FILE,
         QAST_KIND.FILE,
-        node.attrs,
+        mergedAttrs,
         [normCb],
         node.meta,
       );
@@ -288,9 +299,12 @@ function normalizeNode(node: QAst): QAst {
 
     // ── Module ─────────────────────────────────────────────────────────────
     case QAST_KIND.MODULE: {
+      // Normalize children first so that collectPersistAttrs can recursively
+      // traverse the fully-normalized tree (including nested modules and
+      // compile blocks) to find all persist attrs at any depth.
       const normChildren = normalizeChildren(node.children);
-      // attr mode="persist" becomes module metadata (kept in attrs under "__meta")
-      const persistAttrs = collectPersistAttrs(node.children);
+      // Collect persist attrs from the normalized subtree.
+      const persistAttrs = collectPersistAttrs(normChildren);
       const meta: Record<Symbol, AttrValue> = {};
       if (persistAttrs.length > 0) {
         meta["__meta" as Symbol] = persistAttrs;
@@ -562,8 +576,10 @@ function normalizeNode(node: QAst): QAst {
         // These disappear after compile-time processing.
         return SKIP;
       }
-      // mode="persist" or no mode: kept as-is (already in parent module metadata)
-      return SKIP;
+      // mode="persist" (or no mode, which defaults to persist):
+      // Keep the attr node in the tree so that collectPersistAttrs can
+      // find it and accumulate its metadata into the parent module's __meta.
+      return node;
     }
 
     // ── Leaf / passthrough nodes ───────────────────────────────────────────
@@ -650,21 +666,46 @@ function normalizeScriptChildren(children: readonly QAst[]): readonly QAst[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Collect all attr mode="persist" declarations from child nodes and
- * return them as a flat array for embedding in the parent module's __meta.
+ * Recursively collect all attr mode="persist" (or no-mode) declarations from
+ * a normalized subtree and return them as a flat array for embedding in the
+ * parent module's __meta.
+ *
+ * Collection rules per goal.txt §11.4 and §9:
+ *   - attr is only valid at file/module level (never inside script)
+ *   - We recursively traverse modules and compile_blocks (which are file/module level)
+ *   - We skip scripts (attrs inside scripts are invalid; validate should catch them)
+ *
+ * What is collected:
+ *   - Direct attr children with mode="persist" or no mode
+ *   - Nested attr nodes through modules (e.g. file → compile_block → module → attr)
+ *   - Nested attr nodes through compile_blocks (e.g. module → compile_block → attr)
+ *
+ * What is NOT collected:
+ *   - attrs inside script bodies (invalid per §9.3)
  */
 function collectPersistAttrs(children: readonly QAst[]): readonly AttrValue[] {
   const persist: AttrValue[] = [];
   for (const child of children) {
     if (child.kind === QAST_KIND.ATTR) {
       const mode = child.attrs.get("mode" as Symbol) as string | undefined;
-      if (mode === "persist") {
-        // Store as a simple object: { name, value }
+      if (mode === "persist" || mode === undefined) {
+        // No mode defaults to persist.
         const name = child.attrs.get("name" as Symbol) as string | undefined;
         const value = child.attrs.get("value" as Symbol);
         persist.push({ name, value } as unknown as AttrValue);
       }
+    } else if (
+      child.kind === QAST_KIND.MODULE ||
+      child.kind === QAST_KIND.COMPILE_BLOCK
+    ) {
+      // Recurse into modules and compile_blocks to find nested persist attrs.
+      // Scripts are skipped — attrs inside scripts are invalid per §9.3.
+      const nested = collectPersistAttrs(child.children);
+      if (nested.length > 0) {
+        persist.push(...nested);
+      }
     }
+    // All other node types (script, function, macro, etc.) are not traversed.
   }
   return Object.freeze(persist);
 }
