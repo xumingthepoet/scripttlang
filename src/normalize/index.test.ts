@@ -563,7 +563,8 @@ describe("Task 24: quote/unquote normalization", () => {
   });
 
   it("unquote node is removed from normalized AST", () => {
-    const result = parseNormalize(`<unquote code="1 + 1"/>`);
+    // unquote is only valid inside quote, so we test with quote containing unquote
+    const result = parseNormalize(`<quote><unquote code="1 + 1"/></quote>`);
     const kinds = collectKinds(result);
     expect(kinds).not.toContain(QAST_KIND.UNQUOTE);
   });

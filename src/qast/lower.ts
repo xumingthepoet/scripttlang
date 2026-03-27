@@ -108,10 +108,15 @@ function makeNode<K extends QAstKind>(
 /** Lower a list of XmlChildNode (element body content) into QAST children.
  *  Unlike file-level lowering, body content does NOT wrap in a compile block —
  *  the compile-block semantics apply at statement-list granularity, not
- *  element-child granularity. */
+ *  element-child granularity.
+ *
+ *  @param insideQuote  When true, unquote elements are valid here (they must
+ *                      be inside a <quote> ancestor). When false, unquote is
+ *                      not permitted and produces a CompileError. */
 function lowerBody(
   children: readonly XmlChildNode[],
   sourceFile?: string,
+  insideQuote = false,
 ): readonly QAst[] {
   const result: QAst[] = [];
   for (const child of children) {
@@ -123,7 +128,7 @@ function lowerBody(
     } else if (isComment(child) || isPi(child)) {
       // Drop comments and PIs inside element bodies.
     } else if (isElement(child)) {
-      result.push(lowerElement(child, sourceFile));
+      result.push(lowerElement(child, sourceFile, insideQuote));
     } else {
       // Unexpected CST node type inside element body — treat as skip.
     }
@@ -215,7 +220,6 @@ const FILE_TOP_ALLOWED = new Set<string>([
   "compile_block",
   "compile-block",
   "quote",
-  "unquote",
 ]);
 
 /** Whether a tag is a runtime-only element (belongs inside script, not at file top). */
@@ -223,8 +227,16 @@ function isRuntimeElement(el: XmlElement): boolean {
   return RUNTIME_TAGS.has(el.tag);
 }
 
-/** Lower an XmlElement to its QAST equivalent. */
-function lowerElement(el: XmlElement, sourceFile?: string): QAst {
+/** Lower an XmlElement to its QAST equivalent.
+ *
+ *  @param insideQuote  When true, unquote elements are valid (they must be
+ *                      inside a <quote> ancestor). When false, unquote produces
+ *                      a CompileError. */
+function lowerElement(
+  el: XmlElement,
+  sourceFile?: string,
+  insideQuote = false,
+): QAst {
   const qkind = TAG_TO_QAST.get(el.tag);
   if (!qkind) {
     // Unknown element tag — emit an error node or throw
@@ -253,7 +265,7 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
   switch (qkind) {
     case QAST_KIND.COMPILE_BLOCK: {
       // compile_block wraps its children as compile block items
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.MODULE:
@@ -261,7 +273,7 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
     case QAST_KIND.FUNCTION:
     case QAST_KIND.MACRO: {
       // Declarative containers: body becomes compile block items
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.ATTR:
@@ -277,12 +289,12 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
     case QAST_KIND.IF:
     case QAST_KIND.WHILE: {
       // Control flow: body becomes compile block items
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.FOR_EACH: {
       // for_each: body becomes compile block items
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.BREAK:
@@ -334,20 +346,29 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
     }
     case QAST_KIND.CALL: {
       // Call: arguments become children
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.GROUP: {
-      const items = lowerBody(el.children, sourceFile);
+      const items = lowerBody(el.children, sourceFile, insideQuote);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.QUOTE: {
       // Per goal.txt §20.4: quote captures its body as AST nodes.
       // Children become the quoted AST fragment (unevaluated).
-      const items = lowerBody(el.children, sourceFile);
+      // Pass insideQuote=true so that nested unquote elements are accepted.
+      const items = lowerBody(el.children, sourceFile, true);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.UNQUOTE: {
+      // Per goal.txt §20.4: unquote is only valid inside a <quote>.
+      // It is a syntax error if it appears outside a quote context.
+      if (!insideQuote) {
+        throw errAt(
+          span,
+          `<unquote> is only valid inside a <quote>; found unquote at file top or in a non-quote compile block`,
+        );
+      }
       // Per goal.txt §20.4: unquote carries a code expression.
       // Extract body content as the `code` attr (CodeChunk leaf).
       const codeText = extractTextContent(el);
@@ -545,7 +566,7 @@ export function lowerFile(doc: XmlDocument, sourceFile?: string): QFile {
       if (!FILE_TOP_ALLOWED.has(node.tag)) {
         throw errAt(
           node.span,
-          `<${node.tag}> is not allowed at file top level; expected: module, attr, temp, code, if, while, for_each, group, alias, import, require, use, quote, unquote`,
+          `<${node.tag}> is not allowed at file top level; expected: module, attr, temp, code, if, while, for_each, group, alias, import, require, use, quote`,
         );
       }
 

@@ -1074,14 +1074,27 @@ describe("Task 24: quote/unquote lowering", () => {
     expect(q.head).toBe(QAST_KIND.QUOTE);
   });
 
-  it("lowers <unquote> at file top level", () => {
+  it("rejects <unquote> at file top level (outside quote)", () => {
     const doc = parseXml(`<unquote code="1 + 1"/>`);
-    const qfile = lowerFile(doc);
-    const items = qfile.children[0].children;
-    expect(items.length).toBe(1);
-    const u = items[0];
-    expect(u.kind).toBe(QAST_KIND.UNQUOTE);
-    expect(u.head).toBe(QAST_KIND.UNQUOTE);
+    expect(() => lowerFile(doc)).toThrow(
+      `<unquote> is not allowed at file top level`,
+    );
+  });
+
+  it("rejects unquote inside a function body (outside quote)", () => {
+    const doc = parseXml(
+      `<module name="M"><function name="f"><unquote code="x"/></function></module>`,
+    );
+    expect(() => lowerFile(doc)).toThrow(
+      `<unquote> is only valid inside a <quote>`,
+    );
+  });
+
+  it("rejects unquote inside a module body (outside quote)", () => {
+    const doc = parseXml(`<module name="M"><unquote code="x"/></module>`);
+    expect(() => lowerFile(doc)).toThrow(
+      `<unquote> is only valid inside a <quote>`,
+    );
   });
 
   it("quote stores children as QAST children", () => {
@@ -1094,10 +1107,12 @@ describe("Task 24: quote/unquote lowering", () => {
     expect(q.children[1].kind).toBe(QAST_KIND.CODE);
   });
 
-  it("unquote stores code expression as code attr", () => {
-    const doc = parseXml(`<unquote code="1 + 1"/>`);
+  it("unquote inside quote stores code expression as code attr", () => {
+    const doc = parseXml(`<quote><unquote code="1 + 1"/></quote>`);
     const qfile = lowerFile(doc);
-    const u = qfile.children[0].children[0];
+    const q = qfile.children[0].children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+    const u = q.children[0];
     expect(u.kind).toBe(QAST_KIND.UNQUOTE);
     expect(u.attrs.get("code" as string)).toBe("1 + 1");
   });
@@ -1143,10 +1158,11 @@ describe("Task 24: quote/unquote lowering", () => {
     expect(q.meta.span).toBeDefined();
   });
 
-  it("unquote has canonical shape", () => {
-    const doc = parseXml(`<unquote code="x"/>`);
+  it("unquote inside quote has canonical shape", () => {
+    const doc = parseXml(`<quote><unquote code="x"/></quote>`);
     const qfile = lowerFile(doc);
-    const u = qfile.children[0].children[0];
+    const q = qfile.children[0].children[0];
+    const u = q.children[0];
     expect(typeof u.id).toBe("number");
     expect(typeof u.kind).toBe("string");
     expect(typeof u.head).toBe("string");

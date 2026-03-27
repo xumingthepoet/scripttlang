@@ -1140,12 +1140,11 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
     expect(result.compileEnv).not.toBeNull();
   });
 
-  it("source with <unquote> at file top compiles without errors", () => {
+  it("source with <unquote> at file top produces a compile error", () => {
     const result = compileSource(`<unquote code="1 + 1"/>`);
-    expect(
-      result.diagnostics.filter((d) => d.severity === "error"),
-    ).toHaveLength(0);
-    expect(result.parsedAst).not.toBeNull();
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("unquote");
   });
 
   it("source with <quote> inside module compiles without errors", () => {
@@ -1189,7 +1188,8 @@ describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
   });
 
   it("unquote node is absent from normalizedAst (removed by normalization)", () => {
-    const result = compileSource(`<unquote code="1"/>`);
+    // unquote is only valid inside quote, so we test with quote containing unquote
+    const result = compileSource(`<quote><unquote code="1"/></quote>`);
     const norm = result.normalizedAst as QAst;
     let hasUnquote = false;
     const walk = (n: QAst) => {
