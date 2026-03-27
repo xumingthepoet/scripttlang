@@ -10,7 +10,7 @@
  *   - No use                 (compile-time macro injection, disappears)
  *   - attr mode="persist"    (kept as module metadata)
  *   - All names resolved     (future: remote refs rewritten)
- *   - Text split into literal + interpolation segments (future: ${...} split)
+ *   - Text split into literal + interpolation segments with precise spans (done here)
  *   - Only core nodes remain
  *
  * This pass operates on a COPY of the input QAST (structural sharing where
@@ -20,10 +20,14 @@
  *   - normalizeQast() always returns a new QAST tree — the original is never mutated.
  *   - Directive nodes (alias/import/require/use) are silently dropped.
  *   - attr nodes are dropped per their mode; persist attrs are kept as metadata.
- *   - Text interpolation split (§24 bullet 8) is a future step; text nodes
- *     are passed through unchanged at this stage (the IR lowering handles it).
+ *   - Text interpolation split (§24 bullet 8) is implemented here: a QText with
+ *     a `text` attr containing ${...} is split into:
+ *       - QText child nodes with precise spans for literal segments
+ *       - QCode child nodes with precise spans for each ${expr} expression
+ *     The `text` attr on the parent QText is cleared (set to "").
  */
 
+import type { SourceSpan } from "../utils/span.js";
 import {
   QAST_KIND,
   type QAst,
@@ -246,11 +250,14 @@ export function normalizeCodeSurface(code: string): string {
 /**
  * Normalize a QAST tree: produce a new QAST with compile-time directives
  * removed, attrs handled per mode, and only core nodes remaining.
+ * Text nodes with `${...}` interpolations are split into literal and
+ * code chunks with precise source spans.
  *
  * @param root  The QAST to normalize (parsed or expanded).
  * @returns A new normalized QAST tree (never mutates the input).
  */
 export function normalizeQast(root: QAst): QAst {
+  resetNormIds();
   return normalizeNode(root);
 }
 
@@ -458,18 +465,73 @@ function normalizeNode(node: QAst): QAst {
       return node;
     }
 
-    // ── text — normalize `text` attr and interpolation children ───────────────────
+    // ── text — split ${...} interpolations with precise spans ─────────────────────
     case QAST_KIND.TEXT: {
-      // Per goal.txt §14.3: text may have a `text` attr (literal content) or
-      // CODE children (interpolations).  The `text` attr passes through unchanged
-      // (it is already a literal, not a code expression).
-      const normChildren = normalizeTextChildren(node.children);
+      // Per goal.txt §14.3 and §24: text with ${...} is split into literal
+      // segments and interpolation chunks during normalization (not during lowering).
+      // The `text` attr on the parent QText holds the raw content; we parse it
+      // here to produce precise spans for each segment.
+      const rawText = node.attrs.get("text" as Symbol) as string | undefined;
+      const segments =
+        rawText !== undefined
+          ? parseTextSegmentsWithSpans(rawText, node.meta.span)
+          : [];
+
+      if (segments.length === 0) {
+        // No `text` attr and no children — pass through unchanged.
+        return node;
+      }
+
+      // Check if any segment is a code (interpolation) expression.
+      const hasInterpolation = segments.some((s) => s.kind === "code");
+
+      if (!hasInterpolation) {
+        // Pure literal text — no interpolation.  The `text` attr is already
+        // correct; just recursively normalize children (none expected).
+        return node;
+      }
+
+      // Has interpolations — replace children with precisely-spaned QTEXT + QCODE
+      // nodes.  Clear the `text` attr on the parent (it's now represented by
+      // literal child nodes) and pass through the `tag` attr if present.
+      const newAttrsMap = new Map(node.attrs);
+      newAttrsMap.set("text" as Symbol, "");
+      const newAttrs = freezeAttrs(
+        Object.freeze(newAttrsMap) as ReadonlyMap<Symbol, AttrValue>,
+      );
+      const children = segments.map((seg) => {
+        if (seg.kind === "literal") {
+          return makeNormNode(
+            nextNormId(),
+            QAST_KIND.TEXT,
+            QAST_KIND.TEXT,
+            { text: seg.value } as Record<Symbol, AttrValue>,
+            [],
+            seg.span,
+            node.meta.sourceFile,
+          );
+        } else {
+          // Normalize the interpolation expression's code surface
+          // (e.g., LT -> <, LTE -> <=, AND -> &&) per goal.txt §13.3.
+          const normExpr = normalizeCodeSurface(seg.value);
+          return makeNormNode(
+            nextNormId(),
+            QAST_KIND.CODE,
+            QAST_KIND.CODE,
+            { text: normExpr } as Record<Symbol, AttrValue>,
+            [],
+            seg.span,
+            node.meta.sourceFile,
+          );
+        }
+      });
+
       return makeNode(
         node.id,
-        node.kind,
-        node.kind,
-        node.attrs,
-        normChildren,
+        QAST_KIND.TEXT,
+        QAST_KIND.TEXT,
+        newAttrs,
+        Object.freeze(children),
         node.meta,
       );
     }
@@ -583,43 +645,6 @@ function normalizeScriptChildren(children: readonly QAst[]): readonly QAst[] {
   return Object.freeze(result);
 }
 
-/**
- * Normalize text node children: code-interpolation nodes have their text
- * attribute normalized.  Other children are recursively normalized.
- */
-function normalizeTextChildren(children: readonly QAst[]): readonly QAst[] {
-  const result: QAst[] = [];
-  for (const child of children) {
-    if (child.kind === QAST_KIND.CODE) {
-      const rawText = child.attrs.get("text" as Symbol) as string | undefined;
-      if (rawText !== undefined) {
-        const normText = normalizeCodeSurface(rawText);
-        if (normText !== rawText) {
-          const newAttrs = freezeAttrs(
-            new Map(child.attrs).set("text" as Symbol, normText),
-          );
-          result.push(
-            makeNode(
-              child.id,
-              child.kind,
-              child.kind,
-              newAttrs,
-              child.children,
-              child.meta,
-            ),
-          );
-          continue;
-        }
-      }
-      result.push(child);
-    } else {
-      const norm = normalizeNode(child);
-      if (norm !== SKIP) result.push(norm);
-    }
-  }
-  return Object.freeze(result);
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Metadata helpers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -663,8 +688,197 @@ function makeNode<K extends QAstKind>(
     head,
     attrs: freezeAttrs(attrs),
     children: Object.freeze([...children]),
-    meta: makeQMeta(meta.span, meta.sourceFile, meta.origin),
+    meta,
   } as QAst;
+}
+
+/** Like makeNode but also accepts sourceFile for building QMeta. */
+function makeNormNode<K extends QAstKind>(
+  id: number,
+  kind: K,
+  head: Symbol,
+  attrs: Record<Symbol, AttrValue>,
+  children: readonly QAst[],
+  span: SourceSpan,
+  sourceFile?: string,
+): QAst {
+  return {
+    id,
+    kind,
+    head,
+    attrs: freezeAttrs(
+      Object.freeze(
+        new Map(Object.entries(attrs) as [Symbol, AttrValue][]),
+      ) as ReadonlyMap<Symbol, AttrValue>,
+    ),
+    children: Object.freeze([...children]),
+    meta: makeQMeta(span, sourceFile),
+  } as QAst;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ID allocator for normalized nodes
+// ─────────────────────────────────────────────────────────────────────────────
+
+let _normNextId = 0;
+
+/** Allocate the next ID for a newly created normalized node.
+ *  The normalize pass creates new nodes for split text segments; these need
+ *  IDs distinct from the original AST nodes. */
+function nextNormId(): number {
+  return _normNextId++;
+}
+
+/** Reset the normalize ID counter. Call before each normalizeQast call. */
+function resetNormIds(): void {
+  _normNextId = 0;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Text segment parsing with precise spans
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A text segment with its kind and the absolute SourceSpan covering it.
+ * Used during normalization to split a text element's content into
+ * literal segments and interpolation chunks with precise source spans.
+ */
+interface TextSegmentWithSpan {
+  readonly kind: "literal" | "code";
+  readonly value: string;
+  /** Precise source span for this segment. */
+  readonly span: SourceSpan;
+}
+
+/**
+ * Parse a text content string into segments (literal / code) with precise spans.
+ *
+ * Per goal.txt §14.3 and §24: `${...}` expressions inside `<text>` are
+ * interpolation chunks.  This function splits on `${...}` boundaries and
+ * computes precise character-offset-based spans for each segment.
+ *
+ * Spans are computed relative to the text element's opening tag start.
+ * Absolute positions are derived from `parentSpan.offsets.start` as the base.
+ *
+ * Examples:
+ *   `"hello"`           → [{kind:"literal", value:"hello", span:[0,5]}]
+ *   `"hello ${x}"`     → [{kind:"literal", value:"hello "}, {kind:"code", value:"x"}]
+ *   `"${a} + ${b}"`    → [{kind:"code", value:"a"}, {kind:"literal", value:" + "}, {kind:"code", value:"b"}]
+ */
+function parseTextSegmentsWithSpans(
+  text: string,
+  parentSpan: SourceSpan,
+): readonly TextSegmentWithSpan[] {
+  const baseOffset = parentSpan.offsets?.start ?? 0;
+  const start = parentSpan.start;
+  const segments: TextSegmentWithSpan[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const dollar = text.indexOf("${", i);
+    if (dollar === -1) {
+      // No more interpolations — rest is a literal.
+      const litEnd = baseOffset + text.length;
+      const litStart = baseOffset + i;
+      segments.push({
+        kind: "literal",
+        value: text.slice(i),
+        span: makeSegmentSpan(litStart, litEnd, start, text, i),
+      });
+      break;
+    }
+    // Text before `${` is a literal.
+    if (dollar > i) {
+      const litEnd = baseOffset + dollar;
+      const litStart = baseOffset + i;
+      segments.push({
+        kind: "literal",
+        value: text.slice(i, dollar),
+        span: makeSegmentSpan(litStart, litEnd, start, text, i),
+      });
+    }
+    // Parse `${...}` — find the matching closing `}`.
+    let j = dollar + 2;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let foundClosing = false;
+    while (j < text.length) {
+      const ch = text[j]!;
+      if (ch === "(") parenDepth++;
+      else if (ch === ")") parenDepth--;
+      else if (ch === "[") bracketDepth++;
+      else if (ch === "]") bracketDepth--;
+      else if (ch === "}" && parenDepth === 0 && bracketDepth === 0) {
+        // Found the matching `}` — extract the code expression.
+        foundClosing = true;
+        const codeStart = baseOffset + dollar;
+        const codeEnd = baseOffset + j + 1;
+        segments.push({
+          kind: "code",
+          value: text.slice(dollar + 2, j),
+          span: makeSegmentSpan(codeStart, codeEnd, start, text, dollar),
+        });
+        j++;
+        break;
+      }
+      j++;
+    }
+    if (!foundClosing) {
+      // Unclosed `${` — treat the rest as a literal.
+      const litStart = baseOffset + dollar;
+      const litEnd = baseOffset + text.length;
+      segments.push({
+        kind: "literal",
+        value: text.slice(dollar),
+        span: makeSegmentSpan(litStart, litEnd, start, text, dollar),
+      });
+      break;
+    }
+    i = j;
+  }
+  return Object.freeze(segments);
+}
+
+/**
+ * Build a SourceSpan for a text segment given absolute offset boundaries.
+ * Reconstructs start/end line/col from the text string and the parent span.
+ */
+function makeSegmentSpan(
+  absStart: number,
+  absEnd: number,
+  parentLineColStart: { line: number; col: number },
+  text: string,
+  relOffset: number,
+): SourceSpan {
+  // Walk from the start of the text to relOffset to find line/col for segment start.
+  let line = parentLineColStart.line;
+  let col = parentLineColStart.col;
+  for (let k = 0; k < relOffset; k++) {
+    if (text[k] === "\n") {
+      line++;
+      col = 1;
+    } else {
+      col++;
+    }
+  }
+
+  // Compute end line/col by scanning the segment.
+  let endLine = line;
+  let endCol = col;
+  for (let k = relOffset; k < relOffset + (absEnd - absStart); k++) {
+    if (text[k] === undefined) break;
+    if (text[k] === "\n") {
+      endLine++;
+      endCol = 1;
+    } else {
+      endCol++;
+    }
+  }
+
+  return Object.freeze({
+    offsets: Object.freeze({ start: absStart, end: absEnd }),
+    start: Object.freeze({ line, col }),
+    end: Object.freeze({ line: endLine, col: endCol }),
+  });
 }
 
 /** Freeze an attrs map and all its entries. */

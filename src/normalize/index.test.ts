@@ -1340,6 +1340,166 @@ describe("normalize: text interpolation is a CodeChunk leaf", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Text splitting during normalization — precise spans (goal.txt §24)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("normalize: text splitting with precise spans during normalization", () => {
+  /**
+   * Helper: extract the text node from a normalized script inside a module.
+   * The script is expected to contain exactly one TEXT node as a child.
+   */
+  function getTextNode(norm: QAst): { textNode: QAst; children: QAst[] } {
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    return { textNode, children: [...textNode.children] };
+  }
+
+  it("single interpolation: precise spans for code segment", () => {
+    // Use single-quoted string to avoid JS template literal ${} evaluation.
+    // \$ in single quotes produces literal $ in the output.
+    const src =
+      '<module name="M"><script name="s1"><text>Hello ${name}!</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    // children: [QTEXT("Hello "), QCODE("name"), QTEXT("!")]
+    expect(children.length).toBe(3);
+    const codeChild = children[1]!;
+    expect(codeChild.kind).toBe(QAST_KIND.CODE);
+    expect(codeChild.meta.span.offsets).toBeDefined();
+    expect(codeChild.meta.span.start.line).toBeGreaterThanOrEqual(1);
+    expect(codeChild.meta.span.start.col).toBeGreaterThanOrEqual(1);
+    expect(codeChild.meta.span.end.line).toBeGreaterThanOrEqual(
+      codeChild.meta.span.start.line,
+    );
+  });
+
+  it("literal segments: precise spans are monotonically increasing", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>${a} + ${b}</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    // children: [QCODE("a"), QTEXT(" + "), QCODE("b")]
+    const textChild = children[1]!;
+    expect(textChild.kind).toBe(QAST_KIND.TEXT);
+    expect(textChild.meta.span.offsets).toBeDefined();
+    // Literal " + " should come after code "a" and before code "b"
+    expect(textChild.meta.span.offsets.start).toBeGreaterThan(
+      children[0]!.meta.span.offsets.start,
+    );
+  });
+
+  it("pure literal (no interpolation): span preserved on parent TEXT node", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>hello world</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { textNode, children } = getTextNode(norm);
+    expect(children.length).toBe(0);
+    expect(textNode.attrs.get("text")).toBe("hello world");
+    expect(textNode.meta.span.offsets).toBeDefined();
+  });
+
+  it("empty interpolation (${}): treated as empty-code child", () => {
+    // ${} has empty expression → produces a QCODE child with text=""
+    const src =
+      '<module name="M"><script name="s1"><text>${}${hello</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    // Empty code produces a code child with text="" + literal "hello"
+    expect(children.length).toBe(2);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("");
+    expect(children[1]!.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("unclosed ${...}: entire remainder treated as literal", () => {
+    // ${ without closing } is not an interpolation → treated as literal text
+    const src =
+      '<module name="M"><script name="s1"><text>hello ${unclosed</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { textNode, children } = getTextNode(norm);
+    // Whole thing is one literal (no closing })
+    expect(textNode.attrs.get("text")).toBe("hello ${unclosed");
+    expect(children.length).toBe(0);
+  });
+
+  it("normalized text: parent TEXT node has cleared text attr (empty string)", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>${name}!</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { textNode } = getTextNode(norm);
+    // After splitting, parent `text` attr is cleared to ""
+    expect(textNode.attrs.get("text")).toBe("");
+  });
+
+  it("tag attribute is preserved on parent TEXT node after splitting", () => {
+    const src =
+      '<module name="M"><script name="s1"><text tag="autosave">${x}</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { textNode } = getTextNode(norm);
+    expect(textNode.attrs.get("tag")).toBe("autosave");
+    expect(textNode.attrs.get("text")).toBe("");
+  });
+
+  it("split children have distinct IDs from each other", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>${a} + ${b}</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    // All children should have distinct IDs (the normalize pass allocates IDs from 0).
+    // Note: normalize IDs are independent from lower-pass IDs, so a child ID may
+    // coincidentally equal the parent TEXT node's original ID.
+    const childIds = children.map((c) => c.id);
+    expect(new Set(childIds).size).toBe(childIds.length);
+  });
+
+  it("LT keyword in interpolation expression is normalized to <", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>${x LT y}</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    expect(children.length).toBe(1);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("x < y");
+  });
+
+  it("multiple interpolations in one text: ordering preserved", () => {
+    const src =
+      '<module name="M"><script name="s1"><text>${a} and ${b} and ${c}</text></script></module>';
+    const cst = parseXml(src);
+    const norm = normalizeQast(lowerFile(cst));
+    const { children } = getTextNode(norm);
+    expect(children.length).toBe(5);
+    expect(children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[0]!.attrs.get("text")).toBe("a");
+    expect(children[1]!.kind).toBe(QAST_KIND.TEXT);
+    expect(children[1]!.attrs.get("text")).toBe(" and ");
+    expect(children[2]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[2]!.attrs.get("text")).toBe("b");
+    expect(children[3]!.kind).toBe(QAST_KIND.TEXT);
+    expect(children[3]!.attrs.get("text")).toBe(" and ");
+    expect(children[4]!.kind).toBe(QAST_KIND.CODE);
+    expect(children[4]!.attrs.get("text")).toBe("c");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // String literal normalization (goal.txt §13: reject char, normalize quotes)
 // ─────────────────────────────────────────────────────────────────────────────
 
