@@ -2057,3 +2057,56 @@ Key architectural decisions
   flow nodes whether they appear in script bodies or compile blocks inside scripts.
 - Task 36 is primarily a verification task: demonstrating with tests that the
   consistency guarantee holds for all these node types in all relevant contexts.
+
+═══════════════════════════════════════════════════════════════
+Session 37 (2026-03-27) — Task 36: keep return code as CodeChunk leaf
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 36 (index 36): "Keep return code as a CodeChunk leaf
+  until the relevant evaluation or normalization stage consumes it."
+- The behavior was already implemented in the codebase — this session added
+  comprehensive tests to verify it end-to-end.
+- Return code flows through the pipeline as:
+  1. QAST lowering: code stored as string in attrs (leaf)
+  2. Normalization: surface syntax normalized (LT→<, LTE→<=, AND→&&,
+     single-quote strings → double-quote), code stays as string leaf
+  3. IR lowering: code carried as string in IrReturn.code
+  4. Evaluator: ctx.handlers.evalCode() consumes the code string here
+
+Tests added
+- normalize/index.test.ts: 5 new tests verifying:
+  * return code is preserved as string leaf in attrs (not evaluated)
+  * single-quoted return code gets normalized to double-quoted
+  * return without code has no code attribute
+  * return node is a leaf (empty children array)
+  * LT/LTE/AND surface normalization is applied without evaluation
+- eval/index.test.ts: 4 new tests verifying:
+  * evaluator consumes return code via ctx.handlers.evalCode()
+  * return without code returns vNull() as signal value
+  * normalized code string is consumed in evaluator
+  * return signal propagates and stops sibling evaluation
+
+Bugs fixed
+- Linter errors from using `Symbol` (wrapper object) instead of `symbol`
+  primitive in test attribute gets — fixed by removing `as Symbol` casts
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (925 tests, 0 lint errors, 0 format errors)
+- Task 36 marked as passing in feature_list.json
+
+Completion status
+- 37/200 tasks passing (task 36 now passing)
+
+Current worktree notes
+- Commit 62b8451: Implement Task 36: keep return code as CodeChunk leaf until evaluator consumes it
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 37 (index 37) — see feature_list.json
+
+Key architectural observations
+- The QAST evaluator is the ONLY stage that consumes return code
+  (via ctx.handlers.evalCode). Normalization only normalizes surface syntax.
+- return node is a leaf with empty children — the code is stored as a
+  string in attrs["code"], consistent with how goal.txt §19.6 defines CodeChunk.
+- The return signal propagates up the AST tree, stopping sibling evaluation.
