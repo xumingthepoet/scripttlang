@@ -99,6 +99,7 @@ import {
   MACRO_CAPABILITIES,
   RUNTIME_CAPABILITIES,
   EvalCodeError,
+  executeScript,
 } from "./index.js";
 import type { EvalHandlers } from "./types.js";
 
@@ -8011,5 +8012,240 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
 
     // Return signal value (99) is extracted and returned as Value.
     expect(value).toBe(99);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 86: one runtime wrapper for pc-compatible script execution
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 86: executeScript — one runtime wrapper", () => {
+  it("returns vNull for an empty script body", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register a script with an empty body.
+    const script = node(QAST_KIND.SCRIPT, { name: "empty" }, []);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "empty", handlers);
+    expect(value).toBe(vNull());
+  });
+
+  it("returns the text value for a script with a TEXT node (pc-compatible)", () => {
+    // Per goal.txt §25.3: text node executes and returns vString after committing side effects.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "hello world" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "greet" }, [scriptBody]);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "greet", handlers);
+    expect(value).toBe("hello world");
+  });
+
+  it("returns last value for sequential statements (pc advances through nodes)", () => {
+    // evalSeq evaluates nodes in sequence — pc advances to next instruction.
+    // The last value is returned.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "1") return vInt(1);
+        if (code === "2") return vInt(2);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CODE, { text: "1" }),
+      node(QAST_KIND.TEXT, { text: "two" }),
+      node(QAST_KIND.CODE, { text: "2" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "seq" }, [scriptBody]);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "seq", handlers);
+    // Last value is the integer 2.
+    expect(value).toBe(2);
+  });
+
+  it("CALL to another script returns the nested script's last value", () => {
+    // One runtime wrapper handles call semantics: push SCRIPT frame, evaluate body.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Inner script: returns a string.
+    const innerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "nested result" }),
+    ]);
+    const innerScript = node(QAST_KIND.SCRIPT, { name: "inner" }, [innerBody]);
+
+    // Outer script: calls inner.
+    const outerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before" }),
+      node(QAST_KIND.CALL, { script: "inner" }),
+    ]);
+    const outerScript = node(QAST_KIND.SCRIPT, { name: "outer" }, [outerBody]);
+
+    // Register both scripts (inner first so outer can call it).
+    const { ctx: afterInner } = evaluate(innerScript, compileCtx);
+    const { ctx: afterOuter } = evaluate(outerScript, afterInner);
+
+    const { value } = executeScript(afterOuter.env, "outer", handlers);
+    // CALL returns the nested script's value: "nested result".
+    expect(value).toBe("nested result");
+  });
+
+  it("RETURN signal is propagated with its value", () => {
+    // executeScript propagates EvalSignal from evalSeq.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.RETURN, { code: "42" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "exit" }, [scriptBody]);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "exit", handlers);
+    // RETURN propagates as a signal carrying the evaluated code value.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value) && value.type === "return") {
+      expect(value.value).toBe(42);
+    } else {
+      throw new Error("Expected return signal with value 42");
+    }
+  });
+
+  it("END signal is propagated (goto also returns end signal)", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before end" }),
+      node(QAST_KIND.END),
+      node(QAST_KIND.TEXT, { text: "unreachable" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "finish" }, [scriptBody]);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "finish", handlers);
+    // END signal propagates; statements after END are not executed.
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("end");
+    } else {
+      throw new Error("Expected end signal");
+    }
+  });
+
+  it("GOTO returns end signal (clears call stack, transfers to target)", () => {
+    // Per goal.txt: goto clears the call stack and transfers to the target script.
+    // The evaluator's isGoto handler returns { type: "end" }.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    // Register the target script.
+    const targetBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "target" }),
+    ]);
+    const targetScript = node(QAST_KIND.SCRIPT, { name: "target" }, [
+      targetBody,
+    ]);
+    const { ctx: afterTarget } = evaluate(targetScript, compileCtx);
+
+    // Script that goes to target.
+    const gotoBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before goto" }),
+      node(QAST_KIND.GOTO, { script: "target" }),
+      node(QAST_KIND.TEXT, { text: "unreachable" }),
+    ]);
+    const gotoScript = node(QAST_KIND.SCRIPT, { name: "jumper" }, [gotoBody]);
+    const { ctx: afterGoto } = evaluate(gotoScript, afterTarget);
+
+    const { value } = executeScript(afterGoto.env, "jumper", handlers);
+    // GOTO returns end signal — host should transfer to "target".
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) {
+      expect(value.type).toBe("end");
+    } else {
+      throw new Error("Expected end signal from goto");
+    }
+  });
+
+  it("INPUT evaluates its children (host input is handled by the evalCode handler)", () => {
+    // INPUT evaluates children via evalSeq — the host provides input via the env
+    // or a handler. This tests the basic INPUT semantics (no-op in tests).
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "prompt: " }),
+      node(QAST_KIND.INPUT, {}, []),
+      node(QAST_KIND.TEXT, { text: " done" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "ask" }, [scriptBody]);
+    const { ctx: afterCompile } = evaluate(script, compileCtx);
+
+    const { value } = executeScript(afterCompile.env, "ask", handlers);
+    // INPUT with empty children returns null; the script returns the last TEXT value.
+    // (In real usage the host would intercept INPUT and provide input.)
+    expect(value).toBe(" done");
+  });
+
+  it("throws when script is not found in the environment", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    expect(() => executeScript(env, "nonexistent", handlers)).toThrow(
+      /cannot execute script "nonexistent"/,
+    );
   });
 });

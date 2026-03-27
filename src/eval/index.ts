@@ -1571,3 +1571,70 @@ export function makeCallableAwareHandlers(
     resolveModule: () => undefined,
   });
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 86: one runtime wrapper for pc-compatible script execution
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Execute a registered script with full pc-compatible runtime semantics.
+ *
+ * Per goal.txt §25.3 and Task 86: "pc始终指向下一条待执行指令" — the program counter
+ * always points to the next instruction to execute.  The evaluator's evalSeq provides
+ * this by evaluating nodes in sequence (advancing pc after each node) with side effects
+ * committed before advancing.
+ *
+ * This function is the ONE runtime wrapper that unifies all pc-compatible semantics
+ * for the script body:
+ *   - text  → returns vString(value) after committing side effects
+ *   - input → evaluates children (possibly suspending for host-provided input)
+ *   - call  → pushes SCRIPT frame, evaluates body via evalSeq, returns last value
+ *   - goto  → returns end signal (clears call stack, transfers to target)
+ *   - return → returns return signal carrying the body value
+ *   - end   → returns end signal (terminates script)
+ *
+ * @param env         The compileEnv (has all scripts/functions registered).
+ * @param scriptName  The name of the script to execute.
+ * @param handlers    Runtime evalCode handlers (for code expressions in the script body).
+ * @returns The final Value or EvalSignal from the script body.
+ * @throws Error if the script is not found in the environment.
+ */
+export function executeScript(
+  env: Env,
+  scriptName: string,
+  handlers: EvalHandlers,
+): { value: Value | EvalSignal; ctx: EvalCtx } {
+  if (!isCallableBound(env, scriptName)) {
+    throw new Error(
+      `[runtime] cannot execute script "${scriptName}"; no script with this name is registered`,
+    );
+  }
+
+  const entry = getCallable(env, scriptName);
+  if (!entry) {
+    throw new Error(
+      `[runtime] cannot execute script "${scriptName}"; callable lookup returned undefined`,
+    );
+  }
+
+  const scriptNode = entry.node;
+  // Per isCall: determine body children (unwrap COMPILE_BLOCK for function/macro).
+  const bodyChildren =
+    scriptNode.children.length > 0 &&
+    scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+      ? (scriptNode.children[0] as QAst).children
+      : scriptNode.children;
+
+  // Set up the runtime context: pc-compatible evaluation via evalSeq.
+  const runtimeEnv = enterScript(env, scriptName);
+  const runtimeCtx: EvalCtx = {
+    phase: PHASE.RUNTIME,
+    capabilities: RUNTIME_CAPABILITIES,
+    handlers,
+    env: runtimeEnv,
+  };
+
+  // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
+  // commit side effects, and propagate signals (return/end/goto/break/continue).
+  return evalSeq(bodyChildren, runtimeCtx);
+}
