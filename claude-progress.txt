@@ -1534,3 +1534,105 @@ Key architectural decisions
   The more specific "only valid inside quote" error would come from
   lowerElement, but for file-top, the FILE_TOP_ALLOWED error is appropriate.
 
+
+═══════════════════════════════════════════════════════════════════════
+Session 26 (2026-03-27) — Task 26: Insert unquote result into quoted AST
+═══════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 26: wire quote/unquote expansion into the pipeline's expand
+  phase so that unquote results are spliced into the quoted AST child list in
+  source order.
+- Exported lowerQuote() from src/eval/index.ts (was a private function, now
+  available for the pipeline to use).
+- Added expandAst() and expandNode() to src/pipeline/index.ts:
+  * expandAst(root, ctx) — entry point; returns the full expanded QAST
+  * expandNode(node, ctx) — recursively expands QAST nodes; returns QAst[]
+    to support splice-in effect
+  * expandChildren(children, ctx) — processes children, flattening splice results
+  * makeExpandCtx() — creates a compile-capable EvalCtx with no-op handlers
+- Key design: expandNode returns QAst[] (not QAst) so that when a <quote>
+  expands to N children (via unquote splice), those N nodes replace the single
+  quote node in the parent's children array — preserving source order.
+- Reordered pipeline stages: expand (Stage 4) now runs BEFORE compile evaluation
+  (Stage 5). This keeps expand self-contained (no dependency on compile env).
+- Updated normalize call to use expandedAst instead of parsedAst, so normalized
+  AST reflects post-expansion structure.
+- Added 8 new pipeline tests covering all key scenarios:
+  * quote at file top removed and replaced by child
+  * empty quote produces empty compile block
+  * unquote spliced before text
+  * unquote spliced between text nodes (source order preserved)
+  * quote in module body removed
+  * multiple unquotes each splice at their positions
+  * quote in function body removed
+  * expandedAst contains no quote nodes
+- Fixed lint error (unused makeQMeta import) and formatting (prettier).
+- Fixed two test navigation errors (expected compile_block → module, not module
+  directly).
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (749 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 26 marked as passing in feature_list.json
+
+Completion status
+- 26/200 tasks passing (tasks 1-26)
+
+Current worktree notes
+- Commit 56664b7: this session (Task 26: insert unquote result into quoted AST)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 27 (index 26): "Compile the IR into a bytecode
+  sequence for the narrative language VM."
+
+Key architectural decisions
+- Expand returns QAst[] (not QAst) to support the splice-in effect where a
+  single quote node can expand to multiple children in the parent. This is the
+  natural way to express "replace one position with N nodes in source order."
+- expandNode(FILE) creates a new FILE with the expanded compile block as child.
+  expandNode(COMPILE_BLOCK) and other nodes create new nodes with expanded
+  children, using spread + Object.freeze for immutability.
+- The expand context uses COMPILE_CAPABILITIES (quote/unquote allowed) with
+  no-op handlers, matching the compile evaluator's capability set.
+
+═══════════════════════════════════════════════════════════════════════
+Session 27 (2026-03-27) — Task 27: Reject attribute-level unquote
+═══════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 27: reject attribute-level unquote per goal.txt §20.4 MVP
+  rule "不做属性级 unquote" (no attribute-level unquote).
+- Added rejectAttributeUnquote() helper to src/qast/lower.ts: scans all
+  attribute values for ${...} (unquote/interpolation syntax) and throws a
+  CompileError at the attribute's source span.
+- Called rejectAttributeUnquote() in lowerElement() after extracting
+  attributes, covering every element tag uniformly regardless of nesting.
+- Added 16 new tests in src/qast/lower.test.ts covering rejection for:
+  module, function, attr, if, while, for_each, alias, import, text, goto,
+  script name attributes; plus sanity checks (plain attrs, $ without ${...},
+  span correctness, inside-module, inside-quote).
+- Error messages: "attribute \"{name}\" in <{tag}> contains ${...} unquote
+  syntax, which is not supported in attribute values; move the expression
+  into a child element or use a compile-time code evaluation"
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (765 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 27 marked as passing in feature_list.json
+
+Completion status
+- 27/200 tasks passing (tasks 1-27)
+
+Current worktree notes
+- Commit 6efbd74: this session (Task 27: reject attribute-level unquote)
+- claude-progress.txt has uncommitted Session 27 notes appended
+- No other uncommitted changes
+- Next task to implement: Task 28 (index 27): "Support unquote_splicing in quote bodies: ~a splice operator that splices a list of AST nodes into the quoted AST child list."
+
+Key architectural decisions
+- The ${...} check fires for ALL elements uniformly (blanket ban), not just
+  inside quote bodies. This is the correct interpretation: attribute unquote
+  is banned everywhere, not conditionally.
+- The check uses attr.span (not element span) for precise error location.
+- Only ${ is checked (not full ${...}) since any occurrence implies intent.
