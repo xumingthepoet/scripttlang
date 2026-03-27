@@ -3520,3 +3520,42 @@ Files changed:
 - feature_list.json: Task 68 marked as true
 
 Commit: dfa6ac4
+
+Session (2026-03-28, continued 4)
+================================================
+
+Task 69 completed: Require immediate resolution for compile-time reflection queries
+that need module metadata during expansion.
+
+Implementation:
+- No code changes needed — behavior was already implemented.
+- The distinction from Tasks 67/68 is in the resolution strategy:
+  - QFRef/QScriptRef: no env access → stores name → deferred resolution
+  - __MODULE__: reads env.currentModule → immediate resolution to module name
+  - __CALLER__: reads env.caller → immediate resolution to caller name
+  - use: calls resolveModule → immediate resolution attempt
+
+Tests added (6 new tests in src/eval/index.test.ts):
+1. __MODULE__ resolves immediately from env.currentModule (not deferred)
+2. __MODULE__ resolves correctly inside module body
+3. __MODULE__ returns null immediately if currentModule is not set
+4. __CALLER__ resolves immediately from env.caller (not deferred)
+5. __CALLER__ resolves when caller context is set by macro expander
+6. QFRef vs __MODULE__: contrasting deferred vs immediate strategies
+
+Key behavioral distinction:
+- Reflection queries MUST have metadata available at evaluation time
+- If module context is not set, they return null immediately
+- No forward-reference behavior — resolution is always immediate
+
+Verification:
+- npm run check: 1520 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 69/202 tasks passing (task 69: immediate resolution)
+
+Files changed:
+- src/eval/index.test.ts: +~170 lines (6 new tests)
+- feature_list.json: Task 69 marked as true
+
+Commit: 72981f1
