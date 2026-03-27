@@ -1636,3 +1636,57 @@ Key architectural decisions
   is banned everywhere, not conditionally.
 - The check uses attr.span (not element span) for precise error location.
 - Only ${ is checked (not full ${...}) since any occurrence implies intent.
+
+═══════════════════════════════════════════════════════════════
+Session 28 (2026-03-27) — Escape primitive values to AST nodes (Task 28)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 28: Escape primitive values into AST literal nodes that macros
+  can splice back into quoted trees.
+- The escapeToAst() function was already implemented in src/eval/index.ts as a
+  private function (used internally by lowerQuote). This session exported it as
+  a public API so that the macro system can escape primitive values into AST
+  literal nodes that macros can splice back into quoted trees.
+- Changes made:
+  * src/eval/index.ts: Changed `function escapeToAst(` to `export function
+    escapeToAst(`, and renamed internal helper `makeEscapeNode` →
+    `_makeEscapeNode` to use private convention.
+  * src/eval/index.test.ts: Added 28 comprehensive tests covering all Value
+    types: null, bool, int, float, string (including escape sequences), list,
+    map, function_ref, script_ref, VAst, plus meta/origin/ID tests.
+  * feature_list.json: Updated Task 28 passes field to true.
+
+escapeToAst behavior summary:
+- null → QCODE node with text="null"
+- boolean true/false → QCODE with text="true"/"false"
+- integers/floats → QCODE with text=String(value)
+- strings → QCODE with escaped double-quote content: backslashes doubled,
+  double-quotes escaped as \"
+- lists → QCODE with Rhai list syntax: [item1, item2, ...] (recursive)
+- maps → QCODE with Rhai map syntax: #{"key": val, ...} (recursive)
+- function_ref → QCODE with #module.name syntax
+- script_ref → QCODE with @module.name syntax
+- VAst (QAST node) → returned unchanged (already a QAST node)
+- All escaped nodes carry compiler origin and preserved source span/sourceFile
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (793 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 28 marked as passing in feature_list.json
+
+Completion status
+- 28/200 tasks passing (tasks 1-28)
+
+Current worktree notes
+- Commit 73aa7df: Task 28: escape primitive values into AST literal nodes
+- No uncommitted changes
+- Next task to implement: Task 29 (index 28)
+
+Key architectural decisions
+- escapeToAst is a public function exported from the eval module so that other
+  parts of the macro system can use it directly, not just the internal lowerQuote.
+- The internal helper was renamed to _makeEscapeNode (underscore prefix) to
+  signal it's private, consistent with JS convention.
+- All Value types are covered: primitives (null, bool, number, string), containers
+  (list, map), references (function_ref, script_ref), and VAst (QAST node).
