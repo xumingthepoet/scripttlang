@@ -3043,3 +3043,57 @@ Files changed this session
 - feature_list.json: Task 54 marked as passing
 
 Commit: 746b307 - Implement Task 54: ordered module-name resolution per goal.txt §12.4
+
+═══════════════════════════════════════════════════════════════════
+Session: 2026-03-27 (continued)
+═══════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 55: two-phase callable registration in the evaluator
+  (src/eval/index.ts) and added 9 tests (src/eval/index.test.ts).
+
+FILE handler change:
+- Phase 3 split into Phase 3a (register all moduleDefiningItems) and
+  Phase 3b (evaluate callable bodies in source order).
+- In runtime phase: Phase 3a is skipped (compileEnv already has all callables).
+  Phase 3b uses evalSeq directly for function/macro bodies to bypass
+  capability checks (function node not permitted in runtime phase).
+
+MODULE handler change (major restructure):
+- Four phases:
+  1. attrs in MODULE frame
+  2. register ALL moduleDefiningItems (including nested MODULEs) in
+     MODULE frame; callable bodies NOT evaluated in compile phase
+  3. compile-time items (temp, code, etc.) in MODULE frame (persist)
+  (Phase 3b for callable bodies handled by FILE handler's Phase 3b)
+- Key insight: Phase 2 processes MODULE children directly (via evaluate
+  call for nested MODULEs), so Phase 3a of FILE handler skips MODULE
+  items to avoid double-MODULE-frame creation.
+
+This fixes forward references:
+- Module-level code/temp items can reference any function/macro in the
+  same module (registered in Phase 2 before Phase 3 runs).
+- Function bodies can reference functions/macros defined later in the
+  same scope (all registered in Phase 1 before Phase 3b evaluates bodies).
+
+Key bug fixed during implementation:
+- MODULE handler Phase 1/2/3 weren't chaining innerCtx updates between
+  phases (each phase was using original innerCtx, not the updated one).
+  Fixed by updating innerCtx = itemCtx after each phase.
+- Phase 3b re-evaluating function nodes in runtime phase failed (function
+  not a runtime capability). Fixed by using evalSeq directly for
+  function/macro bodies in runtime phase.
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1311 tests, 0 lint errors, 0 format errors)
+- Task 55 (index 55) marked as passing in feature_list.json
+
+Completion status
+- 56/202 tasks passing (task 55: two-phase callable registration)
+
+Files changed this session
+- src/eval/index.ts: FILE Phase 3 two-phase; MODULE handler four-phase restructure
+- src/eval/index.test.ts: 9 new tests for Task 55
+- feature_list.json: Task 55 marked as passing
+
+Commit: 318c70d - Implement Task 55: two-phase callable registration per goal.txt
