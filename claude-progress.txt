@@ -683,3 +683,64 @@ Key architectural decisions made during this session
   file-level directives, not module-specific.
 - File-top temps are scoped to the file-level compile block and do NOT
   automatically enter module body scopes (goal.txt §7.4).
+
+═══════════════════════════════════════════════════════════════
+Session 12 (2026-03-27) — File-top attr visibility (Task 11)
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 11 (index 10): "Make file-top attrs visible to following
+  top-level items and following modules in the same file." per goal.txt §7.4.
+- Updated isAttr handler in src/eval/index.ts to:
+  1. Extract name and value from the QAttr node's attrs
+  2. Evaluate value via ctx.handlers.evalCode(value, ctx.env)
+  3. Store the result in the Env's values namespace via setValue()
+  This makes attrs visible through the full frame-chain lookup (MODULE→FILE)
+  to following modules and file-top items.
+- Fixed validation: added QAST_KIND.ATTR to COMPILE_BLOCK_ITEMS in
+  src/validate/index.ts so that <attr> inside the file's implicit compile
+  block (produced by lowerFile) passes structural validation.
+- Added 7 eval unit tests: attr storage, evalCode delegation, absent value,
+  compile/runtime capability checks, visibility to following items, and
+  visibility to following modules via frame-chain lookup.
+- Added 6 pipeline integration tests: file-top attr in compileEnv FILE frame,
+  visibility to following module, multiple attrs, visibility to multiple
+  modules, mixed attr+alias+module, and no diagnostics for clean sources.
+
+Key bugs fixed during development:
+  * isAttr handler did nothing (no-op) — now stores attr value in Env
+  * attr not in COMPILE_BLOCK_ITEMS — validation rejected attrs in the
+    file's implicit compile block (which wraps all file-top items)
+  * Test evalCode handlers: wrong arity (1-param instead of 2-param) caused
+    values to be stored as null in some tests; fixed by using correct
+    value expressions (string literals like '"MyApp"' matched by handlers)
+  * Prettier formatting issues resolved on test files
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (518 tests, 0 lint errors,
+  0 format errors)
+- Task 11 marked as passing in feature_list.json
+
+Completion status
+- 11/200 tasks passing (tasks 1-11: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations,
+  file-top attr visibility)
+
+Current worktree notes
+- Clean git state after commit 9c411fe
+- No uncommitted changes
+- Next task to implement: Task 12 (index 11): "Prevent file-top temps from
+  leaking into later module bodies or later file-level compile scopes."
+
+Key architectural decisions made during this session
+- File-top attrs are stored in the FILE frame's values namespace (frames[0])
+  using setValue(), making them visible via getValue() chain lookup to
+  any nested scope (module bodies, nested compile blocks).
+- attr evaluation uses handlers.evalCode() for the value expression, enabling
+  compile-time computation of attr values (e.g. mode="inline" or other
+  compile-time expressions).
+- Added QAST_KIND.ATTR to COMPILE_BLOCK_ITEMS to handle the file's implicit
+  compile block wrapper from lowerFile — without this, validation would
+  reject any <attr> at file top level.
