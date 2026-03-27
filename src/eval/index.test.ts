@@ -3956,7 +3956,179 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Task 63 — namespace separation: module/function/script/macro names vs value namespace
+// Task 69 — immediate resolution for compile-time reflection queries
+// ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt §17.4 and Task 69: compile-time reflection queries (like
+// __MODULE__ and __CALLER__) require immediate resolution of module metadata.
+//
+// Unlike forward references (QFRef/QScriptRef, Task 67) which defer resolution
+// to the validation phase, reflection queries resolve immediately by reading
+// the current module context from the Env at evaluation time.
+//
+// Key distinction:
+//   - QFRef: no env access → stores name as data → resolved later
+//   - __MODULE__: reads env.currentModule → returns module name immediately
+//   - __CALLER__: reads env.caller → returns caller name immediately
+//
+// This means reflection queries MUST have their metadata available at the point
+// of evaluation — there is no deferral. If the module context is not set,
+// they return null/undefined immediately.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 69 — immediate resolution for compile-time reflection queries", () => {
+  it("__MODULE__ resolves immediately from env.currentModule (not deferred)", () => {
+    // Unlike QFRef which stores a name for later validation, __MODULE__
+    // reads env.currentModule at evaluation time — immediate resolution.
+    const evalLog: { code: string; moduleName: string | null }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        const moduleName = moduleRefName(getModuleContext(env));
+        evalLog.push({ code, moduleName });
+        if (code === "__MODULE__") return moduleName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // At file level: no module context
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    evaluate(codeNode, ctx);
+
+    // Immediate resolution: __MODULE__ reads env.currentModule (null at file level)
+    expect(evalLog[0]!.moduleName).toBeNull();
+  });
+
+  it("__MODULE__ resolves immediately inside module (currentModule set by enterModule)", () => {
+    const evalLog: { code: string; moduleName: string | null }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        const moduleName = moduleRefName(getModuleContext(env));
+        evalLog.push({ code, moduleName });
+        if (code === "__MODULE__") return moduleName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [
+      node(QAST_KIND.CODE, { text: "__MODULE__" }),
+    ]);
+
+    evaluate(mod, ctx);
+
+    // Immediate resolution: module context set before body evaluation
+    expect(evalLog[0]!.moduleName).toBe("Game");
+  });
+
+  it("__MODULE__ returns null immediately if currentModule is not set (no deferral)", () => {
+    // If env.currentModule is null, __MODULE__ returns null immediately.
+    // There is no "unresolved" state — it resolves right now (to null).
+    const evalLog: { code: string; moduleName: string | null }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        const moduleName = moduleRefName(getModuleContext(env));
+        evalLog.push({ code, moduleName });
+        if (code === "__MODULE__") return moduleName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Manually set module context to null
+    const baseEnv = setModuleContext(emptyEnv(PHASE.COMPILE), null);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    evaluate(codeNode, ctx);
+
+    // Immediate resolution to null — no forward-reference behavior
+    expect(evalLog[0]!.moduleName).toBeNull();
+  });
+
+  it("__CALLER__ resolves immediately from env.caller (not deferred)", () => {
+    const evalLog: { code: string; callerName: string | null }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getCallerContext>[0]) => {
+        const callerName = callerRefName(getCallerContext(env));
+        evalLog.push({ code, callerName });
+        if (code === "__CALLER__") return callerName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+
+    // Immediate resolution: __CALLER__ reads env.caller (null outside macro)
+    expect(evalLog[0]!.callerName).toBeNull();
+  });
+
+  it("__CALLER__ resolves immediately when caller context is set by macro expander", () => {
+    const evalLog: { code: string; callerName: string | null }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getCallerContext>[0]) => {
+        const callerName = callerRefName(getCallerContext(env));
+        evalLog.push({ code, callerName });
+        if (code === "__CALLER__") return callerName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Simulate macro expander setting caller context
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "Client" }),
+      name: "Client",
+      loc: { line: 1, col: 1 },
+    };
+    const callerEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(callerEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+
+    // Immediate resolution: caller context is set, so __CALLER__ resolves to it
+    expect(evalLog[0]!.callerName).toBe("Client");
+  });
+
+  it("QFRef (forward ref) vs __MODULE__ (immediate): different resolution strategies", () => {
+    // This test contrasts the two strategies:
+    //   QFRef: no resolution attempt → returns vFunctionRef with raw name
+    //   __MODULE__: reads env.currentModule → returns module name or null
+    const evalLog: { code: string; result: unknown }[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        const moduleName = moduleRefName(getModuleContext(env));
+        evalLog.push({ code, result: moduleName });
+        if (code === "__MODULE__") return moduleName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // QFRef: no resolution, just returns vFunctionRef (no env access)
+    const frefNode = makeQFRef(0, "Game.greet", SPAN);
+    const { value: frefVal } = evaluate(frefNode, ctx);
+    expect((frefVal as VFunctionRef).type).toBe("function_ref");
+
+    // __MODULE__: reads env.currentModule (null at file level)
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog[0]!.result).toBeNull();
+
+    // These are two completely different resolution strategies
+  });
+});
 //
 // Per goal.txt §12.1 and §13.2: module names, function names, script names,
 // and macro names are kept in separate namespaces from the value namespace
