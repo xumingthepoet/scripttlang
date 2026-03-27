@@ -7,8 +7,8 @@ REPO_ROOT="${SCRIPT_DIR}"
 cd "${REPO_ROOT}"
 
 PROMPT_FILE="${REPO_ROOT}/docs/prompts/coding_prompt.md"
+RESUME_PROMPT_FILE="${REPO_ROOT}/docs/prompts/resume-coding_prompt.md"
 MAX_ROUNDS="${1:-1000}"
-CLAUDE_LOOP_TEST_CMD="${CLAUDE_LOOP_TEST_CMD:-}"
 MINIMAX_API_KEY='sk-cp-aeAJDl7VGOCjblST-3fQYvCNi7tYA2tK_2akcvDRsYaQFjgHDLswqPzf8obZkpA5yUgj_qH-NaNenRxGi4rmBcHLGVQLopRm5bTUglttroEi_IIqyHQ19_Q'
 MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 MINIMAX_MODEL_NAME="MiniMax-M*"
@@ -17,6 +17,17 @@ MINIMAX_RETRY_SLEEP_SECONDS=300
 child_pid=""
 interrupted=0
 LAST_OUTPUT_FILE=""
+CLAUDE_OUTPUT_VALID=0
+CLAUDE_CONTEXT_TOKENS=""
+CLAUDE_REMAINING_CONTEXT_TOKENS=""
+CLAUDE_SESSION_ID=""
+
+reset_claude_output_metadata() {
+  CLAUDE_OUTPUT_VALID=0
+  CLAUDE_CONTEXT_TOKENS=""
+  CLAUDE_REMAINING_CONTEXT_TOKENS=""
+  CLAUDE_SESSION_ID=""
+}
 
 usage() {
   cat <<'EOF'
@@ -26,7 +37,8 @@ Usage:
 Behavior:
   - Read docs/prompts/coding_prompt.md each round and send it as the only prompt.
   - Run 1000 rounds by default.
-  - Before each real LLM call, check MiniMax-M* quota pace and wait if usage is ahead of time progress.
+  - Before each LLM call, check MiniMax-M* quota pace and wait if usage is ahead of time progress.
+  - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
   - If a round fails, log the error and continue directly to the next round.
 EOF
 }
@@ -46,19 +58,12 @@ if [[ ! -f "${PROMPT_FILE}" ]]; then
   exit 1
 fi
 
-if [[ -z "${CLAUDE_LOOP_TEST_CMD}" ]] && ! command -v claude >/dev/null 2>&1; then
-  echo "claude CLI is required for ./coding-task-loop.sh" >&2
-  exit 1
-fi
-
-if [[ -z "${CLAUDE_LOOP_TEST_CMD}" ]]; then
-  for required_cmd in curl jq python3; do
-    if ! command -v "${required_cmd}" >/dev/null 2>&1; then
-      echo "${required_cmd} is required for ./coding-task-loop.sh" >&2
-      exit 1
-    fi
-  done
-fi
+for required_cmd in claude curl jq python3; do
+  if ! command -v "${required_cmd}" >/dev/null 2>&1; then
+    echo "${required_cmd} is required for ./coding-task-loop.sh" >&2
+    exit 1
+  fi
+done
 
 command_exists() {
   command -v "$1" >/dev/null 2>&1
@@ -155,6 +160,106 @@ format_duration() {
   printf '%dh %dm %ds' "${hours}" "${minutes}" "${seconds}"
 }
 
+print_claude_round_summary() {
+  local output_file="$1"
+  local metadata=""
+  local result_file=""
+  local cache_creation_input_tokens=0
+  local cache_read_input_tokens=0
+  local context_window=0
+  local context_tokens=""
+  local input_tokens=0
+  local session_id=""
+
+  reset_claude_output_metadata
+  result_file="$(mktemp)"
+
+  if metadata="$(
+    jq -er '
+    if (.result | type) == "string"
+      and (.session_id | type) == "string"
+      and (.session_id | length) > 0
+      and (.usage.input_tokens | type) == "number"
+      and (.usage.cache_read_input_tokens | type) == "number"
+      and (.usage.cache_creation_input_tokens | type) == "number"
+      and (.modelUsage | type) == "object"
+      and (.modelUsage | length) > 0
+      and ((.modelUsage | to_entries[0].value.contextWindow) | type) == "number"
+    then [
+      .session_id,
+      (.usage.input_tokens | tostring),
+      (.usage.cache_read_input_tokens | tostring),
+      (.usage.cache_creation_input_tokens | tostring),
+      ((.modelUsage | to_entries[0].value.contextWindow) | tostring)
+    ] | @tsv
+    else empty
+    end
+  ' "${output_file}"
+  )"; then
+    IFS=$'\t' read -r session_id input_tokens cache_read_input_tokens cache_creation_input_tokens context_window <<< "${metadata}"
+    context_tokens=$((input_tokens + cache_read_input_tokens + cache_creation_input_tokens))
+    CLAUDE_OUTPUT_VALID=1
+    CLAUDE_CONTEXT_TOKENS="${context_tokens}"
+    CLAUDE_REMAINING_CONTEXT_TOKENS="$((context_window - context_tokens))"
+    CLAUDE_SESSION_ID="${session_id}"
+    jq -r '.result' "${output_file}" > "${result_file}"
+    echo "--- output (last 5 lines) ---"
+    tail -5 "${result_file}" || true
+    echo "context tokens used: ${CLAUDE_CONTEXT_TOKENS}"
+    echo "remaining context tokens: ${CLAUDE_REMAINING_CONTEXT_TOKENS}"
+    echo "--------------------------------"
+    rm -f "${result_file}"
+    return 0
+  fi
+
+  echo "--- output (last 5 lines) ---"
+  tail -5 "${output_file}" || true
+  echo "context tokens used: N/A"
+  echo "remaining context tokens: N/A"
+  echo "--------------------------------"
+  rm -f "${result_file}"
+  return 1
+}
+
+run_claude_request() {
+  local prompt="$1"
+  local use_quota_check="$2"
+  local resume_session_id="${3:-}"
+  local request_start_label=""
+  local request_start_seconds=0
+  local request_duration_seconds=0
+  local claude_status=0
+  local -a claude_cmd=(claude -p --output-format json --dangerously-skip-permissions)
+
+  if [[ "${use_quota_check}" == "1" ]]; then
+    wait_for_minimax_quota_window
+  fi
+
+  if [[ -n "${resume_session_id}" ]]; then
+    claude_cmd+=(-r "${resume_session_id}")
+  fi
+  claude_cmd+=("${prompt}")
+
+  request_start_label="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  request_start_seconds="$(date +%s)"
+  echo "llm start time: ${request_start_label}"
+  run_and_capture "${claude_cmd[@]}"
+  claude_status="${LAST_STATUS}"
+  request_duration_seconds="$(( $(date +%s) - request_start_seconds ))"
+
+  echo "claude exit code: ${claude_status}"
+  echo "round duration: $(format_duration "${request_duration_seconds}")"
+  print_claude_round_summary "${LAST_OUTPUT_FILE}" || true
+  cleanup_last_output_file
+
+  if [[ "${interrupted}" -ne 0 ]]; then
+    echo "Interrupted while claude was running, exiting."
+    exit 130
+  fi
+
+  return "${claude_status}"
+}
+
 wait_for_minimax_quota_window() {
   local quota_fields=""
   local quota_total=0
@@ -168,11 +273,6 @@ wait_for_minimax_quota_window() {
   local window_remaining_seconds=0
   local allowed_status=""
   local status_label=""
-
-  if [[ -n "${CLAUDE_LOOP_TEST_CMD}" ]]; then
-    echo "Skipping MiniMax quota check in CLAUDE_LOOP_TEST_CMD mode."
-    return 0
-  fi
 
   while true; do
     if [[ "${interrupted}" -ne 0 ]]; then
@@ -281,8 +381,7 @@ wait_for_minimax_quota_window() {
 }
 
 for ((round = 1; round <= MAX_ROUNDS; round++)); do
-  local_round_start_seconds=0
-  local_round_duration_seconds=0
+  resume_count=0
 
   if [[ "${interrupted}" -ne 0 ]]; then
     echo "Interrupted before round ${round}, exiting."
@@ -290,40 +389,57 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
   fi
 
   echo "===== Round ${round}/${MAX_ROUNDS}: ${PROMPT_FILE} ====="
-  wait_for_minimax_quota_window
 
   if ! prompt="$(cat "${PROMPT_FILE}")"; then
     echo "Failed to read prompt file in round ${round}; continuing."
     continue
   fi
 
-  if [[ -n "${CLAUDE_LOOP_TEST_CMD}" ]]; then
-    claude_cmd=(bash -lc "${CLAUDE_LOOP_TEST_CMD}")
-  else
-    claude_cmd=(claude -p --dangerously-skip-permissions "${prompt}")
-  fi
-
-  local_round_start_seconds="$(date +%s)"
-  run_and_capture "${claude_cmd[@]}"
-  claude_status="${LAST_STATUS}"
-  local_round_duration_seconds="$(( $(date +%s) - local_round_start_seconds ))"
-
-  echo "claude exit code: ${claude_status}"
-  echo "round duration: $(format_duration "${local_round_duration_seconds}")"
-  echo "--- output (last 5 lines) ---"
-  tail -5 "${LAST_OUTPUT_FILE}" || true
-  echo "--------------------------------"
-  cleanup_last_output_file
-
-  if [[ "${interrupted}" -ne 0 ]]; then
-    echo "Interrupted while claude was running, exiting."
-    exit 130
-  fi
-
-  if [[ "${claude_status}" -ne 0 ]]; then
+  if ! run_claude_request "${prompt}" 1; then
+    echo "resume triggered: no"
     echo "Round ${round} failed; continuing to next round."
     continue
   fi
+
+  if [[ "${CLAUDE_OUTPUT_VALID}" -ne 1 ]] || [[ -z "${CLAUDE_SESSION_ID}" ]] || [[ -z "${CLAUDE_REMAINING_CONTEXT_TOKENS}" ]] || (( CLAUDE_REMAINING_CONTEXT_TOKENS <= 50000 )); then
+    echo "resume triggered: no"
+    echo "Round ${round} finished."
+    continue
+  fi
+
+  echo "resume triggered: yes"
+  resume_session_id="${CLAUDE_SESSION_ID}"
+  resume_remaining_context_tokens="${CLAUDE_REMAINING_CONTEXT_TOKENS}"
+
+  while (( resume_remaining_context_tokens > 50000 )); do
+    resume_count=$((resume_count + 1))
+    echo "===== Resume ${resume_count} after round ${round} ====="
+
+    if [[ ! -f "${RESUME_PROMPT_FILE}" ]]; then
+      echo "Resume prompt file not found: ${RESUME_PROMPT_FILE}"
+      echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
+      break
+    fi
+
+    if ! resume_prompt="$(cat "${RESUME_PROMPT_FILE}")"; then
+      echo "Failed to read resume prompt file for resume ${resume_count}."
+      echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
+      break
+    fi
+
+    if ! run_claude_request "${resume_prompt}" 0 "${resume_session_id}"; then
+      echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
+      break
+    fi
+
+    if [[ "${CLAUDE_OUTPUT_VALID}" -ne 1 ]] || [[ -z "${CLAUDE_SESSION_ID}" ]] || [[ -z "${CLAUDE_REMAINING_CONTEXT_TOKENS}" ]]; then
+      echo "Resume ${resume_count} output could not be parsed; breaking resume loop and continuing to next round."
+      break
+    fi
+
+    resume_session_id="${CLAUDE_SESSION_ID}"
+    resume_remaining_context_tokens="${CLAUDE_REMAINING_CONTEXT_TOKENS}"
+  done
 
   echo "Round ${round} finished."
 done
