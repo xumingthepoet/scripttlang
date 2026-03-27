@@ -62,6 +62,7 @@ import {
   setModuleContext,
   setCallerContext,
   moduleRefName,
+  callerRefName,
   enterModule,
   leaveModule,
   enterFunction,
@@ -848,6 +849,48 @@ describe("__MODULE__ / __CALLER__ context", () => {
     const env1 = setModuleContext(env0, shopRef);
     expect(moduleRefName(getModuleContext(env0))).toBe("Game");
     expect(moduleRefName(getModuleContext(env1))).toBe("Shop");
+  });
+
+  // ── callerRefName ─────────────────────────────────────────────────────────
+  // Task 62: __CALLER__ exposure helper
+
+  it("callerRefName returns null for null caller", () => {
+    expect(callerRefName(null)).toBeNull();
+  });
+
+  it("callerRefName returns the caller module name string from a ModuleRef", () => {
+    expect(callerRefName(gameRef)).toBe("Game");
+  });
+
+  it("callerRefName works with nested module names", () => {
+    const nestedRef = makeRef("Game.UI");
+    expect(callerRefName(nestedRef)).toBe("Game.UI");
+  });
+
+  it("callerRefName is consistent with getCallerContext", () => {
+    const caller = makeRef("CallerMod");
+    const env = setCallerContext(emptyEnv(), caller);
+    expect(callerRefName(getCallerContext(env))).toBe("CallerMod");
+  });
+
+  it("callerRefName returns null when caller context is null", () => {
+    expect(callerRefName(getCallerContext(emptyEnv()))).toBeNull();
+  });
+
+  it("callerRefName result changes when caller context is updated", () => {
+    const env0 = setCallerContext(emptyEnv(), gameRef);
+    const shopRef = makeRef("Shop");
+    const env1 = setCallerContext(env0, shopRef);
+    expect(callerRefName(getCallerContext(env0))).toBe("Game");
+    expect(callerRefName(getCallerContext(env1))).toBe("Shop");
+  });
+
+  it("callerRefName returns null when caller is explicitly set to null", () => {
+    const caller = makeRef("SomeCaller");
+    const envWithCaller = setCallerContext(emptyEnv(), caller);
+    const envWithoutCaller = setCallerContext(envWithCaller, null);
+    expect(callerRefName(getCallerContext(envWithCaller))).toBe("SomeCaller");
+    expect(callerRefName(getCallerContext(envWithoutCaller))).toBeNull();
   });
 });
 

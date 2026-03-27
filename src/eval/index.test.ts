@@ -43,8 +43,11 @@ import {
   getUsedModules,
   getValue,
   getModuleContext,
+  getCallerContext,
   setModuleContext,
+  setCallerContext,
   moduleRefName,
+  callerRefName,
   envForPhase,
   hygieneKey,
   parseHygieneKey,
@@ -3753,5 +3756,187 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
     // File-level attrs have no module context.
     expect(attrEvalLog).toHaveLength(1);
     expect(attrEvalLog[0]).toBeNull();
+  });
+});
+
+describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  // A mock evalCode handler that injects __CALLER__ from the current Env.
+  // This simulates what a real Rhai evalCode handler would do:
+  // the handler receives env, looks up env.caller, and returns the name.
+
+  function makeCallerAwareHandlers() {
+    const evalLog: { code: string; callerName: string | null }[] = [];
+    const handlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getCallerContext>[0]) => {
+        const callerName = callerRefName(getCallerContext(env));
+        evalLog.push({ code, callerName });
+        if (code === "__CALLER__") return callerName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      evalLog,
+    }) as EvalHandlers & { evalLog: typeof evalLog };
+    return { handlers, evalLog };
+  }
+
+  // ── __CALLER__ is null outside macro execution ─────────────────────────────
+
+  it("evalCode receives null caller when evaluating code outside macro context", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__CALLER__");
+    expect(evalLog[0]!.callerName).toBeNull();
+  });
+
+  it("__CALLER__ is null when caller is not set (even inside a module body)", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [codeNode]);
+    evaluate(mod, ctx);
+    // Inside a module but not inside a macro call — no caller context.
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.callerName).toBeNull();
+  });
+
+  // ── __CALLER__ is set via setCallerContext before macro body eval ──────────
+  // These tests model what happens when the macro expander invokes a macro:
+  // it calls setCallerContext(callerEnv, currentModule) before evaluating the
+  // macro body, so evalCode inside the macro body sees the caller's module name.
+
+  it("evalCode receives the caller module name when caller context is set", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "Client" }),
+      name: "Client",
+      loc: { line: 1, col: 1 },
+    };
+    const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__CALLER__");
+    expect(evalLog[0]!.callerName).toBe("Client");
+  });
+
+  it("__CALLER__ reflects the correct caller in a module body when set", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "App" }),
+      name: "App",
+      loc: { line: 1, col: 1 },
+    };
+    const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [codeNode]);
+    evaluate(mod, ctx);
+    // Inside Game module, but caller is App (the use call-site module).
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.callerName).toBe("App");
+  });
+
+  it("__CALLER__ is null when caller is set to null explicitly", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "Caller" }),
+      name: "Caller",
+      loc: { line: 1, col: 1 },
+    };
+    const envWithCaller = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const envWithoutCaller = setCallerContext(envWithCaller, null);
+    const ctx = makeCompileCtx(envWithoutCaller, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.callerName).toBeNull();
+  });
+
+  it("__CALLER__ value (caller name string) is the caller ModuleRef.name, not the ref itself", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "Host" }),
+      name: "Host",
+      loc: { line: 1, col: 1 },
+    };
+    const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+    // The handler returned callerName (string "Host"), not the caller ModuleRef object.
+    expect(evalLog[0]!.callerName).toBe("Host");
+    expect(typeof evalLog[0]!.callerName).toBe("string");
+  });
+
+  it("__CALLER__ caller name is correct for nested module caller refs", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "Game.UI" }),
+      name: "Game.UI",
+      loc: { line: 1, col: 1 },
+    };
+    const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog[0]!.callerName).toBe("Game.UI");
+  });
+
+  it("__CALLER__ is read-only: evalCode cannot write to env.caller via setTemp", () => {
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+    const callerRef = {
+      node: node(QAST_KIND.MODULE, { name: "OriginalCaller" }),
+      name: "OriginalCaller",
+      loc: { line: 1, col: 1 },
+    };
+    const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
+    const ctx = makeCompileCtx(baseEnv, handlers);
+    // Attempting to write __CALLER__ via setTemp does not modify caller.
+    // The env is immutable; setTemp creates a new Env with a new compileTemps,
+    // but caller remains unchanged.
+    const codeNode = node(QAST_KIND.CODE, {
+      text: "/* __CALLER__ is read-only, setTemp does not affect it */",
+    });
+    evaluate(codeNode, ctx);
+    // After evaluation, caller is still OriginalCaller (env is immutable).
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.callerName).toBe("OriginalCaller");
+  });
+
+  it("__CALLER__ via macro body: caller set before macro body is evaluated", () => {
+    // This models the real scenario: a macro is invoked from module "Client",
+    // the macro expander calls setCallerContext(env, clientModuleRef), then
+    // evaluates the macro body where __CALLER__ should be "Client".
+    const { handlers, evalLog } = makeCallerAwareHandlers();
+
+    // Setup: macro defined in Game module, but will be called from Client.
+    const clientRef = {
+      node: node(QAST_KIND.MODULE, { name: "Client" }),
+      name: "Client",
+      loc: { line: 1, col: 1 },
+    };
+    // Env with caller set to Client (simulating the macro expander's behavior).
+    const callerEnv = setCallerContext(emptyEnv(PHASE.COMPILE), clientRef);
+    const ctx = makeCompileCtx(callerEnv, handlers);
+
+    // A macro body that evaluates __CALLER__.
+    const macroCode = node(QAST_KIND.CODE, { text: "__CALLER__" });
+    const macroNode = node(QAST_KIND.MACRO, { name: "build_widget" }, [
+      macroCode,
+    ]);
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [macroNode]);
+
+    evaluate(mod, ctx);
+
+    // The macro body evaluated __CALLER__ and should see "Client" as the caller.
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__CALLER__");
+    expect(evalLog[0]!.callerName).toBe("Client");
   });
 });

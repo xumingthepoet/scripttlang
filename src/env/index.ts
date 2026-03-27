@@ -832,6 +832,24 @@ export function moduleRefName(ref: ModuleRef | null): string | null {
 }
 
 /**
+ * Extract the module name string from a caller ModuleRef, or null if there is no caller.
+ *
+ * This is the canonical way to obtain the `__CALLER__` value that should be
+ * injected into the Rhai evaluation scope by the evalCode handler when evaluating
+ * code inside a macro body.
+ *
+ * Per goal.txt §17.6: __CALLER__ is the compile-time caller context, only
+ * visible inside macro execution. It reflects the call-site module context.
+ *
+ * Usage in an evalCode handler:
+ *   const callerName = callerRefName(getCallerContext(env));
+ *   // inject callerName as the "__CALLER__" variable in the Rhai scope
+ */
+export function callerRefName(ref: ModuleRef | null): string | null {
+  return ref?.name ?? null;
+}
+
+/**
  * Return a NEW Env with the currentModule field set to `ref`.
  * This is called when entering a module body during expand.
  */
