@@ -832,3 +832,227 @@ describe("canonical QAST shape", () => {
     }
   });
 });
+
+/**
+ * Task 21 — Mixed file fixture lowering.
+ *
+ * Verifies that a single source file containing ALL allowed file-top elements
+ * (module, attr, temp, code, if, while, break, continue, group, alias,
+ * import, require, use) is correctly lowered into canonical QAST with a
+ * file-level compile block wrapping the items in source order.
+ */
+describe("Task 21: mixed file fixture lowering", () => {
+  it("lowers a mixed file fixture with all allowed file-top elements", () => {
+    // This fixture exercises every allowed file-top element in one pass.
+    const src = `<alias as="G" from="Game"/>
+<import function="format" from="Utils"/>
+<require module="Macros"/>
+<use module="MyMacros" opts="foo: 1"/>
+<attr name="title" mode="persist" value="My Game"/>
+<temp name="counter" init="0"/>
+<code>let x = 1;</code>
+<if when="debug"><code>log("on")</code></if>
+<while when="running"><code>step()</code></while>
+<for_each from="items" as="item"><code>item</code></for_each>
+<group><module name="G"/></group>
+<module name="Game"/>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    // File-level structure: file → compile_block → items
+    expect(qfile.kind).toBe(QAST_KIND.FILE);
+    expect(qfile.children.length).toBe(1);
+    expect(qfile.children[0].kind).toBe(QAST_KIND.COMPILE_BLOCK);
+
+    const items = qfile.children[0].children;
+    // 12 items in source order
+    expect(items.length).toBe(12);
+
+    // Verify each kind appears in source order
+    expect(items[0].kind).toBe(QAST_KIND.ALIAS);
+    expect(attr(items[0], "as")).toBe("G");
+    expect(attr(items[0], "from")).toBe("Game");
+
+    expect(items[1].kind).toBe(QAST_KIND.IMPORT);
+    expect(attr(items[1], "function")).toBe("format");
+    expect(attr(items[1], "from")).toBe("Utils");
+
+    expect(items[2].kind).toBe(QAST_KIND.REQUIRE);
+    expect(attr(items[2], "module")).toBe("Macros");
+
+    expect(items[3].kind).toBe(QAST_KIND.USE);
+    expect(attr(items[3], "module")).toBe("MyMacros");
+    expect(attr(items[3], "opts")).toBe("foo: 1");
+
+    expect(items[4].kind).toBe(QAST_KIND.ATTR);
+    expect(attr(items[4], "name")).toBe("title");
+    expect(attr(items[4], "mode")).toBe("persist");
+    expect(attr(items[4], "value")).toBe("My Game");
+
+    expect(items[5].kind).toBe(QAST_KIND.TEMP);
+    expect(attr(items[5], "name")).toBe("counter");
+    expect(attr(items[5], "init")).toBe("0");
+
+    expect(items[6].kind).toBe(QAST_KIND.CODE);
+    expect(attr(items[6], "text")).toBe("let x = 1;");
+
+    expect(items[7].kind).toBe(QAST_KIND.IF);
+    expect(attr(items[7], "when")).toBe("debug");
+    expect(items[7].children.length).toBe(1);
+    expect(items[7].children[0].kind).toBe(QAST_KIND.CODE);
+
+    expect(items[8].kind).toBe(QAST_KIND.WHILE);
+    expect(attr(items[8], "when")).toBe("running");
+    expect(items[8].children.length).toBe(1);
+    expect(items[8].children[0].kind).toBe(QAST_KIND.CODE);
+
+    expect(items[9].kind).toBe(QAST_KIND.FOR_EACH);
+    expect(attr(items[9], "from")).toBe("items");
+    expect(attr(items[9], "as")).toBe("item");
+    expect(items[9].children.length).toBe(1);
+    expect(items[9].children[0].kind).toBe(QAST_KIND.CODE);
+
+    expect(items[10].kind).toBe(QAST_KIND.GROUP);
+    expect(items[10].children.length).toBe(1);
+    expect(items[10].children[0].kind).toBe(QAST_KIND.MODULE);
+
+    expect(items[11].kind).toBe(QAST_KIND.MODULE);
+    expect(attr(items[11], "name")).toBe("Game");
+  });
+
+  it("preserves source order for mixed file elements", () => {
+    // Verifies that a file with interleaved elements preserves exact order.
+    const src = `<attr name="a" mode="persist" value="1"/>
+<code>x = 1;</code>
+<alias as="G" from="Game"/>
+<code>x = 2;</code>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+    const items = qfile.children[0].children;
+
+    expect(items.length).toBe(4);
+    expect(items[0].kind).toBe(QAST_KIND.ATTR);
+    expect(items[1].kind).toBe(QAST_KIND.CODE);
+    expect(items[2].kind).toBe(QAST_KIND.ALIAS);
+    expect(items[3].kind).toBe(QAST_KIND.CODE);
+  });
+
+  it("mixed file with module containing mixed body is lowered correctly", () => {
+    // A file-level module whose body contains multiple element types
+    const src = `<module name="Game">
+  <attr name="v" mode="persist" value="1"/>
+  <var name="score"/>
+  <temp name="t" init="0"/>
+  <function name="add" args="a,b"><code>a + b</code></function>
+  <macro name="m"><code>quote{ 1 }</code></macro>
+  <script name="main">
+    <text>Hello</text>
+    <input bind="name" prompt="Name:"/>
+    <if when="debug"><code>log("on")</code></if>
+    <while when="running"><code>step()</code></while>
+    <for_each from="xs" as="x"><code>x</code></for_each>
+    <group><text>grouped</text></group>
+  </script>
+</module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const mod = qfile.children[0].children[0];
+    expect(mod.kind).toBe(QAST_KIND.MODULE);
+    expect(mod.children.length).toBe(6); // attr, var, temp, function, macro, script
+
+    // Script children: text, input, if, while, for_each, group
+    const script = mod.children[5];
+    expect(script.kind).toBe(QAST_KIND.SCRIPT);
+    expect(script.children.length).toBe(6);
+    expect(script.children[0].kind).toBe(QAST_KIND.TEXT);
+    expect(script.children[1].kind).toBe(QAST_KIND.INPUT);
+    expect(script.children[2].kind).toBe(QAST_KIND.IF);
+    expect(script.children[3].kind).toBe(QAST_KIND.WHILE);
+    expect(script.children[4].kind).toBe(QAST_KIND.FOR_EACH);
+    expect(script.children[5].kind).toBe(QAST_KIND.GROUP);
+  });
+
+  it("all nodes in mixed fixture have canonical shape", () => {
+    const src = `<alias as="G" from="Game"/>
+<import function="f" from="M"/>
+<require module="Macros"/>
+<use module="MyMacros"/>
+<attr name="a" mode="persist" value="1"/>
+<temp name="t"/>
+<code>x = 1;</code>
+<if when="x"><code>x</code></if>
+<while when="true"><code>x</code></while>
+<for_each from="xs" as="x"><code>x</code></for_each>
+<group><code>x</code></group>
+<module name="M"/>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    function assertCanonicalShape(node: QAst): void {
+      expect(typeof node.id).toBe("number");
+      expect(typeof node.kind).toBe("string");
+      expect(typeof node.head).toBe("string");
+      expect(node.attrs).toBeInstanceOf(Map);
+      expect(Array.isArray(node.children)).toBe(true);
+      expect(Object.isFrozen(node.children)).toBe(true);
+      expect(node.meta.span).toBeDefined();
+    }
+
+    function walkAllNodes(node: QAst): void {
+      assertCanonicalShape(node);
+      for (const child of node.children) {
+        walkAllNodes(child);
+      }
+    }
+
+    expect(() => walkAllNodes(qfile)).not.toThrow();
+  });
+
+  it("nested mixed fixture: outer module + inner module with all element types", () => {
+    const src = `<module name="Outer">
+  <alias as="G" from="Game"/>
+  <attr name="v" mode="persist" value="1"/>
+  <temp name="outer_t" init="0"/>
+  <code>x = 1;</code>
+  <module name="Inner">
+    <alias as="H" from="Helper"/>
+    <import function="help" from="Helpers"/>
+    <require module="InnerMacros"/>
+    <use module="InnerMacros"/>
+    <attr name="inner_v" mode="persist" value="2"/>
+    <temp name="inner_t" init="0"/>
+    <code>y = 2;</code>
+    <if when="y"><code>y</code></if>
+    <while when="y"><code>y = y - 1</code></while>
+    <for_each from="zs" as="z"><code>z</code></for_each>
+    <group><code>z</code></group>
+    <function name="inner_f" args="a,b"><code>a + b</code></function>
+    <macro name="inner_m"><code>quote{ 1 }</code></macro>
+    <var name="inner_var"/>
+    <script name="inner_s"><text>inner</text></script>
+  </module>
+  <function name="outer_f"><code>1</code></function>
+  <script name="outer_s"><text>outer</text></script>
+</module>`;
+    const doc = parseXml(src);
+    const qfile = lowerFile(doc);
+
+    const outer = qfile.children[0].children[0];
+    expect(outer.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(outer, "name")).toBe("Outer");
+    // outer children: alias, attr, temp, code, inner module, function, script = 7
+    expect(outer.children.length).toBe(7);
+
+    const inner = outer.children[4];
+    expect(inner.kind).toBe(QAST_KIND.MODULE);
+    expect(attr(inner, "name")).toBe("Inner");
+    // inner children: alias, import, require, use, attr, temp, code, if, while, for_each, group, function, macro, var, script = 15
+    expect(inner.children.length).toBe(15);
+
+    const innerScript = inner.children[14];
+    expect(innerScript.kind).toBe(QAST_KIND.SCRIPT);
+    expect(innerScript.children.length).toBe(1);
+    expect(innerScript.children[0].kind).toBe(QAST_KIND.TEXT);
+  });
+});
