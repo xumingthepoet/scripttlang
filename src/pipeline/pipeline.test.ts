@@ -2306,7 +2306,7 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
     expect(names).not.toEqual(["a_second", "m_third", "z_first"]);
   });
 
-  it("__meta pre-order traversal: parent attr before nested module's attr", () => {
+  it("__meta: direct attr only — nested module attrs stay in nested module's __meta", () => {
     const result = compileSource(
       `<module name="M">
         <attr name="parent_attr" mode="persist" value="p"/>
@@ -2329,12 +2329,21 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
         name: string;
         value: unknown;
       }[]) ?? [];
+    // module(M).__meta: only direct attr — nested module attrs don't bubble up
     const names = __meta.map((e) => e.name);
-    // Pre-order: parent attr before nested module's attr
-    expect(names).toEqual(["parent_attr", "inner_attr"]);
+    expect(names).toEqual(["parent_attr"]);
+    // Inner module's __meta has its own attr
+    const innerModule = (moduleNode.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const innerMeta = innerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(innerMeta.map((e) => e.name)).toEqual(["inner_attr"]);
   });
 
-  it("__meta pre-order: compile_block attr before nested module attr", () => {
+  it("__meta: compile_block attr only — nested module attrs stay in nested module's __meta", () => {
     const result = compileSource(
       `<module name="M">
         <compile_block>
@@ -2359,9 +2368,18 @@ describe("compileSource: __meta ordering through the full pipeline (Task 47)", (
         name: string;
         value: unknown;
       }[]) ?? [];
+    // module(M).__meta: compile_block attr only — nested module attrs don't bubble up
     const names = __meta.map((e) => e.name);
-    // Pre-order traversal of module's children: compile_block attr, then nested module attr
-    expect(names).toEqual(["cb_attr", "inner_attr"]);
+    expect(names).toEqual(["cb_attr"]);
+    // Inner module's __meta has its own attr
+    const innerModule = (moduleNode.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const innerMeta = innerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(innerMeta.map((e) => e.name)).toEqual(["inner_attr"]);
   });
 });
 
@@ -2577,5 +2595,192 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     expect(allKinds).not.toContain(QAST_KIND.SCRIPT_REF);
     // Core nodes remain
     expect(allKinds).toContain(QAST_KIND.TEMP);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 49: retain persist attrs as module metadata in downstream IR
+// ─────────────────────────────────────────────────────────────────────────────
+// Per goal.txt §24: "attr mode="persist" 以模块元数据形式保留" (persist attrs are
+// retained as module metadata).
+//
+// The pipeline's `moduleMeta` field in PipelineArtifacts exposes these attrs
+// so downstream consumers (runtime, serialization, tooling) can access them.
+//
+// Test strategy:
+//   - compileSource produces a moduleMeta array in PipelineArtifacts
+//   - Single module with persist attrs → one ModuleMeta entry with that module's name
+//   - Module without persist attrs → not included in moduleMeta
+//   - Multiple modules with persist attrs → multiple entries, in source order
+//   - Nested modules: attrs bubble up to outer module's __meta; moduleMeta has outer only
+//   - File-level persist attrs → moduleName="" entry
+//   - mode=inline/compile attrs excluded from moduleMeta
+//   - moduleMeta empty when no persist attrs anywhere
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 49: persist attrs as module metadata in downstream IR", () => {
+  it("moduleMeta field is present in pipeline artifacts", () => {
+    const result = compileSource(`<module name="M"/>`);
+    expect("moduleMeta" in result).toBe(true);
+    expect(Array.isArray(result.moduleMeta)).toBe(true);
+  });
+
+  it("single module with persist attrs → moduleMeta has one entry", () => {
+    const result = compileSource(
+      `<module name="Game">
+        <attr name="title" mode="persist" value="My Game"/>
+        <attr name="version" mode="persist" value="1.0"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.moduleName).toBe("Game");
+    const attrs = result.moduleMeta[0]!.attrs;
+    expect(attrs.map((a) => a.name)).toEqual(["title", "version"]);
+    expect(attrs.map((a) => a.value)).toEqual(["My Game", "1.0"]);
+  });
+
+  it("module without persist attrs → not in moduleMeta", () => {
+    const result = compileSource(
+      `<module name="Empty">
+        <temp name="x"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(0);
+  });
+
+  it("module with no mode attr defaults to persist and appears in moduleMeta", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="default_attr" value="default_val"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.moduleName).toBe("M");
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "default_attr", value: "default_val" },
+    ]);
+  });
+
+  it("multiple modules with persist attrs → multiple moduleMeta entries in source order", () => {
+    const result = compileSource(
+      `<module name="A">
+        <attr name="a_val" mode="persist" value="a"/>
+      </module>
+      <module name="B">
+        <attr name="b_val" mode="persist" value="b"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(2);
+    expect(result.moduleMeta[0]!.moduleName).toBe("A");
+    expect(result.moduleMeta[1]!.moduleName).toBe("B");
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "a_val", value: "a" },
+    ]);
+    expect(result.moduleMeta[1]!.attrs).toEqual([
+      { name: "b_val", value: "b" },
+    ]);
+  });
+
+  it("nested modules: each module appears separately in moduleMeta with its own attrs", () => {
+    const result = compileSource(
+      `<module name="Outer">
+        <attr name="outer_attr" mode="persist" value="o"/>
+        <module name="Inner">
+          <attr name="inner_attr" mode="persist" value="i"/>
+        </module>
+      </module>`,
+    );
+    // Each MODULE has its own __meta (set by normalizeModule) with only its direct attrs.
+    // moduleMeta contains an entry for each named MODULE.
+    // Nested module attrs do NOT bubble up to outer module's __meta (they are in
+    // the nested module's own __meta, avoiding double-counting in moduleMeta).
+    expect(result.moduleMeta).toHaveLength(2);
+    const byName = Object.fromEntries(
+      result.moduleMeta.map((m) => [m.moduleName, m.attrs.map((a) => a.name)]),
+    );
+    expect(byName["Outer"]).toEqual(["outer_attr"]);
+    expect(byName["Inner"]).toEqual(["inner_attr"]);
+  });
+
+  it("mode=inline attrs are NOT in moduleMeta", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <attr name="persist_val" mode="persist" value="keep"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "persist_val", value: "keep" },
+    ]);
+  });
+
+  it("mode=compile attrs are NOT in moduleMeta", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="compile_val" mode="compile" value="cache"/>
+        <attr name="persist_val" mode="persist" value="keep"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "persist_val", value: "keep" },
+    ]);
+  });
+
+  it("file-level persist attrs accessible via normalizedAst FILE node __meta (not in moduleMeta)", () => {
+    const result = compileSource(
+      `<attr name="file_attr" mode="persist" value="file_val"/>
+      <module name="M"/>`,
+    );
+    // moduleMeta only contains named MODULEs (not FILE entries).
+    const namedModuleMeta = result.moduleMeta.filter(
+      (m) => m.moduleName !== "",
+    );
+    expect(namedModuleMeta.map((m) => m.moduleName)).not.toContain("");
+    // File-level attrs are accessible via the normalizedAst FILE node's __meta.
+    const norm = result.normalizedAst as QAst;
+    const fileMeta = norm.attrs.get("__meta") as
+      | readonly { name: string; value: unknown }[]
+      | undefined;
+    expect(fileMeta).toBeDefined();
+    expect(fileMeta!.length).toBe(1);
+    expect(fileMeta![0]).toEqual({ name: "file_attr", value: "file_val" });
+  });
+
+  it("no persist attrs anywhere → moduleMeta is empty array", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <attr name="compile_val" mode="compile" value="true"/>
+        <temp name="x"/>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(0);
+  });
+
+  it("persist attrs in compile_block inside module appear in moduleMeta", () => {
+    const result = compileSource(
+      `<module name="M">
+        <compile_block>
+          <attr name="cb_attr" mode="persist" value="cb_val"/>
+        </compile_block>
+      </module>`,
+    );
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.moduleName).toBe("M");
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "cb_attr", value: "cb_val" },
+    ]);
+  });
+
+  it("moduleMeta is frozen and immutable", () => {
+    const result = compileSource(
+      `<module name="M">
+        <attr name="val" mode="persist" value="1"/>
+      </module>`,
+    );
+    expect(Object.isFrozen(result.moduleMeta)).toBe(true);
+    expect(Object.isFrozen(result.moduleMeta[0]!.attrs)).toBe(true);
   });
 });

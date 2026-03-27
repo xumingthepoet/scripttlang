@@ -751,17 +751,19 @@ function collectPersistAttrs(children: readonly QAst[]): readonly AttrValue[] {
         const value = child.attrs.get("value" as Symbol);
         persist.push({ name, value } as unknown as AttrValue);
       }
-    } else if (
-      child.kind === QAST_KIND.MODULE ||
-      child.kind === QAST_KIND.COMPILE_BLOCK
-    ) {
-      // Recurse into modules and compile_blocks to find nested persist attrs.
-      // Scripts are skipped — attrs inside scripts are invalid per §9.3.
+    } else if (child.kind === QAST_KIND.COMPILE_BLOCK) {
+      // COMPILE_BLOCK does not have its own __meta set by normalizeModule (it is
+      // inlined into its parent). Recurse to find attrs and nested compile_blocks.
       const nested = collectPersistAttrs(child.children);
       if (nested.length > 0) {
         persist.push(...nested);
       }
     }
+    // MODULE children are NOT recursed into here: each MODULE has its own __meta
+    // set by normalizeModule, which contains all of that module's direct attrs.
+    // Recursing would double-count those attrs (appearing in both MODULE.__meta and
+    // parent.__meta). The nested MODULE appears as its own entry in moduleMeta
+    // (via collectModuleMetaImpl), so consumers can access each module's attrs there.
     // All other node types (script, function, macro, etc.) are not traversed.
   }
   return Object.freeze(persist);

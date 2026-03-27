@@ -599,7 +599,7 @@
       "Step 2: Execute the relevant QAST lowering and normalization pipeline and inspect the resulting AST or normalized-structure result.",
       "Step 3: Assert that the observed result verifies retain persist attrs as module metadata in normalized AST and downstream IR metadata."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "ast",

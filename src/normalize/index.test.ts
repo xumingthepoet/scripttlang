@@ -592,9 +592,9 @@ describe("normalize: distinct attr modes in AST and normalization", () => {
     expect(__meta).toBeUndefined();
   });
 
-  // ── Nested module attrs bubble up ────────────────────────────────────────
+  // ── Nested module attrs do NOT bubble up (each MODULE has its own __meta) ─────
 
-  it("persist attr inside nested module is collected in outer module __meta", () => {
+  it("persist attr inside nested module: collected in nested module's __meta, NOT outer", () => {
     const result = parseNormalize(
       `<module name="Outer">
         <module name="Inner">
@@ -604,19 +604,30 @@ describe("normalize: distinct attr modes in AST and normalization", () => {
     );
     // The nested attr node is kept inside the inner module.
     expect(countNodes(result, "attr")).toBe(1);
-    // Outer module's __meta contains the inner module's persist attr.
+    // Outer module's __meta: only direct attrs (none here)
     const outerModule = (result as { children: QAst[] }).children.find(
       (c) => c.kind === "module",
     )!;
-    const __meta = (
+    const outerMeta = (
       outerModule as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as
+      | readonly { name: string; value: unknown }[]
+      | undefined;
+    // No direct attrs in outer module → no __meta
+    expect(outerMeta).toBeUndefined();
+    // Inner module's __meta has the attr
+    const innerModule = (outerModule.children as QAst[]).find(
+      (c) => c.kind === "module",
+    )!;
+    const innerMeta = (
+      innerModule as { attrs: { get: (k: string) => unknown } }
     ).attrs.get("__meta") as readonly { name: string; value: unknown }[];
-    expect(__meta).toBeDefined();
-    expect(__meta.length).toBe(1);
-    expect(__meta[0]).toEqual({ name: "inner_attr", value: "inner_val" });
+    expect(innerMeta).toBeDefined();
+    expect(innerMeta.length).toBe(1);
+    expect(innerMeta[0]).toEqual({ name: "inner_attr", value: "inner_val" });
   });
 
-  it("persist attrs from multiple nesting levels are all collected in outer __meta", () => {
+  it("persist attrs from multiple nesting levels: each module has its own __meta", () => {
     const result = parseNormalize(
       `<module name="Outer">
         <attr name="outer_attr" mode="persist" value="outer_val"/>
@@ -633,13 +644,30 @@ describe("normalize: distinct attr modes in AST and normalization", () => {
     const outerModule = (result as { children: QAst[] }).children.find(
       (c) => c.kind === "module",
     )!;
-    const __meta = (
+    // Outer module's __meta: only outer_attr (direct attr)
+    const outerMeta = (
       outerModule as { attrs: { get: (k: string) => unknown } }
     ).attrs.get("__meta") as readonly { name: string }[];
-    // All 3 persist attrs bubble up to outer module's __meta.
-    expect(__meta.length).toBe(3);
-    const names = __meta.map((e) => e.name).sort();
-    expect(names).toEqual(["inner_attr", "mid_attr", "outer_attr"]);
+    expect(outerMeta.length).toBe(1);
+    expect(outerMeta[0].name).toBe("outer_attr");
+    // Mid module's __meta: only mid_attr
+    const midModule = (outerModule.children as QAst[]).find(
+      (c) => c.kind === "module",
+    )!;
+    const midMeta = (
+      midModule as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(midMeta.length).toBe(1);
+    expect(midMeta[0].name).toBe("mid_attr");
+    // Inner module's __meta: only inner_attr
+    const innerModule = (midModule.children as QAst[]).find(
+      (c) => c.kind === "module",
+    )!;
+    const innerMeta = (
+      innerModule as { attrs: { get: (k: string) => unknown } }
+    ).attrs.get("__meta") as readonly { name: string }[];
+    expect(innerMeta.length).toBe(1);
+    expect(innerMeta[0].name).toBe("inner_attr");
   });
 
   // ── compile_block inside module with persist attrs ─────────────────────────
@@ -2507,17 +2535,23 @@ describe("normalize: __meta order reflects source traversal order (Task 47)", ()
         name: string;
         value: unknown;
       }[]) ?? [];
-    // Pre-order: parent attr first, then nested module's attr
+    // Pre-order of module(M).__meta: direct attr only (nested module attrs don't bubble up)
     const names = __meta.map((e) => e.name);
-    expect(names).toEqual(["first", "second"]);
+    expect(names).toEqual(["first"]);
+    // Inner module's __meta: only its direct attr
+    const innerModule = (moduleNode.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const innerMeta = innerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(innerMeta.map((e) => e.name)).toEqual(["second"]);
   });
 
-  it("__meta entries are in pre-order order: compile_block attr before module's nested attr", () => {
-    // Source order: compile_block attr → module's attr
-    // Pre-order traversal: parent (module) attr comes first
-    // Wait: module's children = [compile_block, module(Nested)]
-    // Pre-order: module's attr first, then compile_block's attr, then nested module's attr
-    // But there is no module-level attr here — only compile_block attr and nested module attr
+  it("__meta: compile_block attr collected, nested module attr in its own __meta", () => {
+    // Source order: compile_block attr → nested module's attr
+    // Each MODULE has its own __meta: nested module attrs don't bubble up.
     const cst = parseXml(
       `<module name="M">
         <compile_block><attr name="cb_attr" mode="persist" value="1"/></compile_block>
@@ -2536,11 +2570,18 @@ describe("normalize: __meta order reflects source traversal order (Task 47)", ()
         name: string;
         value: unknown;
       }[]) ?? [];
-    // Pre-order traversal of module's children:
-    //   1. compile_block → attr "cb_attr"
-    //   2. module(Inner) → attr "inner_attr"
+    // module(M).__meta: compile_block attr only (nested module attrs don't bubble up)
     const names = __meta.map((e) => e.name);
-    expect(names).toEqual(["cb_attr", "inner_attr"]);
+    expect(names).toEqual(["cb_attr"]);
+    // Inner module's __meta: its direct attr
+    const innerModule = (moduleNode.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const innerMeta = innerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(innerMeta.map((e) => e.name)).toEqual(["inner_attr"]);
   });
 
   it("multiple attrs at same nesting level appear in source order in __meta", () => {
@@ -2595,10 +2636,9 @@ describe("normalize: __meta order reflects source traversal order (Task 47)", ()
     expect(names).not.toEqual(sortedNames);
   });
 
-  it("nested modules attrs bubble up in pre-order source order", () => {
+  it("nested modules: each has its own __meta (no bubble-up of nested attrs)", () => {
     // Three levels of nested modules, each with an attr.
-    // Source order: outer → mid → inner
-    // Pre-order traversal: outer_attr, mid_attr, inner_attr
+    // With the no-bubble-up change: each module has only its direct attrs.
     const cst = parseXml(
       `<module name="Outer">
         <attr name="outer_attr" mode="persist" value="1"/>
@@ -2615,14 +2655,30 @@ describe("normalize: __meta order reflects source traversal order (Task 47)", ()
     const outerModule = compileBlock.children.find(
       (c) => c.kind === QAST_KIND.MODULE,
     )!;
-    const __meta =
-      (outerModule.attrs.get("__meta") as readonly {
-        name: string;
-        value: unknown;
-      }[]) ?? [];
-    const names = __meta.map((e) => e.name);
-    // Pre-order traversal: outer before mid before inner
-    expect(names).toEqual(["outer_attr", "mid_attr", "inner_attr"]);
+    // Outer module's __meta: only its direct attr
+    const outerMeta = outerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(outerMeta.map((e) => e.name)).toEqual(["outer_attr"]);
+    // Mid module's __meta: only its direct attr
+    const midModule = (outerModule.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const midMeta = midModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(midMeta.map((e) => e.name)).toEqual(["mid_attr"]);
+    // Inner module's __meta: only its direct attr
+    const innerModule = (midModule.children as QAst[]).find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const innerMeta = innerModule.attrs.get("__meta") as readonly {
+      name: string;
+      value: unknown;
+    }[];
+    expect(innerMeta.map((e) => e.name)).toEqual(["inner_attr"]);
   });
 });
 

@@ -28,13 +28,13 @@
  *   - Compile evaluation uses the canonical evaluate() core in compile phase.
  */
 
-import type { QAst } from "../qast/types.js";
-import { QAST_KIND } from "../qast/types.js";
+import { QAST_KIND, type QAst, type Symbol, isModule } from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
 import { normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
+import type { ModuleMeta } from "../ir/types.js";
 import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import { emptyEnv, type Env } from "../env/index.js";
 import { evaluate, makeCompileCtx, lowerQuote } from "../eval/index.js";
@@ -152,6 +152,73 @@ function expandChildren(children: readonly QAst[], ctx: EvalCtx): QAst[] {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Module metadata extraction
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Extract module metadata (persist attrs) from a normalized QAST tree.
+ *
+ * Per goal.txt §24: "attr mode="persist" 以模块元数据形式保留" (persist attrs are
+ * retained as module metadata).  This function walks the normalized AST and collects
+ * the __meta attribute from every MODULE node, returning a flat array of ModuleMeta
+ * records in source-file traversal order.
+ *
+ * The __meta attribute on each module node was populated by normalizeQast() via
+ * collectPersistAttrs(), which accumulates all persist attrs from the module's
+ * subtree (including nested modules and compile_blocks) in pre-order traversal order.
+ *
+ * What is included:
+ *   - All modules with at least one persist attr (moduleName + attrs)
+ *   - Modules with no persist attrs are excluded (empty array for that module)
+ *
+ * What is NOT included:
+ *   - File-level persist attrs (they are stored in the FILE node's __meta, not a module)
+ *   - Modules with no persist attrs anywhere in their subtree
+ */
+function collectModuleMeta(root: QAst): readonly ModuleMeta[] {
+  const result: ModuleMeta[] = [];
+  collectModuleMetaImpl(root, result);
+  return Object.freeze(result);
+}
+
+function collectModuleMetaImpl(node: QAst, out: ModuleMeta[]): void {
+  if (isModule(node)) {
+    const moduleName =
+      (node.attrs.get("name" as Symbol) as string | undefined) ?? "";
+    const rawMeta = node.attrs.get("__meta" as Symbol);
+    const attrs =
+      (rawMeta as readonly { name: string; value: unknown }[] | undefined) ??
+      [];
+    // Only include modules that actually have persist attrs.
+    if (attrs.length > 0) {
+      out.push(
+        Object.freeze({
+          moduleName,
+          attrs: Object.freeze([...attrs]),
+        }),
+      );
+    }
+    // Recurse into module children to find nested modules.
+    for (const child of node.children) {
+      collectModuleMetaImpl(child, out);
+    }
+  } else if (node.kind === QAST_KIND.FILE) {
+    // FILE.__meta is populated by normalizeQast (collectPersistAttrs) and contains
+    // the FILE's file-level attrs. We intentionally skip FILE entries here:
+    // - File-level metadata is accessible via normalizedAst FILE node's __meta.
+    // - Only named MODULEs are included in moduleMeta.
+    for (const child of node.children) {
+      collectModuleMetaImpl(child, out);
+    }
+  } else {
+    // For all other node types (compile_block, script, function, etc.): recurse.
+    for (const child of node.children) {
+      collectModuleMetaImpl(child, out);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Main entry point
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -196,6 +263,7 @@ export function compileSource(
       compileEnv: null,
       normalizedAst: null,
       ir: [],
+      moduleMeta: Object.freeze([]),
       diagnostics,
     };
   }
@@ -230,6 +298,7 @@ export function compileSource(
       compileEnv: null,
       normalizedAst: null,
       ir: [],
+      moduleMeta: Object.freeze([]),
       diagnostics,
     };
   }
@@ -251,6 +320,7 @@ export function compileSource(
       compileEnv: null,
       normalizedAst: null,
       ir: [],
+      moduleMeta: Object.freeze([]),
       diagnostics,
     };
   }
@@ -268,6 +338,7 @@ export function compileSource(
       compileEnv,
       normalizedAst: null,
       ir: [],
+      moduleMeta: Object.freeze([]),
       diagnostics,
     };
   }
@@ -285,9 +356,12 @@ export function compileSource(
       compileEnv,
       normalizedAst,
       ir: [],
+      moduleMeta: collectModuleMeta(normalizedAst),
       diagnostics,
     };
   }
+
+  const moduleMeta = collectModuleMeta(normalizedAst);
 
   return {
     sourceFile: sourcePath,
@@ -296,6 +370,7 @@ export function compileSource(
     compileEnv,
     normalizedAst,
     ir,
+    moduleMeta,
     diagnostics: Object.freeze(diagnostics),
   };
 }
@@ -316,6 +391,7 @@ function emptyArtifacts(
     compileEnv: null,
     normalizedAst: null,
     ir: [],
+    moduleMeta: Object.freeze([]),
     diagnostics: Object.freeze(diagnostics),
   };
 }

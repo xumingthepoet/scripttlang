@@ -247,13 +247,27 @@ export interface IrLabel {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * The four stable artifacts produced by the compile pipeline.
+ * Persist attribute metadata for a single module.
+ *
+ * Per goal.txt §11.4 and §24:
+ *   - attr mode="persist" is retained as module metadata
+ *   - Collected from the normalized AST's __meta attribute on module nodes
+ */
+export interface ModuleMeta {
+  readonly moduleName: string;
+  /** Persist attr entries: { name, value } in source-traversal pre-order. */
+  readonly attrs: readonly { name: string; value: unknown }[];
+}
+
+/**
+ * The five stable artifacts produced by the compile pipeline.
  *
  * Per goal.txt §23 and §24:
  *   - parsedAst: QAST after CST→QAST lowering (stable — no macro expansion yet)
  *   - expandedAst: QAST after macro expansion (stubbed at this stage)
  *   - normalizedAst: QAST after removing directives and inlining attrs
  *   - ir: Core IR after lowering from normalized AST
+ *   - moduleMeta: persist attr metadata for each module (from __meta on normalized AST)
  *
  * These artifacts are deterministic and reproducible for the same source input.
  */
@@ -268,6 +282,12 @@ export interface PipelineArtifacts {
   readonly normalizedAst: unknown; // QAst
   /** The Core IR linear instruction sequence keyed by script name. */
   readonly ir: readonly ScriptUnit[];
+  /**
+   * Persist-attr metadata for all modules in the source, in source-file order.
+   * Per goal.txt §24: attr mode="persist" is retained as module metadata.
+   * Empty array if no module defines any persist attrs.
+   */
+  readonly moduleMeta: readonly ModuleMeta[];
   /** The compile-time Env after executing the file top-level compile block.
    *  Contains registered aliases, imports, required modules, functions, macros,
    *  and module definitions.  Used by macro expansion and subsequent passes. */
