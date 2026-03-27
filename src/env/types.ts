@@ -187,10 +187,16 @@ export interface EnvFrame {
    */
   readonly vars: ReadonlyMap<string, Value>;
   /**
-   * Callable namespace: locally defined function/macro nodes, plus imported
-   * functions registered in this scope.
+   * Callable namespace: locally defined function/macro nodes.
+   * Stored separately from imports so both can coexist under the same name.
    */
-  readonly callables: ReadonlyMap<string, CallableEntry>;
+  readonly locals: ReadonlyMap<string, CallableEntry>;
+  /**
+   * Callable namespace: imported functions registered in this scope.
+   * Stored separately from locals so both can coexist under the same name.
+   * Lookup order: locals first (per goal.txt §12.3).
+   */
+  readonly imports: ReadonlyMap<string, CallableEntry>;
   /**
    * Module namespace: module definitions and alias prefixes visible in this scope.
    */
@@ -251,7 +257,8 @@ export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
     args: Object.freeze(new Map<string, Value>()),
     attrs: Object.freeze(new Map<string, Value>()),
     vars: Object.freeze(new Map<string, Value>()),
-    callables: Object.freeze(new Map<string, CallableEntry>()),
+    locals: Object.freeze(new Map<string, CallableEntry>()),
+    imports: Object.freeze(new Map<string, CallableEntry>()),
     modules: Object.freeze(new Map<string, ModuleRef | AliasEntry>()),
   });
 }

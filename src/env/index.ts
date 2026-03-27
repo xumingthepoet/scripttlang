@@ -247,16 +247,32 @@ export function hasValue(env: Env, name: string): boolean {
 
 /**
  * Look up a callable (function / macro / imported function) by searching from
- * the innermost frame outward.  Returns undefined if not found.
+ * the innermost frame outward with ordered precedence per goal.txt §12.3:
+ *
+ *   1. Local functions and macros  (FUNCTION | MACRO)
+ *   2. Imported functions          (IMPORTED_FUNCTION)
+ *
+ * For each frame (innermost → outermost), local is checked before imported.
+ * If a callable is found in an inner frame it wins even if an outer frame
+ * has a callable of a more-preferred category.  This matches standard
+ * lexical scoping where an inner scope completely shadows an outer scope,
+ * and within a scope local definitions shadow imports.
  *
  * Remote #m.f lookups are NOT handled here — they go through resolveRemote().
+ *
+ * Resolution algorithm (innermost frame → outermost frame):
+ *   1. Check local callable (FUNCTION | MACRO) in this frame
+ *   2. If not found, check imported callable (IMPORTED_FUNCTION) in this frame
+ *   3. If not found, proceed to the next outer frame
+ *   4. If never found → undefined (caller handles remote resolution)
  */
 export function getCallable(env: Env, name: string): CallableEntry | undefined {
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (frame.callables.has(name)) {
-      return frame.callables.get(name);
-    }
+    const local = frame.locals.get(name);
+    if (local !== undefined) return local;
+    const imported = frame.imports.get(name);
+    if (imported !== undefined) return imported;
   }
   return undefined;
 }
@@ -283,11 +299,11 @@ export function registerCallable(
     node,
     ...(importedFrom !== undefined ? { importedFrom } : {}),
   });
-  const newCallables = new Map(top.callables);
-  newCallables.set(name, entry);
+  const newLocals = new Map(top.locals);
+  newLocals.set(name, entry);
   const newFrame: EnvFrame = Object.freeze({
     ...top,
-    callables: Object.freeze(newCallables),
+    locals: Object.freeze(newLocals),
   });
   const newFrames = [...env.frames];
   newFrames[newFrames.length - 1] = newFrame;
@@ -337,11 +353,11 @@ export function registerImportedFunction(
     node,
     importedFrom,
   });
-  const newCallables = new Map(top.callables);
-  newCallables.set(localName, entry);
+  const newImports = new Map(top.imports);
+  newImports.set(localName, entry);
   const newFrame: EnvFrame = Object.freeze({
     ...top,
-    callables: Object.freeze(newCallables),
+    imports: Object.freeze(newImports),
   });
   const newFrames = [...env.frames];
   newFrames[newFrames.length - 1] = newFrame;
@@ -732,7 +748,8 @@ export function isEnvFrozen(env: Env): boolean {
     if (!Object.isFrozen(frame.args)) return false;
     if (!Object.isFrozen(frame.attrs)) return false;
     if (!Object.isFrozen(frame.vars)) return false;
-    if (!Object.isFrozen(frame.callables)) return false;
+    if (!Object.isFrozen(frame.locals)) return false;
+    if (!Object.isFrozen(frame.imports)) return false;
     if (!Object.isFrozen(frame.modules)) return false;
   }
   return true;

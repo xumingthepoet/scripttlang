@@ -1409,7 +1409,7 @@ describe("eval — file top-level sequential visibility", () => {
 
     // The function should be registered in the FILE frame's callables.
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.callables.has("greet")).toBe(true);
+    expect(fileFrame.locals.has("greet")).toBe(true);
   });
 
   it("macro registered in file top is visible in ctx.env after evaluation", () => {
@@ -1421,7 +1421,7 @@ describe("eval — file top-level sequential visibility", () => {
     const { ctx: finalCtx } = evaluate(file, ctx);
 
     const fileFrame = finalCtx.env.frames[0]!;
-    expect(fileFrame.callables.has("transform")).toBe(true);
+    expect(fileFrame.locals.has("transform")).toBe(true);
   });
 
   it("module registered in file top is visible in ctx.env after evaluation", () => {
@@ -1446,7 +1446,7 @@ describe("eval — file top-level sequential visibility", () => {
 
     // Scripts are registered in the innermost frame (a SCRIPT frame is pushed).
     const frame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
-    expect(frame.callables.has("start")).toBe(true);
+    expect(frame.locals.has("start")).toBe(true);
   });
 
   it("multiple items evaluated sequentially: alias then function", () => {
@@ -1461,7 +1461,7 @@ describe("eval — file top-level sequential visibility", () => {
     // Both should be registered in the FILE frame.
     const fileFrame = finalCtx.env.frames[0]!;
     expect(fileFrame.modules.has("A")).toBe(true);
-    expect(fileFrame.callables.has("foo")).toBe(true);
+    expect(fileFrame.locals.has("foo")).toBe(true);
   });
 
   it("module body items are evaluated sequentially with visibility", () => {
@@ -1482,7 +1482,7 @@ describe("eval — file top-level sequential visibility", () => {
     // Frame structure: [FILE, MODULE-Utils]
     const moduleFrame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
     expect(moduleFrame.modules.has("Lib")).toBe(true);
-    expect(moduleFrame.callables.has("bar")).toBe(true);
+    expect(moduleFrame.locals.has("bar")).toBe(true);
   });
 });
 
@@ -1698,7 +1698,7 @@ describe("eval — multiple top-level modules at file top", () => {
     // Lib frame has helper function
     const libFrame = finalCtx.env.frames[1]!;
     expect(libFrame.modules.has("Lib")).toBe(true);
-    expect(libFrame.callables.has("helper")).toBe(true);
+    expect(libFrame.locals.has("helper")).toBe(true);
     // App frame has App module
     const appFrame = finalCtx.env.frames[2]!;
     expect(appFrame.modules.has("App")).toBe(true);

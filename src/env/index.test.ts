@@ -130,7 +130,7 @@ describe("emptyEnv", () => {
     expect(frame.args.size).toBe(0);
     expect(frame.attrs.size).toBe(0);
     expect(frame.vars.size).toBe(0);
-    expect(frame.callables.size).toBe(0);
+    expect(frame.locals.size).toBe(0);
     expect(frame.modules.size).toBe(0);
   });
 
@@ -422,6 +422,113 @@ describe("callable namespace", () => {
     expect(isCallableBound(env, "add")).toBe(true);
     expect(isCallableBound(env, "foo")).toBe(true);
     expect(isCallableBound(env, "len")).toBe(true);
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 53: ordered callable resolution — local fn → imported fn → remote #m.f
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("local function shadows imported function in the same frame", () => {
+    // Same frame: local "go" should be found before imported "go"
+    let env = emptyEnv();
+    env = registerFunction(env, "go", fnNode);
+    env = registerImportedFunction(env, "go", "go_remote", fnNode, "Utils");
+    // Local wins: variant should be FUNCTION, not IMPORTED_FUNCTION
+    const entry = getCallable(env, "go");
+    expect(entry?.variant).toBe(CALLABLE_VARIANT.FUNCTION);
+    expect(entry?.importedFrom).toBeUndefined();
+  });
+
+  it("imported function shadows local function in outer frame (innermost-first for same category)", () => {
+    // Module frame has imported "go"; file frame has local "go"
+    // When calling from inside the module, the innermost frame's callable wins
+    // (imported is the innermost match for imported functions)
+    const env0 = registerFunction(emptyEnv(), "go", fnNode);
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    const env2 = registerImportedFunction(
+      env1,
+      "go",
+      "go_remote",
+      fnNode,
+      "Utils",
+    );
+    const entry = getCallable(env2, "go");
+    expect(entry?.variant).toBe(CALLABLE_VARIANT.IMPORTED_FUNCTION);
+    expect(entry?.importedFrom).toBe("Utils");
+  });
+
+  it("imported function in inner frame shadows local function in outer frame (innermost-frame-first)", () => {
+    // Module frame has imported "go"; file frame has local "go"
+    // Innermost-frame-first: scan inner frame first → inner imported wins
+    const env0 = registerFunction(emptyEnv(), "go", fnNode);
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    const env2 = registerImportedFunction(
+      env1,
+      "go",
+      "go_remote",
+      fnNode,
+      "Utils",
+    );
+    // Phase 1 (local): frame 1 has no local "go" → Phase 2 (import): found in frame 1
+    const entry = getCallable(env2, "go");
+    expect(entry?.variant).toBe(CALLABLE_VARIANT.IMPORTED_FUNCTION);
+    expect(entry?.importedFrom).toBe("Utils");
+  });
+
+  it("imported function in inner frame shadows macro in outer frame (innermost-frame-first)", () => {
+    // Module frame has imported "transform"; file frame has macro "transform"
+    // Innermost-frame-first: inner imported shadows outer macro
+    let env = emptyEnv();
+    env = registerMacro(env, "transform", macroNode);
+    env = pushFrame(env, FRAME_TYPE.MODULE);
+    env = registerImportedFunction(
+      env,
+      "transform",
+      "transform_remote",
+      fnNode,
+      "Utils",
+    );
+    const entry = getCallable(env, "transform");
+    expect(entry?.variant).toBe(CALLABLE_VARIANT.IMPORTED_FUNCTION);
+  });
+
+  it("getCallable returns undefined for names only resolvable via remote #m.f", () => {
+    // Remote lookups (#m.f) are handled by resolveRemote, not getCallable.
+    // A name that exists only as a remote export is not found.
+    let env = emptyEnv();
+    // No callable named "remote_fn" anywhere — not in local, not in imported
+    expect(getCallable(env, "remote_fn")).toBeUndefined();
+    // Even if we have an imported function with a DIFFERENT local name, the remote name is not found
+    env = registerImportedFunction(
+      emptyEnv(),
+      "len",
+      "remote_fn",
+      fnNode,
+      "Utils",
+    );
+    expect(getCallable(env, "remote_fn")).toBeUndefined();
+  });
+
+  it("innermost frame's local callable shadows outer frame's imported callable", () => {
+    // File frame: imported "render"
+    // Module frame: local "render"
+    // From inside module: local in module frame should be found (innermost local wins)
+    const env0 = registerImportedFunction(
+      emptyEnv(),
+      "render",
+      "render_remote",
+      fnNode,
+      "UI",
+    );
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    const env2 = registerFunction(
+      env1,
+      "render",
+      mockNode(10, "function", "render_local"),
+    );
+    const entry = getCallable(env2, "render");
+    expect(entry?.variant).toBe(CALLABLE_VARIANT.FUNCTION);
+    expect(entry?.node.id).toBe(10);
   });
 });
 
@@ -848,7 +955,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(env.frames[0]!.args.size).toBe(0);
     expect(env.frames[0]!.attrs.size).toBe(0);
     expect(env.frames[0]!.vars.size).toBe(0);
-    expect(env.frames[0]!.callables.size).toBe(0);
+    expect(env.frames[0]!.locals.size).toBe(0);
     expect(env.frames[0]!.modules.size).toBe(0);
   });
 
