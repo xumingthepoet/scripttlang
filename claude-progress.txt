@@ -3797,3 +3797,34 @@ Files changed:
 
 Commit: 473a1d1
 
+
+Session (2026-03-28, continued 11)
+================================================
+
+Tasks 79, 80, 81 completed.
+
+Task 79: Implement break and continue control flow for loops without splitting
+compile and runtime evaluator logic.
+Task 80: Reject break and continue when they appear outside loops with clear
+phase-aware diagnostics.
+Task 81: Execute temp binding nodes against compile frames and runtime frames with
+the same core binding rule.
+
+Implementation:
+- src/eval/index.ts: Updated break/continue error messages to include phase prefix
+  (`[${ctx.phase}] break/continue outside of loop`).
+- src/eval/index.test.ts: 14 new tests + 6 updated tests for phase-aware errors.
+
+Verification:
+- npm run check: 1605 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 82/202 tasks passing (tasks 79, 80, 81)
+
+Files changed:
+- src/eval/index.ts: error messages updated with phase prefix
+- src/eval/index.test.ts: +222 lines (14 new tests + 6 updated)
+- feature_list.json: Tasks 79, 80, 81 marked as true
+
+Commit: 67b427d
+
