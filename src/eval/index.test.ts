@@ -87,6 +87,7 @@ import { isAst } from "../value/types.js";
 import {
   evaluate,
   escapeToAst,
+  evalSeq,
   makeCompileCtx,
   makeMacroCtx,
   makeRuntimeCtx,
@@ -6825,6 +6826,95 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
     // State lives in env, not in the evaluator.
     const fileFrame = afterVar.env.frames[0]!;
     expect(fileFrame.vars.has("counter")).toBe(true);
+  });
+
+  // ── Task 103: Thin wrappers over the shared evaluator core ───────────────────────
+
+  it("makeCompileCtx and makeRuntimeCtx differ only by phase and capabilities — same evaluate()", async () => {
+    // Per task 103: compile and runtime entrypoints are thin wrappers.
+    // They differ ONLY by ctx.phase and ctx.capabilities; both use the same evaluate().
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+
+    const compileCtx = makeCompileCtx(env, handlers);
+    const runtimeCtx = makeRuntimeCtx(env, handlers);
+
+    // Phase differs.
+    expect(compileCtx.phase).toBe(PHASE.COMPILE);
+    expect(runtimeCtx.phase).toBe(PHASE.RUNTIME);
+
+    // Capabilities differ (compile allows compile-only nodes, runtime allows runtime nodes).
+    expect(compileCtx.capabilities.has("alias")).toBe(true);
+    expect(runtimeCtx.capabilities.has("alias")).toBe(false);
+    expect(runtimeCtx.capabilities.has("text")).toBe(true);
+    expect(compileCtx.capabilities.has("text")).toBe(false);
+
+    // Handlers are identical (same reference).
+    expect(compileCtx.handlers).toBe(runtimeCtx.handlers);
+
+    // env is identical (same reference).
+    expect(compileCtx.env).toBe(runtimeCtx.env);
+  });
+
+  it("the same evaluate() function is called for compile and runtime — no separate interpreter", async () => {
+    // Per task 103: there is ONE evaluate() function that handles all phases.
+    // The same function is used whether the ctx has compile or runtime phase.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+
+    // Same CODE node evaluated with both compile and runtime ctx.
+    const codeNode = node(QAST_KIND.CODE, { text: "42" });
+
+    const compileCtx = makeCompileCtx(env, handlers);
+    const runtimeCtx = makeRuntimeCtx(env, handlers);
+
+    // Same evaluate() function processes both ctx objects.
+    const compileResult = await evaluate(codeNode, compileCtx);
+    const runtimeResult = await evaluate(codeNode, runtimeCtx);
+
+    // Both succeeded with the same value (from the same evalCode handler).
+    expect(compileResult.value).toBeNull(); // vNull() from handler
+    expect(runtimeResult.value).toBeNull();
+  });
+
+  it("evalSeq is the same shared sequence function for compile and runtime phases", async () => {
+    // Per task 103: evalSeq is the shared sequence executor — not a separate
+    // compile interpreter or runtime interpreter.
+    const evalLog: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalLog.push(code);
+        return vInt(0);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+
+    // evalSeq evaluates the same children in both phases.
+    const nodes = [
+      node(QAST_KIND.CODE, { text: "a" }),
+      node(QAST_KIND.CODE, { text: "b" }),
+    ];
+
+    await evalSeq(nodes, makeCompileCtx(env, handlers));
+    const compileOrder = [...evalLog];
+    evalLog.length = 0;
+    await evalSeq(nodes, makeRuntimeCtx(env, handlers));
+    const runtimeOrder = [...evalLog];
+
+    // Same evalSeq processed children in the same order in both phases.
+    expect(compileOrder).toEqual(["a", "b"]);
+    expect(runtimeOrder).toEqual(["a", "b"]);
+    expect(compileOrder).toEqual(runtimeOrder);
   });
 
   // ── 5. Runtime scripts ─────────────────────────────────────────────────────
