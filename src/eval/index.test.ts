@@ -664,6 +664,167 @@ describe("eval — file", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// eval — attr declaration (file-top attr visibility)
+//
+// Per goal.txt §7.4: file-top attr 对后续 module 可见.
+// Attrs are stored in the Env's values namespace, so they are visible through
+// the frame-chain lookup (innermost→outermost) to following items and modules.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — attr declaration", () => {
+  it("stores name+value in Env values namespace", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        return 42;
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const attrNode = node(QAST_KIND.ATTR, { name: "version", value: "42" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The attr "version" should be bound in the current frame's values.
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.values.has("version")).toBe(true);
+    expect(frame.values.get("version")).toBe(42);
+  });
+
+  it("evaluates value expression via handlers.evalCode", () => {
+    let capturedCode: string | undefined;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        capturedCode = code;
+        return vString("hello");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const attrNode = node(QAST_KIND.ATTR, {
+      name: "greeting",
+      value: '"hello"',
+    });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    expect(capturedCode).toBe('"hello"');
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.values.get("greeting")).toBe("hello");
+  });
+
+  it("uses null when value attribute is absent", () => {
+    let capturedCode: string | undefined;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        capturedCode = code;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const attrNode = node(QAST_KIND.ATTR, { name: "no_value" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    expect(capturedCode).toBe("null");
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.values.get("no_value")).toBe(vNull());
+  });
+
+  it("returns null", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const attrNode = node(QAST_KIND.ATTR, { name: "x", value: "1" });
+    const result = evaluate(attrNode, ctx);
+    expect(result).toBe(vNull());
+  });
+
+  it("does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const attrNode = node(QAST_KIND.ATTR, { name: "x", value: "1" });
+    expect(() => evaluate(attrNode, ctx)).not.toThrow();
+  });
+
+  it("throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const attrNode = node(QAST_KIND.ATTR, { name: "x", value: "1" });
+    expect(() => evaluate(attrNode, ctx)).toThrow('[runtime] Node kind "attr"');
+  });
+
+  it("is visible to following item in same compile block", () => {
+    // An attr stored in the Env is visible to following items because
+    // getValue() searches the full frame chain (innermost → outermost).
+    // The attr value is evalCode's result; we use a bare identifier "title"
+    // so evalCode('title') returns 'Story Title' and the attr stores it.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "title") return "Story Title";
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // value="title": bare identifier → evalCode('title') → 'Story Title'
+    const attrNode = node(QAST_KIND.ATTR, { name: "title", value: "title" });
+    // A following code node — the attr is already stored in the Env.
+    const codeNode = node(QAST_KIND.CODE, { text: "1" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode, codeNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // The attr "title" is stored in the FILE frame's values.
+    const frame = ctx.env.frames[ctx.env.frames.length - 1]!;
+    expect(frame.values.has("title")).toBe(true);
+    expect(frame.values.get("title")).toBe("Story Title");
+  });
+
+  it("is visible to following module (frame-chain lookup)", () => {
+    // Per goal.txt §7.4: file-top attr is visible to following modules.
+    // The attr is stored in the FILE frame. The module body executes in a new
+    // MODULE frame; getValue() searches MODULE → FILE so it finds the attr.
+    // The attr's value is the Rhai expression result; here we use a simple
+    // string literal so evalCode returns "MyApp" for value='"MyApp"'.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === '"MyApp"') return "MyApp";
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // value='\"MyApp\"' is a string literal → evalCode('"MyApp"') → "MyApp"
+    const attrNode = node(QAST_KIND.ATTR, {
+      name: "app_name",
+      value: '"MyApp"',
+    });
+    // Module body has a code node (just to verify module evaluates its children)
+    const innerCode = node(QAST_KIND.CODE, { text: "x" });
+    const modNode = node(QAST_KIND.MODULE, { name: "App" }, [innerCode]);
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode, modNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    evaluate(file, ctx);
+
+    // Frames: [FILE-frame (has app_name="MyApp"), MODULE-App-frame]
+    expect(ctx.env.frames.length).toBe(2);
+    const fileFrame = ctx.env.frames[0]!;
+    expect(fileFrame.values.has("app_name")).toBe(true);
+    expect(fileFrame.values.get("app_name")).toBe("MyApp");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // eval — sequential visibility: later items see effects of earlier items
 // ─────────────────────────────────────────────────────────────────────────────
 

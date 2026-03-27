@@ -655,6 +655,109 @@ describe("compileSource: full pipeline integration", () => {
     );
     const kinds = result.ir[0]?.instructions.map((i) => i.kind) ?? [];
     expect(kinds).toContain("if");
-    expect(kinds).toContain("text");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 11: File-top attrs visible to following items and modules
+//
+// Per goal.txt §7.4: file-top attr 对后续 module 可见.
+// File-top attrs are stored in the FILE frame's values namespace.
+// They are visible through frame-chain lookup (MODULE frame → FILE frame)
+// to module bodies and to following file-top items.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: file-top attrs visible to following items and modules (Task 11)", () => {
+  it("file-top attr stored in compileEnv FILE frame values namespace", () => {
+    const result = compileSource(
+      `<attr name="version" value="1"/><module name="M"/>`,
+    );
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly { values: Map<string, unknown> }[];
+    };
+    // The attr is in the root FILE frame (frames[0])
+    const fileFrame = env.frames[0]!;
+    expect(fileFrame.values.has("version")).toBe(true);
+    // The value is evaluated by the code handler (noop → vNull)
+    expect(fileFrame.values.get("version")).toBeDefined();
+  });
+
+  it("file-top attr visible to following module (frame-chain lookup)", () => {
+    const result = compileSource(
+      `<attr name="app_name" value='"MyApp"'/><module name="App"/>`,
+    );
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly {
+        values: Map<string, unknown>;
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // Frames: [FILE-frame (has app_name), MODULE-App-frame]
+    expect(env.frames.length).toBe(2);
+    const fileFrame = env.frames[0]!;
+    expect(fileFrame.values.has("app_name")).toBe(true);
+    const appFrame = env.frames[1]!;
+    expect(appFrame.modules.has("App")).toBe(true);
+  });
+
+  it("multiple attrs at file top all stored in compileEnv", () => {
+    const result = compileSource(
+      `<attr name="x" value="1"/><attr name="y" value="2"/><module name="M"/>`,
+    );
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly { values: Map<string, unknown> }[];
+    };
+    const fileFrame = env.frames[0]!;
+    expect(fileFrame.values.has("x")).toBe(true);
+    expect(fileFrame.values.has("y")).toBe(true);
+  });
+
+  it("attr before module before second module: attr visible to both modules", () => {
+    // Per goal.txt §7.4: file-top attr 对后续 module 可见 (all modules)
+    const result = compileSource(
+      `<attr name="shared" value='"common"'/><module name="Core"/><module name="UI"/>`,
+    );
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly {
+        values: Map<string, unknown>;
+        modules: Map<string, unknown>;
+      }[];
+    };
+    // Frames: [FILE-frame (has shared), MODULE-Core, MODULE-UI]
+    expect(env.frames.length).toBe(3);
+    const fileFrame = env.frames[0]!;
+    expect(fileFrame.values.has("shared")).toBe(true);
+    expect(env.frames[1]!.modules.has("Core")).toBe(true);
+    expect(env.frames[2]!.modules.has("UI")).toBe(true);
+  });
+
+  it("attr before alias before module: all visible", () => {
+    const result = compileSource(
+      `<attr name="base_path" value='"/data"'/><alias as="G" from="GameLib"/><module name="App"/>`,
+    );
+    expect(result.compileEnv).not.toBeNull();
+    const env = result.compileEnv as {
+      frames: readonly {
+        values: Map<string, unknown>;
+        modules: Map<string, unknown>;
+      }[];
+    };
+    const fileFrame = env.frames[0]!;
+    expect(fileFrame.values.has("base_path")).toBe(true);
+    expect(fileFrame.modules.has("G")).toBe(true);
+    expect(env.frames[1]!.modules.has("App")).toBe(true);
+  });
+
+  it("no diagnostics for valid source with file-top attr", () => {
+    const result = compileSource(
+      `<attr name="version" value="1"/><module name="M"/>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
   });
 });

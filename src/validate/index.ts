@@ -32,7 +32,12 @@ import type { ValidationError } from "./types.js";
 // Allowed sets
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Node kinds allowed inside a compile block (goal.txt §9.3). */
+/** Node kinds allowed inside a compile block (goal.txt §9.3).
+ *
+ * Per goal.txt §7.3 and §10.1, the file top level IS a compile block.
+ * Since file-top attrs are valid (§7.4), and the file's implicit compile block
+ * wraps file-top items, attr is also permitted in user-written <compile_block>
+ * elements (which are also compile blocks). */
 const COMPILE_BLOCK_ITEMS = new Set<string>([
   QAST_KIND.TEMP,
   QAST_KIND.CODE,
@@ -44,6 +49,7 @@ const COMPILE_BLOCK_ITEMS = new Set<string>([
   QAST_KIND.GROUP,
   QAST_KIND.COMPILE_BLOCK, // explicit <compile_block> inside module bodies (§9.2)
   QAST_KIND.MODULE, // nested module inside a compile_block (e.g. module inside module)
+  QAST_KIND.ATTR, // file-top attr is valid (§7.4); file top is a compile block (§7.3)
 ]);
 
 /** Node kinds allowed inside a script body (goal.txt §9.4). */

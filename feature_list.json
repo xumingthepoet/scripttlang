@@ -142,7 +142,7 @@
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
       "Step 3: Assert that the observed result verifies make file-top attrs visible to following top-level items and following modules in the same file."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "core_model",

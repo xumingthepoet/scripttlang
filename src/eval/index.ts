@@ -202,8 +202,15 @@ export function evaluate(node: QAst, ctx: EvalCtx): Value | EvalSignal {
   // ── attr declaration ─────────────────────────────────────────────────────
   if (isAttr(node)) {
     requireCapability(ctx, node.kind);
-    // attrs are stored as module metadata in a real implementation;
-    // here we just validate the node is permitted.
+    // Per goal.txt §7.4: file-top attr is visible to following top-level items
+    // and following modules in the same file.
+    // Store the attr value in the Env's values namespace so it is visible
+    // through the frame-chain lookup (getValue searches innermost→outermost).
+    const name = node.attrs.get("name") as string | undefined;
+    if (!name) return vNull();
+    const valueExpr = (node.attrs.get("value") as string | undefined) ?? "null";
+    const attrValue = ctx.handlers.evalCode(valueExpr, ctx.env);
+    ctx.env = setValue(ctx.env, name, attrValue);
     return vNull();
   }
 
