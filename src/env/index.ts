@@ -818,6 +818,20 @@ export function getCallerContext(env: Env): ModuleRef | null {
 }
 
 /**
+ * Extract the module name string from a ModuleRef, or null if there is no module.
+ *
+ * This is the canonical way to obtain the `__MODULE__` value that should be
+ * injected into the Rhai evaluation scope by the evalCode handler.
+ *
+ * Usage in an evalCode handler:
+ *   const moduleName = moduleRefName(getModuleContext(env));
+ *   // inject moduleName as the "__MODULE__" variable in the Rhai scope
+ */
+export function moduleRefName(ref: ModuleRef | null): string | null {
+  return ref?.name ?? null;
+}
+
+/**
  * Return a NEW Env with the currentModule field set to `ref`.
  * This is called when entering a module body during expand.
  */

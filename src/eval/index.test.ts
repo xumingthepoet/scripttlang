@@ -42,6 +42,9 @@ import {
   getRequiredModules,
   getUsedModules,
   getValue,
+  getModuleContext,
+  setModuleContext,
+  moduleRefName,
   envForPhase,
   hygieneKey,
   parseHygieneKey,
@@ -3557,5 +3560,198 @@ describe("Task 60 — hygienic identities in eval", () => {
       // The arg is still reachable after pushing a new frame (lookup walks the chain)
       expect(getValue(pushed, key)).toBe("hello");
     });
+  });
+});
+
+describe("Task 61 — __MODULE__ exposure in module definition and macro expansion contexts", () => {
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  // A mock evalCode handler that injects __MODULE__ from the current Env.
+  // This simulates what a real Rhai evalCode handler would do:
+  // the handler receives env, looks up env.currentModule, and returns the name.
+
+  function makeModuleAwareHandlers() {
+    const evalLog: { code: string; moduleName: string | null }[] = [];
+    const handlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        const moduleName = moduleRefName(getModuleContext(env));
+        evalLog.push({ code, moduleName });
+        if (code === "__MODULE__") return moduleName;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      evalLog,
+    }) as EvalHandlers & { evalLog: typeof evalLog };
+    return { handlers, evalLog };
+  }
+
+  // ── __MODULE__ is null at file level ───────────────────────────────────────
+
+  it("evalCode receives null module when evaluating code at file level (no module)", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    evaluate(codeNode, ctx);
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__MODULE__");
+    expect(evalLog[0]!.moduleName).toBeNull();
+  });
+
+  // ── __MODULE__ is exposed inside module body ───────────────────────────────
+
+  it("evalCode receives the module name inside a module body", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // A MODULE node with a nested CODE node that evaluates __MODULE__.
+    const innerCode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [innerCode]);
+
+    evaluate(mod, ctx);
+
+    // The CODE inside the module should see the module name.
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__MODULE__");
+    expect(evalLog[0]!.moduleName).toBe("Game");
+  });
+
+  it("__MODULE__ is correct in nested modules (inner module sees its own name)", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // Inner module with its own __MODULE__ evaluation.
+    const innerCode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    const innerMod = node(QAST_KIND.MODULE, { name: "UI" }, [innerCode]);
+    const outerMod = node(QAST_KIND.MODULE, { name: "Game" }, [innerMod]);
+
+    evaluate(outerMod, ctx);
+
+    // Only the inner code was evaluated (outer module children are handled via two-phase evaluation).
+    // The inner code inside UI should see "UI".
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__MODULE__");
+    expect(evalLog[0]!.moduleName).toBe("UI");
+  });
+
+  it("__MODULE__ is null for code inside an anonymous compile block (no module)", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // A compile block at file level (no module wrapping it).
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [codeNode]);
+
+    evaluate(compileBlock, ctx);
+
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.moduleName).toBeNull();
+  });
+
+  // ── __MODULE__ is exposed in macro body ────────────────────────────────────
+
+  it("evalCode receives the module name inside a macro body", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // A MODULE containing a MACRO whose body evaluates __MODULE__.
+    const macroCode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    const macroNode = node(QAST_KIND.MACRO, { name: "my_macro" }, [macroCode]);
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [macroNode]);
+
+    evaluate(mod, ctx);
+
+    // The code inside the macro body should see the enclosing module name "Game".
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.code).toBe("__MODULE__");
+    expect(evalLog[0]!.moduleName).toBe("Game");
+  });
+
+  // ── __MODULE__ via setModuleContext ───────────────────────────────────────
+
+  it("__MODULE__ is accessible when module context is set manually via setModuleContext", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const baseEnv = setModuleContext(emptyEnv(PHASE.COMPILE), {
+      node: node(QAST_KIND.MODULE, { name: "Shop" }),
+      name: "Shop",
+      loc: { line: 1, col: 1 },
+    });
+    const ctx = makeCompileCtx(baseEnv, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "__MODULE__" });
+    evaluate(codeNode, ctx);
+
+    expect(evalLog).toHaveLength(1);
+    expect(evalLog[0]!.moduleName).toBe("Shop");
+  });
+
+  // ── __MODULE__ read-only ───────────────────────────────────────────────────
+
+  it("__MODULE__ value (module name string) is the moduleRef.name, not the ref itself", () => {
+    const { handlers, evalLog } = makeModuleAwareHandlers();
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+    const mod = node(QAST_KIND.MODULE, { name: "Adventure" }, [
+      node(QAST_KIND.CODE, { text: "__MODULE__" }),
+    ]);
+    evaluate(mod, ctx);
+    // The handler returned moduleName (string), not the ModuleRef object.
+    expect(evalLog[0]!.moduleName).toBe("Adventure");
+  });
+
+  // ── __MODULE__ in attr evaluation ──────────────────────────────────────────
+
+  it("__MODULE__ is accessible in attr value expressions inside a module", () => {
+    // Attrs are evaluated in Phase 1, after enterModule() has been called,
+    // so they see the currentModule set to the enclosing module.
+    const attrEvalLog: (string | null)[] = [];
+    const handlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        attrEvalLog.push(moduleRefName(getModuleContext(env)));
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // A module with an attr that reads __MODULE__.
+    const attrNode = node(QAST_KIND.ATTR, {
+      name: "version",
+      value: "__MODULE__",
+    });
+    const mod = node(QAST_KIND.MODULE, { name: "Game" }, [attrNode]);
+
+    evaluate(mod, ctx);
+
+    // Attr evaluation happens AFTER enterModule, so moduleName should be "Game".
+    expect(attrEvalLog).toHaveLength(1);
+    expect(attrEvalLog[0]).toBe("Game");
+  });
+
+  it("__MODULE__ is null for attr at file level (no module context)", () => {
+    // File-level attrs have no module context.
+    const attrEvalLog: (string | null)[] = [];
+    const handlers = Object.freeze({
+      evalCode: (code: string, env: Parameters<typeof getModuleContext>[0]) => {
+        attrEvalLog.push(moduleRefName(getModuleContext(env)));
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
+
+    // FILE → compile_block → attr. File-level attrs have no module context.
+    const attrNode = node(QAST_KIND.ATTR, {
+      name: "version",
+      value: "__MODULE__",
+    });
+    const compileBlock = node(QAST_KIND.COMPILE_BLOCK, {}, [attrNode]);
+    const fileNode = node(QAST_KIND.FILE, {}, [compileBlock]);
+
+    evaluate(fileNode, ctx);
+
+    // File-level attrs have no module context.
+    expect(attrEvalLog).toHaveLength(1);
+    expect(attrEvalLog[0]).toBeNull();
   });
 });

@@ -61,6 +61,7 @@ import {
   getCallerContext,
   setModuleContext,
   setCallerContext,
+  moduleRefName,
   enterModule,
   leaveModule,
   enterFunction,
@@ -814,6 +815,39 @@ describe("__MODULE__ / __CALLER__ context", () => {
 
   it("setCallerContext result is frozen", () => {
     expect(isEnvFrozen(setCallerContext(emptyEnv(), gameRef))).toBe(true);
+  });
+
+  // ── moduleRefName ─────────────────────────────────────────────────────────
+  // Task 61: __MODULE__ exposure helper
+
+  it("moduleRefName returns null for null ref", () => {
+    expect(moduleRefName(null)).toBeNull();
+  });
+
+  it("moduleRefName returns the module name string from a ModuleRef", () => {
+    expect(moduleRefName(gameRef)).toBe("Game");
+  });
+
+  it("moduleRefName works with nested module names", () => {
+    const nestedRef = makeRef("Game.UI");
+    expect(moduleRefName(nestedRef)).toBe("Game.UI");
+  });
+
+  it("moduleRefName is consistent with getModuleContext", () => {
+    const env = enterModule(emptyEnv(), gameRef);
+    expect(moduleRefName(getModuleContext(env))).toBe("Game");
+  });
+
+  it("moduleRefName returns null when module context is null (file-level)", () => {
+    expect(moduleRefName(getModuleContext(emptyEnv()))).toBeNull();
+  });
+
+  it("moduleRefName result changes when module context is updated", () => {
+    const env0 = setModuleContext(emptyEnv(), gameRef);
+    const shopRef = makeRef("Shop");
+    const env1 = setModuleContext(env0, shopRef);
+    expect(moduleRefName(getModuleContext(env0))).toBe("Game");
+    expect(moduleRefName(getModuleContext(env1))).toBe("Shop");
   });
 });
 
