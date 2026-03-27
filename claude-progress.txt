@@ -4251,3 +4251,21 @@ Completion status: 103/203 tasks passing (tasks 101, 102 completed)
 Verification:
 - npm run check: 1681 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 11)
+================================================
+
+Implemented Task 103: "Keep compile and runtime entrypoints as thin wrappers over the shared evaluator core."
+
+Three tests proving both entrypoints are thin wrappers over the same evaluate()/evalSeq() core:
+
+1. makeCompileCtx/makeRuntimeCtx differ only by phase and capabilities
+2. Same evaluate() processes both phases (no separate interpreter)
+3. evalSeq is the shared sequence executor for both phases
+
+Tests: 1684 passing (up from 1681)
+Completion status: 104/203 tasks passing (task 103 completed)
+
+Verification:
+- npm run check: 1684 tests, 0 lint errors, 0 format errors
+- npm run build: clean
