@@ -1961,3 +1961,53 @@ Key architectural decisions
 - Code-surface normalization (LTE→<=, LT→<, AND→&&) is NOT applied to tag values
   — tag is raw string metadata for the host, not Rhai code
 - tag="" (empty string) is preserved as "" in IrText; absent tag is null
+
+═══════════════════════════════════════════════════════════════════════════════
+Session 34 (2026-03-27) — Task 35: Parse input bind, prompt, and body into canonical IrInput form
+═══════════════════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 35: "Parse input bind, prompt, as, and body into a canonical
+  input node representation."
+- Fixed the key bug in src/ir/lower.ts: the `transform` attribute (body content
+  stored as CodeChunk string during QAST lowering) was being hardcoded to null
+  instead of being read from the QAST node and passed through to IrInput.transform.
+  The fix wires it through: node.attrs.get("transform" as symbol) → IrInput.transform
+- Updated QInput interface in src/qast/types.ts to include `transform` in the
+  attrs type assertion for better TypeScript safety
+- Added 3 new IR tests in src/ir/ir.test.ts:
+  1. "IrInput with body: transform attr is wired through to IrInput.transform"
+  2. "IrInput with no body: transform is null"
+  3. "IrInput with transform attr: normalized body flows to IrInput.transform"
+- Added 4 new pipeline integration tests in src/pipeline/pipeline.test.ts:
+  1. "input with body: IrInput.transform is the body code string"
+  2. "input without body: IrInput.transform is null"
+  3. "input with body: bind and prompt attrs preserved in IrInput"
+  4. "input with body: surface normalization applied before IrInput.transform"
+- Total new tests: 7 (3 IR + 4 pipeline). Baseline: 862 → 869 tests.
+
+Verification recorded in this session
+- 2026-03-27: npm run lint -> passed (0 errors)
+- 2026-03-27: npm run format -> passed (Prettier verified)
+- 2026-03-27: npm run test -> passed (869 tests, 7 new + 862 baseline)
+- Task 35 marked as passing in feature_list.json
+
+Completion status
+- 35/200 tasks passing (tasks 1-35 all passing)
+
+Current worktree notes
+- Commit 3bf48d3: Implement Task 35: parse input bind, prompt, and body into canonical IrInput form
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 36 (index 35) — "Parse goto target into canonical goto node representation"
+
+Key architectural decisions
+- Body content (between <input> and </input>) is stored as `transform` attr
+  during QAST lowering, normalized during normalize pass, then passed through
+  to IrInput.transform during IR lowering — the full pipeline is now complete
+- The `as` in the task description refers to the variable binding semantics
+  (the `bind` attribute names the variable to bind input to), not a separate attr
+- ESLint rule @typescript-eslint/no-wrapper-object-types: use lowercase `symbol`
+  (primitive) not uppercase `Symbol` (wrapper type) — auto-fixed by eslint --fix
+
+═══════════════════════════════════════════════════════════════════════════════
