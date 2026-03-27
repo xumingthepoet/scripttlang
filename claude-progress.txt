@@ -3687,3 +3687,41 @@ Files changed:
 
 Commit: 9727081
 
+
+Session (2026-03-28, continued 8)
+================================================
+
+Task 72 completed: Implement one eval(node, ctx, env) core that serves compile helpers,
+macro bodies, input transforms, REPL snippets, and runtime scripts.
+
+Implementation:
+- src/eval/index.test.ts: Added 13 comprehensive tests in a new describe block
+  "Task 72: One eval() core serves all execution contexts":
+  1. compile phase: <code> returns last expression value
+  2. compile phase: <if> returns last value of taken branch
+  3. compile phase: <for_each> iterates and returns last value (evalSeq)
+  4. macro phase: macro body is evaluated via evalSeq with caller context
+  5. macro body sees caller module context via __CALLER__
+  6. runtime phase: <input> body is evaluated via evalSeq (transform)
+  7. runtime phase: <input> with no body returns null
+  8. REPL: same evaluate() core reused across multiple compile evaluations
+  9. REPL: compile temp cleared when switching to runtime phase
+  10. runtime phase: script body executes text, input, and control flow
+  11. runtime phase: <text> with interpolation evaluates CODE children
+  12. evaluate() is the single entry point for all phases (key invariant)
+  13. (shared test for all phases returning { value, ctx })
+
+Also added isModuleBound to test imports (was missing).
+
+Verification:
+- npm run check: 1562 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 73/202 tasks passing (task 72: one eval core for all contexts)
+
+Files changed:
+- src/eval/index.test.ts: +367 lines (13 new tests + isModuleBound import)
+- feature_list.json: Task 72 marked as true
+
+Commit: 59a89f4
+
