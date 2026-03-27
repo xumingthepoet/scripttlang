@@ -4073,3 +4073,29 @@ Completion status: 92/203 tasks passing (task 91 completed)
 Verification:
 - npm run check: 1653 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 3)
+================================================
+
+Implemented Task 92: "Execute return by unwinding the current script frame and resuming the caller with the correct continuation."
+
+The existing RETURN test (line 8224) only tested RETURN in a single script. This task required RETURN to propagate through CALL frames with the return value accessible at the outer level.
+
+Added two tests:
+
+1. "RETURN from called script propagates the return signal and value through CALL"
+   - Verifies RETURN signal { type: "return", value: 42 } propagates through CALL
+   - Verifies caller does NOT resume after RETURN (continuation = termination)
+   - Events prove only texts before RETURN fired
+
+2. "RETURN unwinds nested CALL frames and carries the innermost return value"
+   - Three-level chain: caller → middle → inner
+   - Inner RETURN 99 propagates through both CALL frames
+   - Final value from executeScript(caller) is { type: "return", value: 99 }
+
+Tests: 1655 passing (up from 1653)
+Completion status: 93/203 tasks passing (task 92 completed)
+
+Verification:
+- npm run check: 1655 tests, 0 lint errors, 0 format errors
+- npm run build: clean
