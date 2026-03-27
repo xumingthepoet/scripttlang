@@ -605,6 +605,109 @@ describe("module namespace", () => {
     );
     expect(isEnvFrozen(registerModule(emptyEnv(), gameRef))).toBe(true);
   });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Task 54: ordered module-name resolution — lexical alias first, absolute second
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it("lexical alias wins over absolute module name (alias shadows absolute in same frame)", () => {
+    // A ModuleRef called "Game" and an AliasEntry "Game" → "Shop" coexist in the
+    // same frame.  Alias should win per goal.txt §12.4: lexical alias first.
+    // "Shop" is registered as a ModuleRef so the alias can resolve to it.
+    let env = registerModule(emptyEnv(), shopRef); // register "Shop" first
+    env = registerModule(env, gameRef); // then register "Game"
+    env = registerAlias(env, "Game", "Shop"); // alias "Game" → "Shop" shadows ModuleRef "Game"
+    // Alias wins: resolving "Game" follows the alias chain to "Shop".
+    expect(resolveModule(env, "Game")).toBe("Shop");
+  });
+
+  it("absolute module name resolved when no alias exists (alias-first still falls through)", () => {
+    // No alias for "Game" exists; only the absolute module is registered.
+    const env = registerModule(emptyEnv(), gameRef);
+    expect(resolveModule(env, "Game")).toBe("Game");
+  });
+
+  it("alias wins over absolute in outer frame when inner frame has alias", () => {
+    // Outer frame: ModuleRef "Game" and ModuleRef "Shop"
+    // Inner frame: AliasEntry "Game" → "Shop"
+    // Alias in innermost frame shadows absolute "Game" in outer frame.
+    const env0 = registerModule(registerModule(emptyEnv(), shopRef), gameRef);
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    const env2 = registerAlias(env1, "Game", "Shop");
+    // Innermost frame has the alias; it should be found first.
+    expect(resolveModule(env2, "Game")).toBe("Shop");
+    // Outer frame's absolute is still accessible when inner frame has no binding.
+    const env3 = popFrame(env2);
+    expect(resolveModule(env3, "Game")).toBe("Game");
+  });
+
+  it("DEBUG: registerModule stores ModuleRef with correct key and getModuleEntry finds it", () => {
+    // Diagnose: is shopRef.name === "Shop"? And does getModuleEntry find it?
+    const env0 = registerModule(emptyEnv(), shopRef);
+    const entry = getModuleEntry(env0, "Shop");
+    // entry should be the ModuleRef for Shop
+    expect(entry).not.toBeUndefined();
+    expect("node" in entry!).toBe(true);
+    expect((entry as ModuleRef).name).toBe("Shop");
+  });
+
+  it("DEBUG: alias chain intermediate", () => {
+    const env0 = registerModule(emptyEnv(), shopRef); // Shop is registered
+    const env1 = registerAlias(env0, "C", "Shop");
+    const entryC = getModuleEntry(env1, "C");
+    expect(entryC).not.toBeUndefined();
+    expect("from" in entryC!).toBe(true);
+    const entryShop = getModuleEntry(env1, "Shop");
+    expect(entryShop).not.toBeUndefined();
+    expect("node" in entryShop!).toBe(true);
+    // resolve C → Shop
+    expect(resolveModule(env1, "C")).toBe("Shop");
+  });
+
+  it("DEBUG: full alias chain A→B→C→Shop", () => {
+    const env0 = registerModule(emptyEnv(), shopRef);
+    const env1 = registerAlias(env0, "C", "Shop");
+    const env2 = registerAlias(env1, "B", "C");
+    const env3 = registerAlias(env2, "A", "B");
+    // Check all entries are present
+    expect(getModuleEntry(env3, "A")).not.toBeUndefined();
+    expect(getModuleEntry(env3, "B")).not.toBeUndefined();
+    expect(getModuleEntry(env3, "C")).not.toBeUndefined();
+    expect(getModuleEntry(env3, "Shop")).not.toBeUndefined();
+    // Resolve B → C
+    expect(resolveModule(env3, "B")).toBe("Shop");
+    // Resolve A → B → C → Shop
+    expect(resolveModule(env3, "A")).toBe("Shop");
+  });
+
+  it("DEBUG: alias with lowercase target", () => {
+    const env0 = registerAlias(emptyEnv(), "U", "Utils");
+    expect(getModuleEntry(env0, "U")).not.toBeUndefined();
+    // Resolve U → Utils (Utils is lowercase, not registered)
+    const result = resolveModule(env0, "U");
+    expect(result).toBe("Utils");
+  });
+
+  it("absolute module name starting with lowercase is undefined when not aliased", () => {
+    // Lowercase names that are not aliases are not absolute module names
+    // (absolute names start with uppercase).  Should return undefined.
+    expect(resolveModule(emptyEnv(), "game")).toBeUndefined();
+  });
+
+  it("absolute module name validated against module registry (must exist)", () => {
+    // Register "Shop" but ask for "Game" → undefined (absolute name not registered).
+    const env = registerModule(emptyEnv(), shopRef);
+    expect(resolveModule(env, "Game")).toBeUndefined();
+  });
+
+  it("alias in outer frame found when inner frame has no module entry", () => {
+    // Outer frame: alias "U" → "Utils"
+    // Inner frame: no module entries
+    // Resolving "U" from inner frame should find outer alias.
+    const env0 = registerAlias(emptyEnv(), "U", "Utils");
+    const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
+    expect(resolveModule(env1, "U")).toBe("Utils");
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

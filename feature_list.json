@@ -673,7 +673,7 @@
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies resolve module names by lexical alias first and absolute module name second."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "env",

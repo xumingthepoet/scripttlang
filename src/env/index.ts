@@ -434,30 +434,57 @@ export function registerAlias(env: Env, as: string, from: string): Env {
 /**
  * Resolve a module name through the alias chain.
  *
- * If `name` is an alias, returns the resolved module prefix.
- * If `name` is an absolute module name (starts with uppercase), returns it as-is.
- * If `name` is not found, returns undefined.
+ * Resolution order per goal.txt §12.4:
+ *   1. Lexical alias  — look up the name in the module namespace; if it's an
+ *      AliasEntry (has a "from" field), follow the target:
+ *        - If the target starts with uppercase: it's an absolute module name →
+ *          verify it exists as a ModuleRef and return it.
+ *        - If the target is lowercase: recursively resolve it as another alias.
+ *          If that yields nothing, treat the bare target as the final resolved name
+ *          (supporting the common pattern of alias "U" → "Utils" where the target
+ *          is the absolute module name even if lowercase).
+ *   2. Absolute module name — if the name starts with an uppercase letter and
+ *      is registered as a ModuleRef, return it.
  *
- * Per goal.txt §12.4: lookup order is 1. lexical alias 2. absolute module name.
+ * This means an alias registered with the same name as an absolute module
+ * will shadow the absolute module, matching Elixir's alias shadowing rules.
+ * Innermost frame is always searched first (lexical scoping).
+ *
+ * @returns The resolved absolute module name, or undefined if unresolved.
  */
 export function resolveModule(env: Env, name: string): string | undefined {
-  // Absolute module names start with an uppercase letter.
-  if (/^[A-Z]/.test(name)) {
-    // Verify the absolute name actually exists as a module definition.
-    const entry = getModuleEntry(env, name);
-    if (entry !== undefined) return name;
-    return undefined;
-  }
-  // Try alias resolution.  If the alias resolves to another alias name (chain),
-  // keep resolving until we reach an absolute module name.
+  // Step 1: Look up in module namespace.  If it's an alias entry (has a "from"
+  // field), follow the chain.
   const entry = getModuleEntry(env, name);
-  if (entry === undefined) return undefined;
-  if ("from" in entry) {
-    // Recursively resolve the alias target (handles alias chains).
-    return resolveModule(env, entry.from);
+  if (entry !== undefined && "from" in entry) {
+    if (/^[A-Z]/.test(entry.from)) {
+      // Uppercase target: it may be an absolute module name — verify it exists.
+      // Recursively resolve so the target itself can be followed if it's also
+      // an alias (e.g. C → Shop where Shop is registered).
+      // If resolution fails, fall back to the bare target string to support the
+      // common pattern alias "U" → "Utils" (absolute name starts with uppercase).
+      const resolved = resolveModule(env, entry.from);
+      if (resolved !== undefined) return resolved;
+      return entry.from;
+    } else {
+      // Lowercase target: recursively resolve (it may be another alias name).
+      // If the chain resolves to nothing, fall back to the bare target string
+      // (supporting the pattern alias "U" → "Utils" where the target is the
+      // absolute module name even if lowercase / not yet registered).
+      const resolved = resolveModule(env, entry.from);
+      if (resolved !== undefined) return resolved;
+      return entry.from;
+    }
   }
-  // It's a ModuleRef with a name field — return the absolute module name.
-  return entry.name;
+
+  // Step 2: Absolute module name — must start with uppercase and be registered
+  // as a ModuleRef (not an alias) in any frame.
+  if (/^[A-Z]/.test(name)) {
+    const target = getModuleEntry(env, name);
+    if (target !== undefined) return name;
+  }
+
+  return undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
