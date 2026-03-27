@@ -1425,3 +1425,61 @@ Key architectural decisions
   by the same lowerBody() logic used everywhere else
 - The canonical shape test verifies every node in a script body has
   id/kind/head/attrs/children/meta per the QAST specification
+
+═══════════════════════════════════════════════════════════════
+Session 24 (2026-03-27) — Task 24: Fix quote/unquote test regressions
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Fixed 7 failing tests in the partial Task 24 implementation from the
+  previous session, then verified and committed the full quote/unquote
+  implementation (Task 24, index 23).
+- The previous session had implemented the full feature but left 7 tests
+  failing due to bugs introduced during development.
+
+Bugs fixed in this session:
+1. lower.test.ts: "quote inside function/macro body" tests accessed
+   fn.children[0].children[0] (code inside quote) instead of fn.children[0]
+   (the quote itself). Fixed indices to fn.children[0].
+2. normalize/index.test.ts: "quote in function/macro body" tests used
+   <function>/<macro> at file top level without <module> wrapper.
+   FILE_TOP_ALLOWED rejects these. Fixed by wrapping in <module name="M">.
+3. pipeline.test.ts: Same issue — function/macro at file top in compileSource
+   calls. Fixed by wrapping in <module name="M">.
+4. eval/index.ts: cloneWithFreshIds assigned newId = startId, so the first
+   cloned child got the same ID as startId (0), matching the original node.
+   Test expected cloned child to differ from original. Fixed: newId = startId + 1.
+
+Full Task 24 implementation (from previous session, now committed):
+- QAST types: QQuote and QUnquote with canonical shape
+- Lowering: <quote>/<unquote> XML → QAST in all compile-block contexts
+  (file-top, module body, function body, macro body)
+- Evaluator: quote → VAst(GROUP), unquote → evalCode(), cloneWithFreshIds
+  for hygiene, escapeToAst for primitive→literal nodes
+- Normalization: quote/unquote removed (compile-time macro constructs)
+- Validation: allowed in compile-block contexts, rejected in script bodies
+- Pipeline: end-to-end compilation works cleanly
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (739 tests, 0 lint errors, 0 format errors)
+- 2026-03-27: npm run build -> passed (TypeScript compiles cleanly)
+- Task 24 marked as passing in feature_list.json
+
+Completion status
+- 24/200 tasks passing (tasks 1-24)
+
+Current worktree notes
+- Commit f13e75a: this session (Task 24: quote/unquote macro system)
+- Clean git state after commit
+- No uncommitted changes
+- Next task to implement: Task 25 (index 24): "Reject unquote when it appears
+  outside quote during parse or lower passes."
+
+Key architectural decisions
+- Standalone unquote (outside quote) evaluates its code expression and returns
+  the result — this is valid compile-time code evaluation, not an error.
+  The "reject unquote outside quote" task (index 24) is separate.
+- Quote/unquote are compile-time macro constructs; they are removed by the
+  normalize pass and do not appear in the IR.
+- VAst values (quoted ASTs) are distinguishable from runtime values, so quoted
+  code is never auto-run — per goal.txt §20.6.
