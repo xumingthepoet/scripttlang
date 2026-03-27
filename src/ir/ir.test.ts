@@ -174,16 +174,78 @@ describe("lowerToIr: control flow", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("lowerToIr: instruction structure", () => {
-  it("IrText has text, interpolations, and tag", () => {
+  it("IrText preserves empty literal text", () => {
     const u = getScript(
-      `<module name="M"><script name="s1"><text tag="autosave">Hello</text></script></module>`,
+      `<module name="M"><script name="s1"><text></text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("");
+  });
+
+  it("IrText preserves pure-whitespace literal text without trimming", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>   </text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("   ");
+  });
+
+  it("IrText preserves literal text with tag string", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text tag="autosave">Welcome</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string; tag: string | null }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("Welcome");
+    expect(textInstr?.tag).toBe("autosave");
+  });
+
+  it("IrText preserves literal segments in interpolation", () => {
+    // Literal "Hello " is stored in a child TEXT node; the expression "name"
+    // is stored in a CODE child. Both must reach the IR.
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>Hello \${name}</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string; interpolations: readonly string[] }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("Hello ");
+    expect(textInstr?.interpolations).toEqual(["name"]);
+  });
+
+  it("IrText preserves leading and trailing whitespace in interpolation segments", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>  > \${choice}  </text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | { text: string; interpolations: readonly string[] }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    // Leading literal "  > " + trailing literal "  " = "  >   "
+    expect(textInstr?.text).toBe("  >   ");
+    expect(textInstr?.interpolations).toEqual(["choice"]);
+  });
+
+  it("IrText preserves tag on interpolation", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text tag="choice">Select: \${n}</text></script></module>`,
     );
     const textInstr = u.instructions.find((i) => i.kind === "text") as
       | { text: string; interpolations: readonly string[]; tag: string | null }
       | undefined;
     expect(textInstr).toBeDefined();
-    expect(textInstr?.text).toBe("");
-    expect(textInstr?.tag).toBe("autosave");
+    expect(textInstr?.text).toBe("Select: ");
+    expect(textInstr?.interpolations).toEqual(["n"]);
+    expect(textInstr?.tag).toBe("choice");
   });
 
   it("IrInput has bind and prompt", () => {

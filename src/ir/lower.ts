@@ -247,6 +247,20 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── Text ──────────────────────────────────────────────────────────────
     case QAST_KIND.TEXT: {
       const tag = (node.attrs.get("tag") as string | undefined) ?? null;
+      // Literal text: either from the `text` attr (non-interpolated) or from
+      // literal child TEXT nodes (interpolated case — see lowerTextSegments).
+      let text = (node.attrs.get("text") as string | undefined) ?? "";
+      if (text === "" && node.children.length > 0) {
+        // Interpolation case: collect literal segments from child TEXT nodes.
+        const literals: string[] = [];
+        for (const child of node.children) {
+          if (child.kind === QAST_KIND.TEXT) {
+            const lit = (child.attrs.get("text") as string | undefined) ?? "";
+            literals.push(lit);
+          }
+        }
+        text = literals.join("");
+      }
       const interpolations: string[] = [];
       for (const child of node.children) {
         if (child.kind === QAST_KIND.CODE) {
@@ -255,7 +269,13 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
         }
       }
       emitter.emit(
-        makeText(emitter.nextId, emitter.spanOf(node), "", interpolations, tag),
+        makeText(
+          emitter.nextId,
+          emitter.spanOf(node),
+          text,
+          interpolations,
+          tag,
+        ),
       );
       break;
     }

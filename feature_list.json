@@ -243,7 +243,7 @@
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
       "Step 3: Assert that the observed result verifies preserve tag strings, empty text, and pure-whitespace text without trimming or host-side interpretation in the compiler core."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "core_model",
