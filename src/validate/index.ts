@@ -50,6 +50,8 @@ const COMPILE_BLOCK_ITEMS = new Set<string>([
   QAST_KIND.COMPILE_BLOCK, // explicit <compile_block> inside module bodies (§9.2)
   QAST_KIND.MODULE, // nested module inside a compile_block (e.g. module inside module)
   QAST_KIND.ATTR, // file-top attr is valid (§7.4); file top is a compile block (§7.3)
+  QAST_KIND.QUOTE, // quote/unquote are macro-level constructs in compile block scope
+  QAST_KIND.UNQUOTE,
 ]);
 
 /** Node kinds allowed inside a script body (goal.txt §9.4). */
@@ -98,6 +100,8 @@ const MODULE_CHILDREN = new Set<string>([
   QAST_KIND.BREAK,
   QAST_KIND.CONTINUE,
   QAST_KIND.GROUP,
+  QAST_KIND.QUOTE,
+  QAST_KIND.UNQUOTE,
 ]);
 
 /** Node kinds allowed at file top level (union of §9.1 + §9.2).

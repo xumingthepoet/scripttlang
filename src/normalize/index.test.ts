@@ -4,6 +4,7 @@
  * Per goal.txt §24, the normalized AST must:
  *   - Remove alias, import, require, use nodes
  *   - Remove attr mode="inline" and attr mode="compile"
+ *   - Remove quote/unquote nodes (compile-time macro constructs)
  *   - Keep attr mode="persist" (as __meta)
  *   - Keep all core nodes (temp, code, if, while, etc.)
  *
@@ -545,6 +546,62 @@ describe("normalize: source spans are preserved", () => {
       parsedIf.meta.span.offsets.start,
     );
     expect(normIf.meta.span.offsets.end).toBe(parsedIf.meta.span.offsets.end);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 24: quote/unquote normalization
+// Per goal.txt §20.4, quote/unquote are compile-time macro constructs.
+// After evaluation, they should disappear from the normalized AST.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 24: quote/unquote normalization", () => {
+  it("quote node is removed from normalized AST", () => {
+    const result = parseNormalize(`<quote><code>1</code></quote>`);
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.QUOTE);
+  });
+
+  it("unquote node is removed from normalized AST", () => {
+    const result = parseNormalize(`<unquote code="1 + 1"/>`);
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.UNQUOTE);
+  });
+
+  it("quote with children: both quote and children removed", () => {
+    const result = parseNormalize(
+      `<quote><text>hello</text><code>x</code></quote>`,
+    );
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.QUOTE);
+    // The text and code inside quote are also gone (they were compile-time)
+  });
+
+  it("quote in module body is removed", () => {
+    const result = parseNormalize(`<module name="M"><quote/></module>`);
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.QUOTE);
+    // Module itself should still be present
+    expect(kinds).toContain(QAST_KIND.MODULE);
+  });
+
+  it("quote in function body is removed", () => {
+    const result = parseNormalize(
+      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
+    );
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.QUOTE);
+    // Function should still be present
+    expect(kinds).toContain(QAST_KIND.FUNCTION);
+  });
+
+  it("quote in macro body is removed", () => {
+    const result = parseNormalize(
+      `<module name="M"><macro name="m"><quote><code>1</code></quote></macro></module>`,
+    );
+    const kinds = collectKinds(result);
+    expect(kinds).not.toContain(QAST_KIND.QUOTE);
+    expect(kinds).toContain(QAST_KIND.MACRO);
   });
 });
 

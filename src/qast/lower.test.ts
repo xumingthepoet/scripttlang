@@ -1058,6 +1058,129 @@ describe("Task 21: mixed file fixture lowering", () => {
 });
 
 /**
+ * Task 24 — Quote/unquote lowering.
+ *
+ * Verifies that <quote> and <unquote> XML elements are correctly lowered
+ * into QQuote and QUnquote QAST nodes with proper canonical shape.
+ */
+describe("Task 24: quote/unquote lowering", () => {
+  it("lowers <quote> at file top level", () => {
+    const doc = parseXml(`<quote><module name="M"/></quote>`);
+    const qfile = lowerFile(doc);
+    const items = qfile.children[0].children;
+    expect(items.length).toBe(1);
+    const q = items[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+    expect(q.head).toBe(QAST_KIND.QUOTE);
+  });
+
+  it("lowers <unquote> at file top level", () => {
+    const doc = parseXml(`<unquote code="1 + 1"/>`);
+    const qfile = lowerFile(doc);
+    const items = qfile.children[0].children;
+    expect(items.length).toBe(1);
+    const u = items[0];
+    expect(u.kind).toBe(QAST_KIND.UNQUOTE);
+    expect(u.head).toBe(QAST_KIND.UNQUOTE);
+  });
+
+  it("quote stores children as QAST children", () => {
+    const doc = parseXml(`<quote><text>hello</text><code>x</code></quote>`);
+    const qfile = lowerFile(doc);
+    const q = qfile.children[0].children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+    expect(q.children.length).toBe(2);
+    expect(q.children[0].kind).toBe(QAST_KIND.TEXT);
+    expect(q.children[1].kind).toBe(QAST_KIND.CODE);
+  });
+
+  it("unquote stores code expression as code attr", () => {
+    const doc = parseXml(`<unquote code="1 + 1"/>`);
+    const qfile = lowerFile(doc);
+    const u = qfile.children[0].children[0];
+    expect(u.kind).toBe(QAST_KIND.UNQUOTE);
+    expect(u.attrs.get("code" as string)).toBe("1 + 1");
+  });
+
+  it("quote with nested elements", () => {
+    const doc = parseXml(`<quote><if when="x"><code>1</code></if></quote>`);
+    const qfile = lowerFile(doc);
+    const q = qfile.children[0].children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+    expect(q.children.length).toBe(1);
+    expect(q.children[0].kind).toBe(QAST_KIND.IF);
+  });
+
+  it("unquote with nested elements inside quote", () => {
+    const doc = parseXml(`<quote><unquote code="42"/><text>hi</text></quote>`);
+    const qfile = lowerFile(doc);
+    const q = qfile.children[0].children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+    expect(q.children.length).toBe(2);
+    expect(q.children[0].kind).toBe(QAST_KIND.UNQUOTE);
+    expect(q.children[1].kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("quote is allowed inside a module body", () => {
+    const doc = parseXml(`<module name="M"><quote/></module>`);
+    const qfile = lowerFile(doc);
+    const mod = qfile.children[0].children[0];
+    expect(mod.kind).toBe(QAST_KIND.MODULE);
+    expect(mod.children.length).toBe(1);
+    expect(mod.children[0].kind).toBe(QAST_KIND.QUOTE);
+  });
+
+  it("quote has canonical shape", () => {
+    const doc = parseXml(`<quote><code>1</code></quote>`);
+    const qfile = lowerFile(doc);
+    const q = qfile.children[0].children[0];
+    expect(typeof q.id).toBe("number");
+    expect(typeof q.kind).toBe("string");
+    expect(typeof q.head).toBe("string");
+    expect(q.attrs).toBeInstanceOf(Map);
+    expect(Array.isArray(q.children)).toBe(true);
+    expect(Object.isFrozen(q.children)).toBe(true);
+    expect(q.meta.span).toBeDefined();
+  });
+
+  it("unquote has canonical shape", () => {
+    const doc = parseXml(`<unquote code="x"/>`);
+    const qfile = lowerFile(doc);
+    const u = qfile.children[0].children[0];
+    expect(typeof u.id).toBe("number");
+    expect(typeof u.kind).toBe("string");
+    expect(typeof u.head).toBe("string");
+    expect(u.attrs).toBeInstanceOf(Map);
+    expect(Array.isArray(u.children)).toBe(true);
+    expect(Object.isFrozen(u.children)).toBe(true);
+    expect(u.meta.span).toBeDefined();
+  });
+
+  it("quote inside function body", () => {
+    const doc = parseXml(
+      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const fn = qfile.children[0].children[0].children[0];
+    expect(fn.kind).toBe(QAST_KIND.FUNCTION);
+    // quote is fn.children[0]; code is fn.children[0].children[0]
+    const q = fn.children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+  });
+
+  it("quote inside macro body", () => {
+    const doc = parseXml(
+      `<module name="M"><macro name="m"><quote><code>1</code></quote></macro></module>`,
+    );
+    const qfile = lowerFile(doc);
+    const mac = qfile.children[0].children[0].children[0];
+    expect(mac.kind).toBe(QAST_KIND.MACRO);
+    const q = mac.children[0];
+    expect(q.kind).toBe(QAST_KIND.QUOTE);
+  });
+});
+
+/**
  * Task 22 — Lower module bodies with nested modules, vars, attrs, functions,
  * macros, scripts, and compile-block nodes into typed QAST views.
  *

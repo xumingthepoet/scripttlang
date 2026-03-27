@@ -820,3 +820,104 @@ describe("validateQast: file top level rejects runtime-only nodes (Task 14)", ()
     expect(errors).toHaveLength(0);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 24: quote/unquote validation
+// Per goal.txt §20.4, quote/unquote are macro-level constructs allowed
+// in compile-block contexts (function body, macro body, file top, module body).
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("validateQast: quote/unquote are valid in compile-block contexts (Task 24)", () => {
+  it("accepts <quote> in compile block", () => {
+    const cb = compileBlock([node(QAST_KIND.QUOTE, {}, [], 1)], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <unquote> in compile block", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.UNQUOTE, { code: "1 + 1" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <quote> inside a module body", () => {
+    const m = mod("M", [node(QAST_KIND.QUOTE, {}, [], 1)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <unquote> inside a module body", () => {
+    const m = mod("M", [node(QAST_KIND.UNQUOTE, { code: "42" }, [], 1)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <quote> inside a function body", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.QUOTE, {}, [], 1)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <unquote> inside a macro body", () => {
+    const mac = node(
+      QAST_KIND.MACRO,
+      { name: "m" },
+      [node(QAST_KIND.UNQUOTE, { code: "42" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(mac);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <quote> at file top level", () => {
+    const cb = compileBlock([node(QAST_KIND.QUOTE, {}, [], 1)], 0);
+    const file = qfile(cb);
+    const errors = validateQast(file);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <quote> with children in compile block", () => {
+    const cb = compileBlock(
+      [
+        node(
+          QAST_KIND.QUOTE,
+          {},
+          [
+            node(QAST_KIND.TEXT, { tag: "hi" }, [], 2),
+            node(QAST_KIND.CODE, { text: "x" }, [], 3),
+          ],
+          1,
+        ),
+      ],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("rejects <quote> inside a script body (script body ≠ compile block)", () => {
+    const s = script("main", [node(QAST_KIND.QUOTE, {}, [], 1)], 0);
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.QUOTE);
+  });
+
+  it("rejects <unquote> inside a script body (script body ≠ compile block)", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.UNQUOTE, { code: "1" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.UNQUOTE);
+  });
+});

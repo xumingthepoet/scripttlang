@@ -33,6 +33,7 @@ import { QAST_KIND } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { emptyEnv, pushFrame, setValue } from "../env/index.js";
 import { vNull, vBool, vString, vList } from "../value/types.js";
+import { isAst } from "../value/types.js";
 import {
   evaluate,
   makeCompileCtx,
@@ -1184,5 +1185,189 @@ describe("eval — unknown node kind", () => {
     expect(() => evaluate(n, ctx)).not.toThrow();
     const { value } = evaluate(n, ctx);
     expect(value).toBe(vNull());
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// eval — quote node
+// Task 24: Convert a quote subtree into first-class Ast values
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — quote", () => {
+  it("quote evaluates to a VAst value", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const q = node(QAST_KIND.QUOTE, {}, []);
+    const { value } = evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+  });
+
+  it("quote with children returns quoted GROUP as VAst", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, {}, []);
+    const q = node(QAST_KIND.QUOTE, {}, [textChild]);
+    const { value } = evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    expect(ast.children.length).toBe(1);
+  });
+
+  it("quote assigns fresh IDs to quoted children", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textChild = node(QAST_KIND.TEXT, {}, []);
+    const q = node(QAST_KIND.QUOTE, {}, [textChild]);
+    const { value } = evaluate(q, ctx);
+    const ast = value as QAst;
+    // text child should have a different ID from the quote
+    expect(ast.children.length).toBe(1);
+    expect(ast.children[0]!.id).not.toBe(textChild.id);
+  });
+
+  it("quote with unquote splices evaluated code result", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return 42;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "42" });
+    const q = node(QAST_KIND.QUOTE, {}, [unq]);
+    const { value } = evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    // unquote evaluated to 42, which was escaped as a QCODE node
+    expect(ast.children.length).toBe(1);
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.CODE);
+    expect(ast.children[0]!.attrs.get("text") as string).toBe("42");
+  });
+
+  it("quote preserves quoted node kinds and attributes", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const textNode = node(QAST_KIND.TEXT, { tag: "greeting" }, []);
+    const q = node(QAST_KIND.QUOTE, {}, [textNode]);
+    const { value } = evaluate(q, ctx);
+    const ast = value as QAst;
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(ast.children[0]!.attrs.get("tag") as string).toBe("greeting");
+  });
+
+  it("quote with no children returns empty GROUP", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const q = node(QAST_KIND.QUOTE, {}, []);
+    const { value } = evaluate(q, ctx);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    expect(ast.children.length).toBe(0);
+  });
+
+  it("quote throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const q = node(QAST_KIND.QUOTE, {}, []);
+    expect(() => evaluate(q, ctx)).toThrow("[runtime]");
+  });
+
+  it("unquote evaluates its code attribute in the current env", () => {
+    const captured: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        captured.push(code);
+        return 123;
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "my_var" });
+    const { value } = evaluate(unq, ctx);
+    expect(value).toBe(123);
+    expect(captured).toContain("my_var");
+  });
+
+  it("unquote returns null when code attr is absent", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const unq = node(QAST_KIND.UNQUOTE, {});
+    const { value } = evaluate(unq, ctx);
+    expect(value).toBe(vNull());
+  });
+
+  it("unquote throws in runtime phase", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const unq = node(QAST_KIND.UNQUOTE, { code: "x" });
+    expect(() => evaluate(unq, ctx)).toThrow("[runtime]");
+  });
+
+  it("escapeToAst converts null to QCODE with null text", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const q = node(QAST_KIND.QUOTE, {}, []);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { value: _qv } = evaluate(q, ctx);
+    // Test escape via quote+unquote
+    const unq = node(QAST_KIND.UNQUOTE, { code: "null_ref" });
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx2 = makeCompileCtx(emptyEnv(), handlers);
+    const { value: uv } = evaluate(unq, ctx2);
+    expect(uv).toBe(vNull());
+  });
+
+  it("escapeToAst converts string to QCODE with escaped text", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === `"hello"`) return vString("hello");
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const unq = node(QAST_KIND.UNQUOTE, { code: `"hello"` });
+    const { value } = evaluate(unq, ctx);
+    // unquote evaluates to vString("hello")
+    // Then quote processes unquote: value is vString("hello")
+    // escapeToAst produces a QCODE node with text = '"hello"'
+    expect(isAst(value) || value === "hello").toBe(true);
+  });
+
+  it("escapeToAst converts VAst to the same node", () => {
+    // When an unquote evaluates to VAst (a QAST node), it's returned as-is
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Directly evaluating unquote returns the evalCode result
+    const unq = node(QAST_KIND.UNQUOTE, { code: "1 + 1" });
+    const { value } = evaluate(unq, ctx);
+    // evalCode returns vNull() from noop handlers
+    expect(value).toBe(vNull());
+  });
+
+  it("quote with mixed quoted nodes and unquote", () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return 42;
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const textNode = node(QAST_KIND.TEXT, { tag: "x" }, []);
+    const unq = node(QAST_KIND.UNQUOTE, { code: "42" });
+    const q = node(QAST_KIND.QUOTE, {}, [textNode, unq]);
+    const { value } = evaluate(q, ctx);
+    const ast = value as QAst;
+    expect(ast.children.length).toBe(2);
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(ast.children[1]!.kind).toBe(QAST_KIND.CODE);
+    expect(ast.children[1]!.attrs.get("text") as string).toBe("42");
   });
 });

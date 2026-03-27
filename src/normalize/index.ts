@@ -483,6 +483,16 @@ function normalizeNode(node: QAst): QAst {
       return SKIP;
     }
 
+    // ── Quote / unquote — SILENTLY REMOVED ──────────────────────────────
+    // Per goal.txt §20.4: quote/unquote are compile-time macro constructs.
+    // They are processed during compile evaluation; the result (a VAst value)
+    // is captured by the surrounding code/macro body.  After evaluation,
+    // the quote/unquote nodes themselves disappear from the AST.
+    case QAST_KIND.QUOTE:
+    case QAST_KIND.UNQUOTE: {
+      return SKIP;
+    }
+
     // ── attr — handled per mode ────────────────────────────────────────────
     case QAST_KIND.ATTR: {
       const mode = node.attrs.get("mode" as Symbol) as string | undefined;

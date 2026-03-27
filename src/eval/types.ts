@@ -107,6 +107,9 @@ export const COMPILE_CAPABILITIES: EvalCapabilities = Object.freeze(
     "use",
     // Script declaration (registered but not executed at compile time)
     "script",
+    // Quote / unquote (macro system)
+    "quote",
+    "unquote",
   ]),
 );
 
@@ -140,6 +143,9 @@ export const MACRO_CAPABILITIES: EvalCapabilities = Object.freeze(
     "goto",
     "return",
     "end",
+    // Quote / unquote (macro system)
+    "quote",
+    "unquote",
   ]),
 );
 

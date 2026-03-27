@@ -1121,3 +1121,82 @@ describe("compileSource: sourceFile metadata carried through pipeline (Task 18)"
     expect(moduleMeta.sourceFile).toBe("/deep/path.narr");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 24: quote/unquote pipeline tests
+// Verify that quote/unquote sources compile without errors and produce
+// all artifacts.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("compileSource: quote/unquote compile cleanly (Task 24)", () => {
+  it("source with <quote> at file top compiles without errors", () => {
+    const result = compileSource(`<quote><code>1</code></quote>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.parsedAst).not.toBeNull();
+    expect(result.expandedAst).not.toBeNull();
+    expect(result.normalizedAst).not.toBeNull();
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("source with <unquote> at file top compiles without errors", () => {
+    const result = compileSource(`<unquote code="1 + 1"/>`);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.parsedAst).not.toBeNull();
+  });
+
+  it("source with <quote> inside module compiles without errors", () => {
+    const result = compileSource(
+      `<module name="M"><quote><code>1</code></quote></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("source with <quote> inside function body compiles without errors", () => {
+    const result = compileSource(
+      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("source with <quote> inside macro body compiles without errors", () => {
+    const result = compileSource(
+      `<module name="M"><macro name="m"><quote><code>1</code></quote></macro></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("quote node is absent from normalizedAst (removed by normalization)", () => {
+    const result = compileSource(`<quote><code>1</code></quote>`);
+    const norm = result.normalizedAst as QAst;
+    let hasQuote = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "quote") hasQuote = true;
+      n.children.forEach((c) => walk(c as QAst));
+    };
+    walk(norm);
+    expect(hasQuote).toBe(false);
+  });
+
+  it("unquote node is absent from normalizedAst (removed by normalization)", () => {
+    const result = compileSource(`<unquote code="1"/>`);
+    const norm = result.normalizedAst as QAst;
+    let hasUnquote = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "unquote") hasUnquote = true;
+      n.children.forEach((c) => walk(c as QAst));
+    };
+    walk(norm);
+    expect(hasUnquote).toBe(false);
+  });
+});

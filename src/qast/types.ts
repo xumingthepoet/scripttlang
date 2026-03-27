@@ -188,6 +188,10 @@ export const QAST_KIND = {
 
   // Code (raw Rhai text)
   CODE: "code",
+
+  // Quote / unquote (macro system)
+  QUOTE: "quote",
+  UNQUOTE: "unquote",
 } as const;
 
 export type QAstKind = (typeof QAST_KIND)[keyof typeof QAST_KIND];
@@ -412,6 +416,47 @@ export interface QCode extends QAstBase {
   };
 }
 
+// Quote / unquote (macro system)
+
+/**
+ * A quote node — converts its children into a first-class Ast value.
+ *
+ * Per goal.txt §20.4: `<quote>` converts an XML subtree into an AST value.
+ * Inside a quote, `<unquote>` evaluates its expression and inserts the result
+ * into the quoted AST.
+ *
+ * Quote nodes are only meaningful at compile/macro time; they should be
+ * processed during macro expansion, not at runtime.
+ */
+export interface QQuote extends QAstBase {
+  readonly kind: "quote";
+  /**
+   * Quote body: the AST fragment being captured.
+   * These are stored as QAST children (not yet evaluated).
+   */
+  readonly children: readonly QAst[];
+}
+
+/**
+ * An unquote node — evaluates an expression and inserts the result into
+ * the enclosing quote's AST.
+ *
+ * Per goal.txt §20.4: `<unquote>` is only valid inside `<quote>`.
+ * The `code` attribute contains an expression evaluated at quote-time;
+ * the result (an AST or escaped literal value) replaces the unquote node
+ * in the parent quote's output.
+ */
+export interface QUnquote extends QAstBase {
+  readonly kind: "unquote";
+  /**
+   * The code expression to evaluate.  Stored in the `code` attribute
+   * (matching how QCode stores Rhai text).
+   */
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "code"): string | undefined;
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Union type
 // ─────────────────────────────────────────────────────────────────────────────
@@ -442,7 +487,9 @@ export type QAst =
   | QImport
   | QRequire
   | QUse
-  | QCode;
+  | QCode
+  | QQuote
+  | QUnquote;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Type guards
@@ -525,4 +572,10 @@ export function isUse(n: QAst): n is QUse {
 }
 export function isCode(n: QAst): n is QCode {
   return n.kind === QAST_KIND.CODE;
+}
+export function isQuote(n: QAst): n is QQuote {
+  return n.kind === QAST_KIND.QUOTE;
+}
+export function isUnquote(n: QAst): n is QUnquote {
+  return n.kind === QAST_KIND.UNQUOTE;
 }

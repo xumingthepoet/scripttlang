@@ -20,6 +20,8 @@
  */
 
 import type { QAst } from "../qast/types.js";
+import type { Symbol } from "../qast/types.js";
+import type { AttrValue } from "../qast/types.js";
 import {
   isCompileBlock,
   isModule,
@@ -46,6 +48,8 @@ import {
   isRequire,
   isUse,
   isGroup,
+  isQuote,
+  isUnquote,
 } from "../qast/types.js";
 import { QAST_KIND } from "../qast/types.js";
 
@@ -67,7 +71,7 @@ import {
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
-import { vNull, vString } from "../value/types.js";
+import { vNull, vString, vAst } from "../value/types.js";
 
 import type { EvalCtx, EvalSignal, EvalHandlers } from "./types.js";
 import { isSignal } from "./types.js";
@@ -556,6 +560,26 @@ export function evaluate(
     return evalSeq(node.children, ctx);
   }
 
+  // ── quote ───────────────────────────────────────────────────────────────
+  // Per goal.txt §20.4: <quote> captures its children as an Ast value.
+  // Inside the quoted AST, <unquote> nodes splice in evaluated expressions.
+  if (isQuote(node)) {
+    requireCapability(ctx, node.kind);
+    const quoted = lowerQuote(node.children, ctx);
+    return { value: vAst(quoted), ctx };
+  }
+
+  // ── unquote ─────────────────────────────────────────────────────────────
+  // Per goal.txt §20.4: <unquote> is only valid inside <quote>.
+  // It evaluates its code expression and returns the result as a value.
+  // This case should normally only be reached from within lowerQuote().
+  if (isUnquote(node)) {
+    requireCapability(ctx, node.kind);
+    const code = (node.attrs.get("code") as string | undefined) ?? "null";
+    const value = ctx.handlers.evalCode(code, ctx.env);
+    return { value, ctx };
+  }
+
   // Fallback: unknown node kind — return null
   return { value: vNull(), ctx };
 }
@@ -580,6 +604,225 @@ function evalSeq(
     if (isSignal(last)) return { value: last, ctx };
   }
   return { value: last, ctx };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Quote / unquote helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Process the children of a <quote> node, producing a synthetic QAST tree
+ * that represents the quoted content.
+ *
+ * Per goal.txt §20.4:
+ *   - Regular children become QAST nodes in the quoted AST.
+ *   - <unquote> children evaluate their code expression and splice the
+ *     result into the quoted AST (VAst values become QAST nodes; other
+ *     values are escaped as literal AST nodes via escapeToAst).
+ */
+function lowerQuote(children: readonly QAst[], ctx: EvalCtx): QAst {
+  const result: QAst[] = [];
+  let nextId = 0;
+
+  for (const child of children) {
+    if (isUnquote(child)) {
+      // Evaluate the unquote expression in the current context.
+      const code = (child.attrs.get("code") as string | undefined) ?? "null";
+      const value = ctx.handlers.evalCode(code, ctx.env);
+      // Splice the evaluated result into the quoted AST.
+      const astNodes = escapeToAst(value, child.meta, nextId);
+      nextId += astNodes.length;
+      result.push(...(astNodes as QAst[]));
+    } else {
+      // Regular child: clone with a fresh ID and process its own children.
+      const cloned = cloneWithFreshIds(child, child.meta, nextId);
+      nextId = cloned.id + 1;
+      result.push(cloned);
+    }
+  }
+
+  // Wrap the quoted children in a synthetic group node (the "quoted AST").
+  const quoteSpan =
+    children.length > 0
+      ? children[0]!.meta.span
+      : {
+          start: { line: 0, col: 0 },
+          end: { line: 0, col: 0 },
+          offsets: { start: 0, end: 0 },
+        };
+
+  return Object.freeze({
+    id: nextId,
+    kind: QAST_KIND.GROUP,
+    head: QAST_KIND.GROUP,
+    attrs: Object.freeze(new Map()) as ReadonlyMap<Symbol, AttrValue>,
+    children: Object.freeze(result) as readonly QAst[],
+    meta: Object.freeze({
+      span: quoteSpan,
+      origin: { _tag: "compiler" as const, reason: "quote" },
+    }),
+  }) as QAst;
+}
+
+/**
+ * Clone a QAST node with fresh IDs, recursively processing its children.
+ * This preserves the tree structure of quoted content while assigning
+ * new IDs that won't conflict with IDs in the original program AST.
+ */
+function cloneWithFreshIds(
+  node: QAst,
+  meta: {
+    span: {
+      start: { line: number; col: number };
+      end: { line: number; col: number };
+      offsets: { start: number; end: number };
+    };
+    sourceFile?: string;
+  },
+  startId: number,
+): QAst {
+  const newId = startId + 1; // Assign a fresh ID, not the original node's ID
+  let nextId = newId + 1;
+
+  const newChildren: QAst[] = [];
+  for (const child of node.children) {
+    newChildren.push(cloneWithFreshIds(child, meta, nextId));
+    nextId = newChildren[newChildren.length - 1]!.id + 1;
+  }
+
+  return Object.freeze({
+    id: newId,
+    kind: node.kind,
+    head: node.head,
+    attrs: node.attrs,
+    children: Object.freeze(newChildren) as readonly QAst[],
+    meta: Object.freeze({
+      span: meta.span,
+      sourceFile: meta.sourceFile,
+      origin: { _tag: "compiler" as const, reason: "quote" },
+    }),
+  }) as QAst;
+}
+
+/**
+ * Convert a Value into one or more QAST nodes (the escaped AST representation).
+ *
+ * Per goal.txt §20.5 (escape):
+ *   - VAst values are returned as-is (they are already QAST nodes).
+ *   - Scalar values (null, bool, number, string) become synthetic QCode nodes
+ *     that evaluate to the same value.
+ *   - List values become synthetic QCODE nodes with Rhai list literal syntax.
+ *   - Map values become synthetic QCODE nodes with Rhai map literal syntax.
+ */
+function escapeToAst(
+  value: Value,
+  meta: {
+    span: {
+      start: { line: number; col: number };
+      end: { line: number; col: number };
+      offsets: { start: number; end: number };
+    };
+    sourceFile?: string;
+  },
+  startId: number,
+): QAst[] {
+  if (value === null) {
+    return [makeEscapeNode(startId, "null", meta)];
+  }
+  if (typeof value === "boolean") {
+    return [makeEscapeNode(startId, String(value), meta)];
+  }
+  if (typeof value === "number") {
+    return [makeEscapeNode(startId, String(value), meta)];
+  }
+  if (typeof value === "string") {
+    // Escape string as a double-quoted string literal.
+    const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return [makeEscapeNode(startId, `"${escaped}"`, meta)];
+  }
+
+  // Container/reference types: encode as Rhai literal syntax in a code node.
+  if (typeof value === "object" && "type" in value) {
+    const obj = value as { type: string };
+    if (obj.type === "list") {
+      const lst = value as { elements: readonly Value[] };
+      const items = lst.elements.map((v) => {
+        const nodes = escapeToAst(v, meta, 0);
+        // nodes[0] is a QCODE node; extract its text attr
+        return (nodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
+      });
+      return [makeEscapeNode(startId, `[${items.join(", ")}]`, meta)];
+    }
+    if (obj.type === "map") {
+      const mp = value as { keys: readonly Value[]; values: readonly Value[] };
+      const entries: string[] = [];
+      for (let i = 0; i < mp.keys.length; i++) {
+        const keyNodes = escapeToAst(mp.keys[i]!, meta, 0);
+        const valNodes = escapeToAst(mp.values[i]!, meta, 0);
+        const keyText =
+          (keyNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
+        const valText =
+          (valNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
+        entries.push(`${keyText}: ${valText}`);
+      }
+      return [makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta)];
+    }
+    if (obj.type === "function_ref") {
+      const fn = value as { module: string; name: string };
+      return [makeEscapeNode(startId, `#${fn.module}.${fn.name}`, meta)];
+    }
+    if (obj.type === "script_ref") {
+      const sr = value as { module: string; name: string };
+      return [makeEscapeNode(startId, `@${sr.module}.${sr.name}`, meta)];
+    }
+  }
+
+  // VAst (QAST node): return as-is.
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "kind" in value
+  ) {
+    return [value as QAst];
+  }
+
+  // Fallback: null
+  return [makeEscapeNode(startId, "null", meta)];
+}
+
+/** Create a synthetic QCODE node for an escaped value. */
+function makeEscapeNode(
+  id: number,
+  text: string,
+  meta: {
+    span: {
+      start: { line: number; col: number };
+      end: { line: number; col: number };
+      offsets: { start: number; end: number };
+    };
+    sourceFile?: string;
+  },
+): QAst {
+  const textAttrs: Record<Symbol, AttrValue> = { text };
+  return Object.freeze({
+    id,
+    kind: QAST_KIND.CODE,
+    head: QAST_KIND.CODE,
+    attrs: Object.freeze(
+      Object.freeze(
+        new Map(Object.entries(textAttrs) as [Symbol, AttrValue][]),
+      ),
+    ) as ReadonlyMap<Symbol, AttrValue> & {
+      get(k: "text"): string | undefined;
+    },
+    children: Object.freeze([]) as readonly QAst[],
+    meta: Object.freeze({
+      span: meta.span,
+      sourceFile: meta.sourceFile,
+      origin: { _tag: "compiler" as const, reason: "escape" },
+    }),
+  }) as QAst;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

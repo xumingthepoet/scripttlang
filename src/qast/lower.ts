@@ -181,6 +181,8 @@ const TAG_TO_QAST: ReadonlyMap<string, QAstKind> = new Map([
   ["compile-block", QAST_KIND.COMPILE_BLOCK], // also allow hyphenated form
   ["for_each", QAST_KIND.FOR_EACH],
   ["for-each", QAST_KIND.FOR_EACH], // also allow hyphenated form
+  ["quote", QAST_KIND.QUOTE],
+  ["unquote", QAST_KIND.UNQUOTE],
 ]);
 
 /** Runtime-only element tags — not allowed at file top level. */
@@ -212,6 +214,8 @@ const FILE_TOP_ALLOWED = new Set<string>([
   "use",
   "compile_block",
   "compile-block",
+  "quote",
+  "unquote",
 ]);
 
 /** Whether a tag is a runtime-only element (belongs inside script, not at file top). */
@@ -226,7 +230,7 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
     // Unknown element tag — emit an error node or throw
     throw errAt(
       el.span,
-      `unknown element <${el.tag}>; expected one of: module, script, function, macro, attr, var, temp, code, if, while, for_each, break, continue, group, text, input, call, goto, return, end, alias, import, require, use, compile_block`,
+      `unknown element <${el.tag}>; expected one of: module, script, function, macro, attr, var, temp, code, if, while, for_each, break, continue, group, text, input, call, goto, return, end, alias, import, require, use, compile_block, quote, unquote`,
     );
   }
 
@@ -336,6 +340,22 @@ function lowerElement(el: XmlElement, sourceFile?: string): QAst {
     case QAST_KIND.GROUP: {
       const items = lowerBody(el.children, sourceFile);
       return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+    }
+    case QAST_KIND.QUOTE: {
+      // Per goal.txt §20.4: quote captures its body as AST nodes.
+      // Children become the quoted AST fragment (unevaluated).
+      const items = lowerBody(el.children, sourceFile);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+    }
+    case QAST_KIND.UNQUOTE: {
+      // Per goal.txt §20.4: unquote carries a code expression.
+      // Extract body content as the `code` attr (CodeChunk leaf).
+      const codeText = extractTextContent(el);
+      const finalAttrs: Record<Symbol, AttrValue> = { ...attrs };
+      if (codeText !== undefined) {
+        finalAttrs["code" as Symbol] = codeText;
+      }
+      return makeNode(qkind, qkind, finalAttrs, [], span, sourceFile);
     }
     case QAST_KIND.CODE: {
       return makeNode(qkind, qkind, attrs, [], span, sourceFile);
@@ -525,7 +545,7 @@ export function lowerFile(doc: XmlDocument, sourceFile?: string): QFile {
       if (!FILE_TOP_ALLOWED.has(node.tag)) {
         throw errAt(
           node.span,
-          `<${node.tag}> is not allowed at file top level; expected: module, attr, temp, code, if, while, for_each, group, alias, import, require, use`,
+          `<${node.tag}> is not allowed at file top level; expected: module, attr, temp, code, if, while, for_each, group, alias, import, require, use, quote, unquote`,
         );
       }
 
