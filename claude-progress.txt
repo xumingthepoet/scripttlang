@@ -3640,3 +3640,50 @@ Files changed:
 - feature_list.json: Task 71 marked as true
 
 Commit: 0da8abd
+
+Session (2026-03-28, continued 7)
+================================================
+
+Task 71 completed: Report undefined variable, function, module, and script lookups at
+the nearest relevant source span.
+
+Implementation:
+- src/eval/index.ts: Added EvalCodeError class that extends Error with a span
+  property { line, col, offset }. Added evalCodeWithSpan() helper that wraps
+  ctx.handlers.evalCode() with try/catch to annotate errors with the QAST node's
+  source span. Updated all evalCode call sites (isAttr, isCode, isIf, isWhile,
+  isForEach, isReturn, isText interpolation, isUnquote, lowerQuote) to use
+  evalCodeWithSpan, so undefined variable errors in Rhai code expressions carry
+  the exact source location. Added isCall and isGoto handlers to throw
+  EvalCodeError when a script is not found in scope (runtime phase) with the
+  call/goto node's source span. The existing pipeline diagFromError already
+  handles EvalCodeError since it checks for "span" in err.
+
+- src/eval/index.test.ts: Added 9 new tests covering:
+  1. evalCode throws → EvalCodeError with correct line/col/offset
+  2. isIf: evalCode error in when= → EvalCodeError with if node span
+  3. isWhile: evalCode error in when= → EvalCodeError with while node span
+  4. isReturn: evalCode error in code= → EvalCodeError with return span
+  5. isCall: throws EvalCodeError for undefined script (with span)
+  6. isCall: succeeds when script is registered (regression)
+  7. isGoto: throws EvalCodeError for undefined script (with span)
+  8. isGoto: succeeds when script is registered (regression)
+  9. isForEach: evalCode error in from= → EvalCodeError with foreach span
+
+Note: Removed the isImport undefined function check because lookupCallable is always
+undefined (no-op) in the compile pipeline, making it impossible to validate import
+targets at compile time. Import resolution is deferred to runtime.
+
+Verification:
+- npm run check: 1550 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
+Completion status: 72/202 tasks passing (task 71: undefined lookup span reporting)
+
+Files changed:
+- src/eval/index.ts: +~104 lines (EvalCodeError + evalCodeWithSpan + call/goto checks)
+- src/eval/index.test.ts: +~314 lines (9 new tests)
+- feature_list.json: Task 71 marked as true
+
+Commit: 9727081
+
