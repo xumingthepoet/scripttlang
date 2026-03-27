@@ -1562,3 +1562,106 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     }
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 32: Preserve empty text nodes and pure-whitespace text nodes as legal
+// AST output nodes (goal.txt §14.2).
+//
+// "空 text 合法" — empty text is legal (per goal.txt §14.2).
+// "纯空白 text 合法" — pure-whitespace text is also legal.
+// Neither should be trimmed, dropped, or rejected at any pipeline stage.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 32: Preserve empty text nodes and pure-whitespace text nodes", () => {
+  it("empty text node: parsedAst → normalizedAst → ir:text instruction (text=undefined)", () => {
+    // <text></text> → QAST TEXT node with no `text` attr → normalized unchanged → IrText with text=""
+    const result = compileSource(
+      `<module name="M"><script name="s1"><text></text></script></module>`,
+    );
+    // Pipeline produces all artifacts without errors
+    expect(result.diagnostics).toHaveLength(0);
+    expect(result.normalizedAst).not.toBeNull();
+    expect(result.ir.length).toBe(1);
+    // The IrText instruction is emitted with empty literal text
+    const textInstr = (
+      result.ir[0] as {
+        instructions: readonly { kind: string; text?: string }[];
+      }
+    ).instructions.find((i) => i.kind === "text");
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.text).toBe("");
+  });
+
+  it("pure-whitespace text node: preserved through normalizedAst and ir:text instruction", () => {
+    // <text>   </text> → whitespace is NOT trimmed → IrText with text="   "
+    const result = compileSource(
+      `<module name="M"><script name="s1"><text>   </text></script></module>`,
+    );
+    expect(result.diagnostics).toHaveLength(0);
+    expect(result.normalizedAst).not.toBeNull();
+    expect(result.ir.length).toBe(1);
+    const textInstr = (
+      result.ir[0] as {
+        instructions: readonly { kind: string; text?: string }[];
+      }
+    ).instructions.find((i) => i.kind === "text");
+    expect(textInstr).toBeDefined();
+    // Whitespace is preserved exactly (not trimmed to empty string)
+    expect(textInstr?.text).toBe("   ");
+  });
+
+  it("multi-line whitespace text node: preserved through pipeline", () => {
+    // Whitespace including newlines/tabs is also preserved
+    const result = compileSource(
+      `<module name="M"><script name="s1"><text>\n\t  \n</text></script></module>`,
+    );
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstr = (
+      result.ir[0] as {
+        instructions: readonly { kind: string; text?: string }[];
+      }
+    ).instructions.find((i) => i.kind === "text");
+    expect(textInstr?.text).toBe("\n\t  \n");
+  });
+
+  it("normalizedAst: whitespace text node passes through without adding children", () => {
+    // In the normalize pass, whitespace-only text has no interpolation → no split
+    // → node passes through unchanged (no children added)
+    const result = compileSource(
+      `<module name="M"><script name="s1"><text>  </text></script></module>`,
+    );
+    const norm = result.normalizedAst as QAst;
+
+    // Walk to the TEXT node
+    let foundText = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        foundText = true;
+        // No children were added by the normalize pass (no interpolation to split)
+        expect(n.children).toHaveLength(0);
+        // The `text` attr with whitespace content is preserved
+        expect(n.attrs.get("text" as const)).toBe("  ");
+      }
+      (n.children as QAst[]).forEach(walk);
+    };
+    walk(norm);
+    expect(foundText).toBe(true);
+  });
+
+  it("multiple whitespace text nodes in a script: all preserved independently", () => {
+    // Multiple whitespace-only text nodes in one script are all preserved
+    const result = compileSource(
+      `<module name="M"><script name="s1"><text>  </text><text>\n</text><text>   </text></script></module>`,
+    );
+    expect(result.diagnostics).toHaveLength(0);
+    const textInstrs = (
+      result.ir[0] as {
+        instructions: readonly { kind: string; text?: string }[];
+      }
+    ).instructions.filter((i) => i.kind === "text");
+    expect(textInstrs).toHaveLength(3);
+    expect(textInstrs[0]?.text).toBe("  ");
+    expect(textInstrs[1]?.text).toBe("\n");
+    expect(textInstrs[2]?.text).toBe("   ");
+  });
+});

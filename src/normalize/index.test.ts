@@ -1313,6 +1313,50 @@ describe("normalize: text interpolation is a CodeChunk leaf", () => {
     expect(textNode.attrs.get("text")).toBeUndefined();
   });
 
+  it("pure-whitespace text node is preserved (not trimmed) through normalization", () => {
+    // Per goal.txt §14.2: "空 text 合法" (empty text is legal).
+    // Whitespace-only text is also legal and must be preserved as-is.
+    // The normalize pass must NOT trim or discard the whitespace content.
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>   </text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    // Whitespace-only text is NOT split (no interpolation → pure literal)
+    expect(textNode.children.length).toBe(0);
+    // The `text` attr with whitespace content is preserved (NOT trimmed to "")
+    expect(textNode.attrs.get("text")).toBe("   ");
+  });
+
+  it("multi-line whitespace text node is preserved through normalization", () => {
+    // Newlines and tabs in text content are also preserved, not trimmed.
+    const cst = parseXml(
+      `<module name="M"><script name="s1"><text>\n\t  \n</text></script></module>`,
+    );
+    const norm = normalizeQast(lowerFile(cst));
+    const compileBlock = norm.children[0];
+    const moduleNode = compileBlock.children.find(
+      (c) => c.kind === QAST_KIND.MODULE,
+    )!;
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
+    )!;
+    const textNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.TEXT,
+    )!;
+    expect(textNode.children.length).toBe(0);
+    expect(textNode.attrs.get("text")).toBe("\n\t  \n");
+  });
+
   it("text with only interpolation (no literal text): starts with ${}", () => {
     const cst = parseXml(
       `<module name="M"><script name="s1"><text>\${name}</text></script></module>`,
