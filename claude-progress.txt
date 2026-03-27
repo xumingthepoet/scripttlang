@@ -953,3 +953,135 @@ Key architectural decisions made during this session
   a clear error message. The validateQast pass adds a second line of defense.
   Pipeline tests verify diagnostics from the lowerFile error (since lowerFile
   throws before validation runs for the first bad node).
+
+═══════════════════════════════════════════════════════════════
+Session 16 (2026-03-27) — Task 15: source spans and expansion-chain metadata
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 15 (index 14): "Preserve source spans and expansion-chain
+  metadata on every QAST node through parse, expand, normalize, and IR lowering."
+- Extended QMeta with optional origin field (ExpansionOrigin union):
+  * OriginSource: direct source nodes (default, absent from meta)
+  * OriginMacro: macro-produced nodes with macroName + callSite span
+  * OriginCompiler: compiler-synthesized nodes with reason string
+- Added makeQMeta(span, origin?) helper in src/qast/types.ts for consistent
+  meta construction throughout the codebase
+- Updated normalizeQast to use QMeta throughout (not just SourceSpan), so
+  the origin field is preserved through every node transformation
+- Fixed makeLabel in src/ir/lower.ts: now accepts optional IrSpan parameter
+  so labels carry real source spans instead of placeholder {line:0,col:0,offset:0}
+- Updated emitLabel() call sites (if/while/for_each cases) to pass the
+  triggering node's span so labels carry accurate provenance
+- Updated src/qast/lower.ts and src/normalize/index.ts to use makeQMeta
+  for consistent meta construction
+
+Changes made
+- src/qast/types.ts: Added ExpansionOrigin union (OriginSource/OriginMacro/
+  OriginCompiler), optional origin field in QMeta, makeQMeta() helper
+- src/qast/lower.ts: makeNode uses makeQMeta(span) for meta
+- src/normalize/index.ts: makeNode takes QMeta, passes meta.span + meta.origin
+  to makeQMeta; removed unused SourceSpan import
+- src/ir/lower.ts: emitLabel(span?) accepts optional IrSpan; makeLabel(id, span?)
+  carries real span; if/while/for_each cases pass spanOf(node) to emitLabel
+- src/normalize/index.test.ts: 12 new tests (span preservation + origin)
+- src/ir/ir.test.ts: 8 new tests for instruction span correctness
+
+Verification recorded in this session
+- 2026-03-27: npm run build → passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run lint → 0 errors
+- 2026-03-27: npm run format → all files use Prettier style
+- 2026-03-27: npm run test → 571 tests pass (was 554 before new tests)
+- Task 15 marked as passing in feature_list.json
+
+Completion status
+- 15/200 tasks passing (tasks 1-15: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations,
+  file-top attr visibility, file-top temp isolation, mixed module bodies,
+  file-top runtime-only node rejection, source spans + expansion metadata)
+
+Current worktree notes
+- Clean git state after commit 05bd6ed
+- No uncommitted changes
+- Next task to implement: Task 16 (index 15): "Normalize code-surface
+  replacements so LT, LTE, and AND rewrite to the canonical operator
+  forms before evaluation."
+
+Key architectural decisions made during this session
+- ExpansionOrigin is an optional field in QMeta (absent = source). This means
+  existing code that creates QAST nodes without origin still works correctly,
+  and the origin is only attached when macro/compiler transforms create new nodes.
+- makeQMeta() creates a frozen QMeta object. When origin is absent, only
+  { span } is frozen (no extra object fields). When origin is present,
+  { span, origin } is frozen.
+- The origin type uses _tag as a discriminator for exhaustiveness checking
+  in future TypeScript code.
+- Labels carry the span of their triggering QAST node (the if/while/for_each
+  node that caused the label to be emitted), giving precise location info
+  for diagnostics even for synthetic control-flow boundaries.
+
+═══════════════════════════════════════════════════════════════
+Session 17 (2026-03-27) — Task 16: code-surface normalization
+═══════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 16 (index 15): "Normalize code-surface replacements so
+  LT, LTE, and AND rewrite to the canonical operator forms before evaluation."
+- Added normalizeCodeSurface() helper in src/normalize/index.ts: applies three
+  pure string transformations using longest-match-first regex (LTE→<= before LT→<,
+  then AND→&&) with word boundaries (\b) to avoid partial matches.
+- Split the IF/WHILE/FOR_EACH/RETURN/CODE/TEXT cases out of the generic
+  leaf/passthrough switch group into dedicated cases that apply code-surface
+  normalization to relevant attributes before returning.
+- Added normalizeTextChildren() helper to normalize code interpolations in
+  QText children (correctly handles future text interpolation lowering).
+- Added 30 new tests in src/normalize/index.test.ts covering:
+  * Unit tests for normalizeCodeSurface (all 3 replacements, word boundaries,
+    multiple occurrences, identifiers preserved, no-change cases)
+  * Integration tests for QCode, QIf, QWhile, QForEach, QReturn attrs
+  * Preservation tests: id/kind/head/meta/frozen attrs/source spans/expansion
+    origin all preserved through normalization
+
+Changes made
+- src/normalize/index.ts: Added normalizeCodeSurface(), normalizeTextChildren(),
+  and dedicated cases for CODE/IF/WHILE/FOR_EACH/RETURN/TEXT in normalizeNode()
+- src/normalize/index.test.ts: Added 30 new tests (600 total from 570)
+- feature_list.json: Marked task 16 (index 15) as passing
+
+Verification recorded in this session
+- 2026-03-27: npm run build → passed (TypeScript compiles cleanly)
+- 2026-03-27: npm run lint → 0 errors
+- 2026-03-27: npm run format → all files use Prettier style
+- 2026-03-27: npm run test → 600 tests pass (was 571 before new tests)
+- Task 16 marked as passing in feature_list.json
+
+Completion status
+- 16/200 tasks passing (tasks 1-16: XML CST parser, CST→QAST lowering,
+  canonical QAST shape, canonical Value type, canonical Env model, phase-aware
+  EvalCtx, QAST structural validation, artifact pipeline, file top-level
+  compile block execution, multiple top-level module declarations,
+  file-top attr visibility, file-top temp isolation, mixed module bodies,
+  file-top runtime-only node rejection, source spans + expansion metadata,
+  code-surface normalization)
+
+Current worktree notes
+- Commit 589a184: code-surface normalization implementation
+- Commit 05bd6ed: previous session (Task 15: source spans + expansion metadata)
+- Session 17 (this session) completes Task 16
+- Next task to implement: Task 17 (index 16): "Quote/unquote: <quote> subtree
+  becomes an Ast value; <unquote> inserts AST or escaped literal inside quote"
+
+Key architectural decisions made during this session
+- normalizeCodeSurface uses longest-match-first replacement (LTE before LT) to
+  guarantee LTE→<= is applied before LT→< even though LTE contains LT as substring
+- Word boundaries (\b) in regex prevent matching LT inside identifiers like ULTRA
+- Normalization only creates new attrs maps when the text actually changed
+  (avoids unnecessary object allocation for unchanged code strings)
+- normalizeTextChildren normalizes code nodes inside text node children so
+  that future text interpolation lowering (when implemented) will automatically
+  participate in code-surface normalization
+- Text interpolation handling in QAST lowering is a future feature; tests for
+  interpolation normalization verify the correct structure is in place for when
+  that feature is added, without blocking the current implementation
