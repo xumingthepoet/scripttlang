@@ -2889,3 +2889,50 @@ Files changed this session
 - claude-progress.txt: This session record
 
 Commit: 49a39cc - Implement Task 50: function bodies as direct CodeChunk leaves per goal.txt §8.3
+
+═══════════════════════════════════════════════════════════════════
+Session: 2026-03-27 (continued)
+═══════════════════════════════════════════════════════════════════
+
+What was accomplished
+- Implemented Task 51 (index 51 in feature_list.json): comprehensive
+  integration tests verifying all Env frame types exist and work together.
+  The Env model was already fully implemented with all required frame types;
+  task 51 verification adds 9 new tests exercising:
+  - FILE frame: emptyEnv() creates root file-level frame
+  - MODULE frame: enterModule() creates MODULE frame and registers module
+  - FUNCTION frame + args: enterFunction() + setValue for args
+  - MACRO frame + args: enterMacro() + setValue for args
+  - COMPILE_BLOCK frame: compile temps, discarded on scope exit
+  - SCRIPT frame: runtime temps, preserved during execution
+  - Nested scopes: compile temps vs function args isolation
+  - Full stack: FILE → MODULE → FUNCTION → LOOP coexistence
+  - Immutability: all frame operations return new frozen Env objects
+
+Key architectural decisions
+- The canonical Env model already had all required frame types implemented
+  via emptyEnv(), enterModule(), enterFunction(), enterMacro(),
+  enterScript(), enterCompileBlock(), enterLoop()
+- setValue() handles both args and temps; the distinction is by frame type
+- COMPILE_BLOCK temps are discarded when the block exits (scope-based)
+- SCRIPT temps are preserved until the script ends (explicit pop)
+- All Env operations are immutable (return new frozen objects)
+
+Verification recorded in this session
+- 2026-03-27: npm run check -> passed (1264 tests, 0 lint errors, 0 format errors)
+- Task 51 (index 51) marked as passing in feature_list.json
+
+Completion status
+- 52/200 tasks passing (task 51: lexical Env frames for all scope types)
+
+Current worktree notes
+- Clean git state after implementing Task 51
+- No uncommitted changes
+- Next task to implement: Task 52 (index 52) — resolve value names by order
+
+Files changed this session
+- src/env/index.test.ts: Added 9 new integration tests for Task 51 verification
+- feature_list.json: Task 51 marked as passing
+- claude-progress.txt: This session record
+
+Commit: f8b31fb - Implement Task 51: lexical Env frames for all scope types
