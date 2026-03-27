@@ -1884,3 +1884,116 @@ describe("Task 33: Preserve the text tag attribute as raw string metadata", () =
     expect(textInstr!.tag).toBe("autosave");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 44: Represent group as a generic ordered child container that can live
+// in compile and runtime blocks.
+//
+// GROUP holds an ordered sequence of children (like a block container) and is
+// permitted in both compile-block contexts (file top, module body) and runtime
+// contexts (script body). It normalizes by recursively normalizing its children
+// and passes them through unchanged.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 44: GROUP as generic ordered child container in compile and runtime blocks", () => {
+  function findGroup(root: QAst): QAst | null {
+    if (root.kind === QAST_KIND.GROUP) return root;
+    for (const child of root.children) {
+      const found = findGroup(child);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  it("group in script (runtime context) compiles without errors and preserves children", () => {
+    // GROUP is a runtime-block item; it can wrap other runtime-block children.
+    const src = `<module name="M"><script name="main"><group><text>hello</text><code>log("world")</code></group></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    // parsedAst: GROUP node is present with its children
+    const parsedGroup = findGroup(result.parsedAst as QAst);
+    expect(parsedGroup).not.toBeNull();
+    expect(parsedGroup!.kind).toBe(QAST_KIND.GROUP);
+    expect(parsedGroup!.children.length).toBe(2);
+    expect(parsedGroup!.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(parsedGroup!.children[1]!.kind).toBe(QAST_KIND.CODE);
+
+    // normalizedAst: GROUP node is still present; children are normalized
+    const normGroup = findGroup(result.normalizedAst as QAst);
+    expect(normGroup).not.toBeNull();
+    expect(normGroup!.kind).toBe(QAST_KIND.GROUP);
+    expect(normGroup!.children.length).toBe(2);
+    expect(normGroup!.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(normGroup!.children[1]!.kind).toBe(QAST_KIND.CODE);
+
+    // IR: GROUP is stripped (its children are emitted directly)
+    expect(result.ir.length).toBe(1);
+    const textInstr = result.ir[0]!.instructions.find((i) => i.kind === "text");
+    expect(textInstr).toBeDefined();
+  });
+
+  it("group in module body (compile context) compiles without errors and preserves children", () => {
+    // GROUP is a compile-block item; it can wrap compile-block children.
+    const src = `<module name="M"><group><temp name="x"/><code>1 + 1</code></group></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    // parsedAst: GROUP node is present with its children
+    const parsedGroup = findGroup(result.parsedAst as QAst);
+    expect(parsedGroup).not.toBeNull();
+    expect(parsedGroup!.kind).toBe(QAST_KIND.GROUP);
+    expect(parsedGroup!.children.length).toBe(2);
+    expect(parsedGroup!.children[0]!.kind).toBe(QAST_KIND.TEMP);
+    expect(parsedGroup!.children[1]!.kind).toBe(QAST_KIND.CODE);
+
+    // normalizedAst: GROUP node is still present; children normalized
+    const normGroup = findGroup(result.normalizedAst as QAst);
+    expect(normGroup).not.toBeNull();
+    expect(normGroup!.kind).toBe(QAST_KIND.GROUP);
+    expect(normGroup!.children.length).toBe(2);
+
+    // compileEnv populated (module-level evaluation succeeded)
+    expect(result.compileEnv).not.toBeNull();
+  });
+
+  it("empty group compiles without errors in both compile and runtime contexts", () => {
+    // Empty group at module level (compile context)
+    const compileResult = compileSource(`<module name="M"><group/></module>`);
+    expect(
+      compileResult.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // Empty group inside script (runtime context)
+    const runtimeResult = compileSource(
+      `<module name="M"><script name="main"><group/></script></module>`,
+    );
+    expect(
+      runtimeResult.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("nested groups preserve child ordering through the pipeline", () => {
+    // Multiple nesting levels; order must be deterministic.
+    const src = `<module name="M"><script name="main"><group><text>A</text><group><text>B</text><text>C</text></group><text>D</text></group></script></module>`;
+    const result = compileSource(src);
+
+    expect(result.diagnostics).toHaveLength(0);
+
+    const parsedGroup = findGroup(result.parsedAst as QAst);
+    expect(parsedGroup!.children.length).toBe(3);
+    expect(parsedGroup!.children[0]!.kind).toBe(QAST_KIND.TEXT);
+    expect(parsedGroup!.children[2]!.kind).toBe(QAST_KIND.TEXT);
+
+    // Second child is a nested GROUP
+    const innerGroup = parsedGroup!.children[1] as QAst;
+    expect(innerGroup.kind).toBe(QAST_KIND.GROUP);
+    expect(innerGroup.children.length).toBe(2);
+
+    // normalizedAst preserves the same structure
+    const normGroup = findGroup(result.normalizedAst as QAst);
+    expect(normGroup!.children.length).toBe(3);
+  });
+});
