@@ -37,6 +37,7 @@ import {
   pushFrame,
   setValue,
   setTemp,
+  setRuntimePersistableTemp,
   getModuleEntry,
   getRequiredModules,
   getUsedModules,
@@ -3338,5 +3339,126 @@ describe("Task 58 — compile temps out of runtime state", () => {
       afterRuntime.env.frames[afterRuntime.env.frames.length - 1]!;
     expect(topFrame.temps.has("player_health")).toBe(true);
     expect(getValue(afterRuntime.env, "player_health")).not.toBeUndefined();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 59 — runtime temps in script frames, persistable only when save-safe
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 59 — runtime temps in script frames, persistable only when save-safe", () => {
+  it("emptyEnv starts with empty runtimePersistableTemps in both phases", () => {
+    const compileEnv = emptyEnv(PHASE.COMPILE);
+    const runtimeEnv = emptyEnv(PHASE.RUNTIME);
+    expect(compileEnv.runtimePersistableTemps.size).toBe(0);
+    expect(runtimeEnv.runtimePersistableTemps.size).toBe(0);
+  });
+
+  it("setRuntimePersistableTemp stores save-safe int in runtimePersistableTemps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(env, "score", vInt(42));
+    expect(env2.runtimePersistableTemps.get("score")).toBe(42);
+  });
+
+  it("setRuntimePersistableTemp stores save-safe string in runtimePersistableTemps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(env, "player_name", vString("Bob"));
+    expect(env2.runtimePersistableTemps.get("player_name")).toBe("Bob");
+  });
+
+  it("setRuntimePersistableTemp stores save-safe list in runtimePersistableTemps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(
+      env,
+      "inventory",
+      vList([vString("sword"), vInt(3)]),
+    );
+    expect(env2.runtimePersistableTemps.has("inventory")).toBe(true);
+    expect(
+      (env2.runtimePersistableTemps.get("inventory") as { type: string }).type,
+    ).toBe("list");
+  });
+
+  it("setRuntimePersistableTemp stores save-safe map in runtimePersistableTemps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(
+      env,
+      "stats",
+      vMap([[vString("hp"), vInt(100)]]),
+    );
+    expect(env2.runtimePersistableTemps.has("stats")).toBe(true);
+    expect(
+      (env2.runtimePersistableTemps.get("stats") as { type: string }).type,
+    ).toBe("map");
+  });
+
+  it("setRuntimePersistableTemp stores save-safe bool in runtimePersistableTemps", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(env, "alive", vBool(true));
+    expect(env2.runtimePersistableTemps.get("alive")).toBe(true);
+  });
+
+  it("setRuntimePersistableTemp SILENTLY ignores function_ref (not save-safe)", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(
+      env,
+      "callback",
+      vFunctionRef("Game", "init"),
+    );
+    expect(env2.runtimePersistableTemps.size).toBe(0);
+  });
+
+  it("setRuntimePersistableTemp SILENTLY ignores script_ref (not save-safe)", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(
+      env,
+      "next_scene",
+      vScriptRef("Game", "chapter2"),
+    );
+    expect(env2.runtimePersistableTemps.size).toBe(0);
+  });
+
+  it("setRuntimePersistableTemp SILENTLY ignores ast (not save-safe)", () => {
+    // A QAST node as a VAst value is not save-safe per goal.txt §11.2
+    const quotedAst = {
+      id: 1,
+      kind: "code",
+      head: "code",
+      attrs: new Map(),
+      children: [],
+      meta: {
+        span: {
+          start: { line: 1, col: 1 },
+          end: { line: 1, col: 5 },
+          offsets: { start: 0, end: 4 },
+        },
+      },
+    };
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(
+      env,
+      "macro_result",
+      quotedAst as Value,
+    );
+    expect(env2.runtimePersistableTemps.size).toBe(0);
+  });
+
+  it("setRuntimePersistableTemp overwrites with newer value for same name", () => {
+    const env = emptyEnv(PHASE.RUNTIME);
+    const env2 = setRuntimePersistableTemp(env, "score", vInt(10));
+    const env3 = setRuntimePersistableTemp(env2, "score", vInt(50));
+    expect(env3.runtimePersistableTemps.get("score")).toBe(50);
+    expect(env3.runtimePersistableTemps.size).toBe(1);
+  });
+
+  it("runtimePersistableTemps is preserved across envForPhase switch", () => {
+    const env = emptyEnv(PHASE.COMPILE);
+    const env2 = setRuntimePersistableTemp(env, "persist_marker", vInt(1));
+    const env3 = envForPhase(env2, PHASE.RUNTIME);
+    // runtimePersistableTemps survives phase transition
+    expect(env3.runtimePersistableTemps.has("persist_marker")).toBe(true);
+    expect(env3.runtimePersistableTemps.get("persist_marker")).toBe(1);
+    // compileTemps is cleared (Task 58 guarantee)
+    expect(env3.compileTemps.has("persist_marker")).toBe(false);
   });
 });

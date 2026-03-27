@@ -291,6 +291,21 @@ export interface Env {
    * a compile block discards that block's temps and restores the outer state.
    */
   readonly compileTempsStack: readonly ReadonlyMap<string, Value>[];
+
+  /**
+   * Runtime persistable temps: a subset of frame temps that are save-safe.
+   *
+   * Per goal.txt §11.2 and Task 59: runtime temps are kept in script frames,
+   * but only save-safe values (null, bool, int, float, string, list, map) may
+   * enter the save payload.  This map tracks the subset of runtime temps whose
+   * values are save-safe, enabling the save/serialize layer to enumerate
+   * persistable temps without re-evaluating or re-checking types.
+   *
+   * Key: temp name; Value: the save-safe value.
+   * This map is populated by setRuntimePersistableTemp() which validates the
+   * value is save-safe before storing.
+   */
+  readonly runtimePersistableTemps: ReadonlyMap<string, Value>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -332,5 +347,6 @@ export function emptyEnv(phase: Phase = PHASE.COMPILE): Env {
     caller: null,
     compileTemps: Object.freeze(new Map<string, Value>()),
     compileTempsStack: Object.freeze([]),
+    runtimePersistableTemps: Object.freeze(new Map<string, Value>()),
   });
 }

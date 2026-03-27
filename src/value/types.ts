@@ -425,6 +425,34 @@ export function isAst(v: unknown): v is VAst {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Save-safe value check
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Returns true when `v` is a "save-safe" value — one that may enter the
+ * runtime state and be written to a save file per goal.txt §11.2.
+ *
+ * Save-safe types: null, bool, int, float, string, list, map.
+ *
+ * NOT save-safe (may NOT enter runtime state or save file per goal.txt §11.2):
+ *   function_ref, script_ref, ast.
+ *
+ * This guard is used by setRuntimePersistableTemp() to enforce that only
+ * save-safe values are tracked as persistable runtime temps.
+ */
+export function isSaveSafeValue(v: Value): boolean {
+  if (v === null) return true;
+  if (typeof v === "boolean") return true;
+  if (typeof v === "number") return true;
+  if (typeof v === "string") return true;
+  if (typeof v === "object" && v !== null && "type" in v) {
+    const obj = v as { type: string };
+    return obj.type === VALUE_TYPE.LIST || obj.type === VALUE_TYPE.MAP;
+  }
+  return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Type-name helper
 // ─────────────────────────────────────────────────────────────────────────────
 

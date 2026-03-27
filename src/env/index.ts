@@ -12,6 +12,7 @@
  */
 
 import type { Value } from "../value/types.js";
+import { isSaveSafeValue } from "../value/types.js";
 import type {
   AliasEntry,
   CallableEntry,
@@ -211,6 +212,42 @@ export function setTemp(env: Env, name: string, value: Value): Env {
   return Object.freeze({
     ...env,
     frames: Object.freeze(newFrames),
+  });
+}
+
+/**
+ * Set a persistable runtime temp — stores the value only if it is save-safe.
+ *
+ * Per goal.txt §11.2 and Task 59: runtime temps are kept in script frames,
+ * but only save-safe values (null, bool, int, float, string, list, map) may
+ * enter the save payload.  This function validates `value` against the
+ * save-safe type list and silently ignores non-save-safe values.
+ *
+ * The value is stored in `runtimePersistableTemps` — a separate map from
+ * `frame.temps` that the save/serialize layer can enumerate without
+ * re-evaluating types.
+ *
+ * Returns a new Env (immutable).  If the value is not save-safe, returns
+ * the input Env unchanged (no entry is made).
+ *
+ * This function should be called alongside setTemp() when a runtime temp
+ * is created so both the full temp (in frame.temps) and the persistable
+ * subset (in runtimePersistableTemps) are tracked.
+ */
+export function setRuntimePersistableTemp(
+  env: Env,
+  name: string,
+  value: Value,
+): Env {
+  if (!isSaveSafeValue(value)) {
+    // Non-save-safe values (function_ref, script_ref, ast) are silently ignored.
+    return env;
+  }
+  const newMap = new Map(env.runtimePersistableTemps);
+  newMap.set(name, value);
+  return Object.freeze({
+    ...env,
+    runtimePersistableTemps: Object.freeze(newMap),
   });
 }
 
@@ -939,6 +976,7 @@ export function isEnvFrozen(env: Env): boolean {
   if (!Object.isFrozen(env.frames)) return false;
   if (!Object.isFrozen(env.compileTemps)) return false;
   if (!Object.isFrozen(env.compileTempsStack)) return false;
+  if (!Object.isFrozen(env.runtimePersistableTemps)) return false;
   for (const ct of env.compileTempsStack) {
     if (!Object.isFrozen(ct)) return false;
   }

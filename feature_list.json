@@ -730,7 +730,7 @@
       "Step 2: Execute the relevant name-resolution and environment pipeline and inspect the resulting resolved binding or scope result.",
       "Step 3: Assert that the observed result verifies keep runtime temps in script frames and mark them persistable only when their values are save-safe."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "env",
