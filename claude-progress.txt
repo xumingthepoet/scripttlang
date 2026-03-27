@@ -4229,3 +4229,25 @@ Completion status: 101/203 tasks passing (tasks 99, 100 completed)
 Verification:
 - npm run check: 1675 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 10)
+================================================
+
+Implemented Tasks 101 and 102 together (related eval semantics).
+
+Task 101: "Preserve deterministic evaluation order"
+- Added test: evalSeq processes CODE children in source order (evalLog proves determinism)
+- Added test: compile block last-value deterministic (last child is the result)
+- Added test: runtime evalSeq fires TEXT nodes in source order (A, B, C)
+
+Task 102: "Route runtime host events through thin handlers"
+- Added test: evaluator calls emitText without embedding UI/persistence
+- Added test: evaluator calls emitInput without embedding UI logic
+- Added test: evaluator core is stateless — all state in env and handlers
+
+Tests: 1681 passing (up from 1675)
+Completion status: 103/203 tasks passing (tasks 101, 102 completed)
+
+Verification:
+- npm run check: 1681 tests, 0 lint errors, 0 format errors
+- npm run build: clean
