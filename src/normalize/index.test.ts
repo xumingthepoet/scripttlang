@@ -143,6 +143,22 @@ describe("normalize: core nodes are preserved", () => {
     expect(countNodes(result, "macro")).toBe(1);
   });
 
+  it("var node is preserved (module-level runtime global)", () => {
+    const result = parseNormalize(
+      `<module name="M"><var name="score"/></module>`,
+    );
+    expect(countNodes(result, "var")).toBe(1);
+  });
+
+  it("var node is preserved at file top level", () => {
+    const result = parseNormalize(
+      `<var name="file_score"/>
+      <module name="M"><script name="M.s1"><text>x</text></script></module>`,
+    );
+    // File-level var: appears in the file's compile_block.
+    expect(countNodes(result, "var")).toBe(1);
+  });
+
   it("group node is preserved", () => {
     const result = parseNormalize(
       `<module name="M"><group><temp name="x"/></group></module>`,

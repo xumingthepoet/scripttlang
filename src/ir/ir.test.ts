@@ -442,6 +442,83 @@ describe("lowerToIr: ScriptUnit structure", () => {
   });
 });
 
+// lowerToIr: module-level var declarations are collected as ScriptUnit globals
+// Per goal.txt §11.3: var is a module-level runtime global.
+// var declarations appear at file/module level, not inside scripts.
+// ScriptUnit.varNames must enumerate all var names from the file/module tree.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("lowerToIr: var — module-scoped runtime globals", () => {
+  it("file-level var appears in ScriptUnit.varNames", () => {
+    const units = compileIr(
+      `<module name="M">
+        <var name="score"/>
+        <script name="s1"><text>hello</text></script>
+      </module>`,
+    );
+    expect(units[0]?.varNames).toContain("score");
+  });
+
+  it("multiple var declarations appear in varNames in declaration order", () => {
+    const units = compileIr(
+      `<module name="M">
+        <var name="a"/>
+        <var name="b"/>
+        <var name="c"/>
+        <script name="s1"><text>x</text></script>
+      </module>`,
+    );
+    expect(units[0]?.varNames).toEqual(["a", "b", "c"]);
+  });
+
+  it("var in nested module appears in varNames", () => {
+    const units = compileIr(
+      `<module name="M">
+        <module name="Sub">
+          <var name="inner_var"/>
+        </module>
+        <script name="s1"><text>x</text></script>
+      </module>`,
+    );
+    expect(units[0]?.varNames).toContain("inner_var");
+  });
+
+  it("file-top-level var appears in varNames", () => {
+    const units = compileIr(
+      `<var name="file_var"/>
+      <module name="M">
+        <var name="global_counter"/>
+        <script name="M.s1"><text>hello</text></script>
+      </module>`,
+    );
+    expect(units[0]?.varNames).toContain("file_var");
+    expect(units[0]?.varNames).toContain("global_counter");
+  });
+
+  it("var does NOT appear as instruction inside script body", () => {
+    const units = compileIr(
+      `<module name="M">
+        <var name="my_var"/>
+        <script name="s1"><text>hello</text></script>
+      </module>`,
+    );
+    const instrKinds = units[0]?.instructions.map((i) => i.kind) ?? [];
+    expect(instrKinds).not.toContain("var");
+  });
+
+  it("multiple scripts share the same varNames from the file", () => {
+    const units = compileIr(
+      `<module name="M">
+        <var name="shared"/>
+        <script name="s1"><text>a</text></script>
+        <script name="s2"><text>b</text></script>
+      </module>`,
+    );
+    expect(units.find((u) => u.name === "s1")?.varNames).toContain("shared");
+    expect(units.find((u) => u.name === "s2")?.varNames).toContain("shared");
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Positive: nested control flow
 // ─────────────────────────────────────────────────────────────────────────────

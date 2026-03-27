@@ -136,22 +136,29 @@ export function evaluate(
     // Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.
     //
     // Strategy:
-    //   Phase 1: attrs → stored directly in FILE frame (visible to modules)
+    //   Phase 1: attrs + var → stored directly in FILE frame (visible to modules)
     //   Phase 2: compile-time items (temp, code, if, while, etc.) → evaluated in a
     //             COMPILE_BLOCK frame, which is DISCARDED after Phase 2. This
     //             prevents file-top temps from leaking into module bodies.
     //   Phase 3: module-defining items (module, function, macro, script, alias,
     //             import, require, use) → evaluated in FILE frame, persist in compileEnv.
+    //
+    // var is treated like attr (§11.3): module-level mutable runtime global.
+    // It must persist in the FILE frame so it is visible to all scripts at runtime.
     const compileBlock = node.children[0];
     if (!compileBlock) return { value: vNull(), ctx };
 
     const attrNodes: QAst[] = [];
+    const varNodes: QAst[] = [];
     const moduleDefiningItems: QAst[] = [];
     const compileTimeItems: QAst[] = [];
 
     for (const child of compileBlock.children) {
       if (isAttr(child)) {
         attrNodes.push(child);
+      } else if (isVar(child)) {
+        // var persists in the FILE frame (like attr) — it is a module-level global.
+        varNodes.push(child);
       } else if (
         isModule(child) ||
         isFunction(child) ||
@@ -168,11 +175,19 @@ export function evaluate(
       }
     }
 
-    // Phase 1: evaluate attrs directly in FILE frame.
+    // Phase 1a: evaluate attrs directly in FILE frame.
     for (const attrNode of attrNodes) {
       const { value: av, ctx: attrCtx } = evaluate(attrNode, ctx);
       ctx = attrCtx;
       if (isSignal(av)) return { value: av, ctx };
+    }
+
+    // Phase 1b: evaluate var declarations directly in FILE frame.
+    // Per goal.txt §11.3: var is a module-level runtime global — must persist.
+    for (const varNode of varNodes) {
+      const { value: vv, ctx: varCtx } = evaluate(varNode, ctx);
+      ctx = varCtx;
+      if (isSignal(vv)) return { value: vv, ctx };
     }
 
     // Phase 2: wrap compile-time items in a COMPILE_BLOCK frame and evaluate.
@@ -308,11 +323,15 @@ export function evaluate(
   }
 
   // ── var declaration ──────────────────────────────────────────────────────
+  // Per goal.txt §11.3: var is a module-level mutable runtime variable.
+  // It is registered in the current (module/file) frame during compile-time
+  // evaluation so that code can reference it and the IR can emit globals.
   if (isVar(node)) {
     requireCapability(ctx, node.kind);
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <var> missing name attribute");
-    return { value: vNull(), ctx };
+    const newEnv = setValue(ctx.env, name, vNull());
+    return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
 
   // ── temp declaration ─────────────────────────────────────────────────────

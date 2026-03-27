@@ -1305,6 +1305,81 @@ describe("eval — attr declaration", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// eval — var declaration: registers module-level mutable binding in Env
+// Per goal.txt §11.3: var is a module-level mutable runtime global.
+// It should be registered in the current (module/file) frame's values namespace.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("eval — var declaration", () => {
+  it("registers name with vNull() in Env values namespace", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const varNode = node(QAST_KIND.VAR, { name: "player_score" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [varNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // The var "player_score" should be bound in the FILE frame's values.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.has("player_score")).toBe(true);
+    expect(fileFrame.values.get("player_score")).toBe(vNull());
+  });
+
+  it("returns vNull() as the node value", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const varNode = node(QAST_KIND.VAR, { name: "counter" });
+    const { value } = evaluate(varNode, ctx);
+    expect(value).toBe(vNull());
+  });
+
+  it("throws when name attribute is absent", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const varNode = node(QAST_KIND.VAR, {});
+    expect(() => evaluate(varNode, ctx)).toThrow(
+      "[eval] <var> missing name attribute",
+    );
+  });
+
+  it("does not throw in compile phase", () => {
+    const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
+    const varNode = node(QAST_KIND.VAR, { name: "x" });
+    expect(() => evaluate(varNode, ctx)).not.toThrow();
+  });
+
+  it("throws in runtime phase (var is compile-time declaration)", () => {
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const varNode = node(QAST_KIND.VAR, { name: "x" });
+    expect(() => evaluate(varNode, ctx)).toThrow('[runtime] Node kind "var"');
+  });
+
+  it("var is visible to following code in same compile block", () => {
+    // After evaluating a var declaration, the binding is in the Env.
+    // A following <code> that references the var name should be able to read it.
+    let capturedCode: string | undefined;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        capturedCode = code;
+        return 0; // initial var value
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const varNode = node(QAST_KIND.VAR, { name: "score" });
+    const codeNode = node(QAST_KIND.CODE, { text: "score" });
+    const block = node(QAST_KIND.COMPILE_BLOCK, {}, [varNode, codeNode]);
+    const file = node(QAST_KIND.FILE, {}, [block]);
+
+    const { ctx: finalCtx } = evaluate(file, ctx);
+
+    // The code node should have been evaluated with the var in scope.
+    expect(capturedCode).toBe("score");
+    // And the var should still be in the Env.
+    const fileFrame = finalCtx.env.frames[0]!;
+    expect(fileFrame.values.has("score")).toBe(true);
+  });
+});
+
 // eval — sequential visibility: later items see effects of earlier items
 // ─────────────────────────────────────────────────────────────────────────────
 

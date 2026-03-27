@@ -23,7 +23,13 @@
  *   - Loops (while/for_each) use explicit exit labels; break/continue resolve to them
  */
 
-import { QAST_KIND, type QAst, isScript } from "../qast/types.js";
+import {
+  QAST_KIND,
+  type QAst,
+  type Symbol,
+  isScript,
+  isVar,
+} from "../qast/types.js";
 import {
   type IrId,
   type IrSpan,
@@ -61,7 +67,11 @@ export function lowerToIr(
 ): readonly ScriptUnit[] {
   const scripts: QAst[] = [];
   collectScripts(root, scripts);
-  return scripts.map((s) => lowerScript(s, sourceFile));
+  // Collect all var names from the file/module level.
+  // Per goal.txt §11.3: var is a module-level runtime global.
+  // Module-level vars are shared across all scripts in the file.
+  const varNames = collectVarNames(root);
+  return scripts.map((s) => lowerScript(s, varNames, sourceFile));
 }
 
 /** Recursively collect all script nodes from the QAST tree. */
@@ -75,15 +85,44 @@ function collectScripts(node: QAst, out: QAst[]): void {
   }
 }
 
+/**
+ * Recursively collect all var names from the QAST tree.
+ * Per goal.txt §11.3 and §26.2, var declarations are module-scoped runtime
+ * globals — they appear at file/module level and are shared across all scripts.
+ */
+function collectVarNames(node: QAst): readonly string[] {
+  const names: string[] = [];
+  collectVarNamesImpl(node, names);
+  return Object.freeze(names);
+}
+
+function collectVarNamesImpl(node: QAst, out: string[]): void {
+  if (isVar(node)) {
+    const name = node.attrs.get("name" as Symbol) as string | undefined;
+    if (name) out.push(name);
+    return; // var has no meaningful children to traverse
+  }
+  // Recurse into children; skip script bodies (vars don't appear inside scripts)
+  if (!isScript(node)) {
+    for (const child of node.children) {
+      collectVarNamesImpl(child, out);
+    }
+  }
+}
+
 /** Lower a single QScript to a ScriptUnit. */
-function lowerScript(script: QAst, sourceFile?: string): ScriptUnit {
+function lowerScript(
+  script: QAst,
+  varNames: readonly string[],
+  sourceFile?: string,
+): ScriptUnit {
   const name = (script.attrs.get("name") as string | undefined) ?? "";
   const emitter = new IrEmitter(sourceFile);
   lowerBody(script.children, emitter);
   return {
     name,
     instructions: Object.freeze(emitter.instructions),
-    varNames: Object.freeze([]),
+    varNames: Object.freeze([...varNames]),
   };
 }
 

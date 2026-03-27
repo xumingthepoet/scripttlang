@@ -238,6 +238,7 @@ const RUNTIME_TAGS = new Set<string>([
 const FILE_TOP_ALLOWED = new Set<string>([
   "module",
   "attr",
+  "var",
   "temp",
   "code",
   "if",
@@ -477,7 +478,7 @@ export function lowerFile(doc: XmlDocument, sourceFile?: string): QFile {
       if (!FILE_TOP_ALLOWED.has(node.tag)) {
         throw errAt(
           node.span,
-          `<${node.tag}> is not allowed at file top level; expected: module, attr, temp, code, if, while, for_each, group, alias, import, require, use, quote`,
+          `<${node.tag}> is not allowed at file top level; expected: module, attr, var, temp, code, if, while, for_each, group, alias, import, require, use, quote`,
         );
       }
 
