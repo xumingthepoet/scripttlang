@@ -1548,7 +1548,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies reject options from expressions that do not produce lists where the choice expansion logic expects them."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

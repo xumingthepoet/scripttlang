@@ -6111,6 +6111,159 @@ describe("Task 71: undefined lookup error span annotation", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// Task 131: Reject options from expressions that do not produce lists where the
+// choice expansion logic expects them.
+// ═══════════════════════════════════════════════════════════════════════════════
+//
+// <options from="..."> uses a <for_each> internally. The for_each evaluator must
+// validate that the `from` expression produces a list-like value. Non-list values
+// (int, float, string, bool, null, map, function_ref, script_ref, ast) must be
+// rejected with a descriptive error rather than silently treating them as empty.
+
+describe("Task 131: for_each from= must be a list", () => {
+  // Helper: create a for_each node with the given from expression code string.
+  function makeForeach(
+    fromCode: string,
+    span = { line: 1, col: 1, offset: 0 },
+  ): QAst {
+    return nodeWithSpan(
+      QAST_KIND.FOR_EACH,
+      { as: "item", from: fromCode },
+      [],
+      span,
+    );
+  }
+
+  // Helper: build a compile context that evaluates `fromCode` to the given value.
+  function makeCtx(returnValue: Value): ReturnType<typeof makeCompileCtx> {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => returnValue,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    return makeCompileCtx(emptyEnv(), handlers);
+  }
+
+  it("int literal → EvalCodeError", async () => {
+    const foreachNode = makeForeach("42");
+    await expect(evaluate(foreachNode, makeCtx(vInt(42)))).rejects.toThrow(
+      "must be a list",
+    );
+    await expect(evaluate(foreachNode, makeCtx(vInt(42)))).rejects.toThrow(
+      "got: int",
+    );
+  });
+
+  it("float literal → EvalCodeError", async () => {
+    const foreachNode = makeForeach("3.14");
+    await expect(evaluate(foreachNode, makeCtx(vFloat(3.14)))).rejects.toThrow(
+      "must be a list",
+    );
+    await expect(evaluate(foreachNode, makeCtx(vFloat(3.14)))).rejects.toThrow(
+      "got: float",
+    );
+  });
+
+  it("string literal → EvalCodeError", async () => {
+    const foreachNode = makeForeach('"hello"');
+    await expect(
+      evaluate(foreachNode, makeCtx(vString("hello"))),
+    ).rejects.toThrow("must be a list");
+    await expect(
+      evaluate(foreachNode, makeCtx(vString("hello"))),
+    ).rejects.toThrow("got: string");
+  });
+
+  it("bool literal → EvalCodeError", async () => {
+    const foreachNode = makeForeach("true");
+    await expect(evaluate(foreachNode, makeCtx(vBool(true)))).rejects.toThrow(
+      "must be a list",
+    );
+    await expect(evaluate(foreachNode, makeCtx(vBool(true)))).rejects.toThrow(
+      "got: bool",
+    );
+  });
+
+  it("null → EvalCodeError", async () => {
+    const foreachNode = makeForeach("null");
+    await expect(evaluate(foreachNode, makeCtx(vNull()))).rejects.toThrow(
+      "must be a list",
+    );
+    await expect(evaluate(foreachNode, makeCtx(vNull()))).rejects.toThrow(
+      "got: null",
+    );
+  });
+
+  it("map → EvalCodeError", async () => {
+    const foreachNode = makeForeach("#{}");
+    await expect(evaluate(foreachNode, makeCtx(vMap()))).rejects.toThrow(
+      "must be a list",
+    );
+    await expect(evaluate(foreachNode, makeCtx(vMap()))).rejects.toThrow(
+      "got: map",
+    );
+  });
+
+  it("function_ref → EvalCodeError", async () => {
+    const foreachNode = makeForeach("#M.fn");
+    await expect(
+      evaluate(foreachNode, makeCtx(vFunctionRef("M", "fn"))),
+    ).rejects.toThrow("must be a list");
+    await expect(
+      evaluate(foreachNode, makeCtx(vFunctionRef("M", "fn"))),
+    ).rejects.toThrow("got: function_ref");
+  });
+
+  it("script_ref → EvalCodeError", async () => {
+    const foreachNode = makeForeach("@M.s1");
+    await expect(
+      evaluate(foreachNode, makeCtx(vScriptRef("M", "s1"))),
+    ).rejects.toThrow("must be a list");
+    await expect(
+      evaluate(foreachNode, makeCtx(vScriptRef("M", "s1"))),
+    ).rejects.toThrow("got: script_ref");
+  });
+
+  it("plain JS array → accepted (iterates correctly)", async () => {
+    const foreachNode = makeForeach("items");
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => [1, 2, 3], // plain JS array
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Should NOT throw — plain arrays are valid
+    const { value } = await evaluate(foreachNode, ctx);
+    expect(value).toBeNull(); // for_each returns null
+  });
+
+  it("VList Value → accepted (iterates correctly)", async () => {
+    const foreachNode = makeForeach("items");
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vList([vInt(10), vInt(20)]),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    // Should NOT throw — VList is a valid list
+    const { value } = await evaluate(foreachNode, ctx);
+    expect(value).toBeNull();
+  });
+
+  it("empty list → accepted (returns null, no iteration)", async () => {
+    const foreachNode = makeForeach("items");
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => [],
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+    const { value } = await evaluate(foreachNode, ctx);
+    expect(value).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // Task 72: One eval(node, ctx, env) core serves compile helpers, macro bodies,
 // input transforms, REPL snippets, and runtime scripts.
 // ═══════════════════════════════════════════════════════════════════════════════

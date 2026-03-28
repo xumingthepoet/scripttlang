@@ -90,6 +90,7 @@ import {
   vFunctionRef,
   vScriptRef,
   isAst,
+  getValueType,
 } from "../value/types.js";
 import {
   isFRef,
@@ -965,7 +966,13 @@ export async function evaluate(
         }
       ).elements as unknown[];
     } else {
-      items = [];
+      // Task 131: for_each 'from' expression must be a list.
+      // Non-list values (int, float, string, bool, null, map, etc.) are
+      // rejected rather than silently treated as empty.
+      const gotType = getValueType(collection);
+      throw new Error(
+        `[eval] for_each 'from' expression must be a list; got: ${gotType}`,
+      );
     }
     if (items.length === 0) return { value: vNull(), ctx };
 

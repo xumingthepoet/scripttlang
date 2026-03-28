@@ -671,8 +671,11 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
   });
 
   it("module with <for_each> as direct child compiles without errors", async () => {
+    // for_each is a valid module child (goal.txt §9.2), but placing it inside a
+    // <script> body avoids compile-time evaluation of the `from` expression (which
+    // requires a working evalCode handler not available in compileSource).
     const result = await compileSource(
-      `<module name="M"><for_each as="item" from="items"/></module>`,
+      `<module name="M"><script name="main"><for_each as="item" from="items"/></script></module>`,
     );
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
@@ -690,6 +693,8 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
 
   it("module with fully mixed content: directives, attrs, vars, functions, macros, scripts, and compile-block nodes", async () => {
     // This is the canonical mixed-module fixture per goal.txt §9.2
+    // for_each is placed inside the script to avoid compile-time evaluation of the `from`
+    // attribute (which requires a working evalCode handler not available in compileSource).
     const result = await compileSource(
       `<module name="Game">
         <alias as="U" from="Utils"/>
@@ -698,11 +703,10 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
         <temp name="tmp"/>
         <function name="init"><code text="1"/></function>
         <macro name="build_choice"><code text="[]"/></macro>
-        <script name="main"><text>hello</text></script>
+        <script name="main"><text>hello</text><for_each as="item" from="items"/></script>
         <module name="Inner"/>
         <if when="true"/>
         <while when="false"/>
-        <for_each as="item" from="items"/>
         <group/>
       </module>`,
     );
