@@ -1586,7 +1586,7 @@
       "Step 2: Execute the relevant lowering, validation, evaluator, and type-adjacent test paths and inspect the resulting structure, values, and diagnostics.",
       "Step 3: Assert that function handling consistently treats the body as a single inline CodeChunk across implementation, tests, and documentation-facing types."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

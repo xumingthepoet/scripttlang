@@ -1951,12 +1951,9 @@ export function makeCallableAwareHandlers(
       const entry = getFunctionLikeCallable(env, callableName);
       if (entry !== undefined) {
         const callableNode = entry.node;
-        // Determine the body children (unwrap COMPILE_BLOCK for function/macro).
-        const bodyChildren =
-          callableNode.children.length > 0 &&
-          callableNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-            ? (callableNode.children[0] as QAst).children
-            : callableNode.children;
+        // Per goal.txt §8.3: function body is a direct CodeChunk (validated in
+        // validate/index.ts via FUNCTION_ITEMS). No COMPILE_BLOCK wrapper exists.
+        const bodyChildren = callableNode.children;
         // Execute value-level callable bodies in a FUNCTION frame.
         const callEnv = enterFunction(env, callableName);
         // Build callable-aware handlers so that CODE nodes inside the callable

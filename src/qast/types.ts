@@ -340,13 +340,14 @@ export interface QScript extends QAstBase {
   readonly children: readonly QAst[];
 }
 
-/** A named function. */
+/** A named function. Per goal.txt §8.3: function body must be a direct CodeChunk leaf. */
 export interface QFunction extends QAstBase {
   readonly kind: "function";
   readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
     get(k: "name"): string | undefined;
   };
-  readonly children: readonly QCompileBlock[];
+  /** Function body: a single CODE child (or empty). No compile-block items allowed. */
+  readonly children: readonly QCode[];
 }
 
 /** A named macro. */

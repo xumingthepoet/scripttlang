@@ -587,6 +587,21 @@ describe("validateQast — negative cases", () => {
     expect(errors[0].kind).toBe(QAST_KIND.QUOTE);
   });
 
+  it("rejects compile_block inside function body (function is inline CodeChunk, not compile block)", () => {
+    // Per goal.txt §8.3: function body must be a direct CodeChunk leaf.
+    // A compile_block child is the canonical compile-block-shaped function semantics
+    // that this task removes from the evaluator.
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [compileBlock([node(QAST_KIND.CODE, { text: "1" }, [], 1)], 0)],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe(QAST_KIND.COMPILE_BLOCK);
+  });
+
   // ── Multiple errors ────────────────────────────────────────────────────
 
   it("reports violations for runtime-only items as direct children of module", () => {
