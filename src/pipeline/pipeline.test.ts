@@ -593,6 +593,48 @@ describe("compileSource: diagnostics", () => {
     // Empty source may produce a parse error — check diagnostics
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
+
+  it("compile-time <code vars> accepts a declared visible value reference", async () => {
+    const result = await compileSource(
+      `<module name="M"><temp name="x"/><code vars="x">x</code></module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("compile-time <code vars> rejects a visible bare value omitted from vars", async () => {
+    const result = await compileSource(
+      `<module name="M"><temp name="x"/><code vars="y">x</code></module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("missing from vars on <code>");
+    expect(errors[0]!.message).toContain('"x"');
+  });
+
+  it("compile-time <code funcs> rejects a visible bare function call omitted from funcs", async () => {
+    const result = await compileSource(
+      `<module name="M"><function name="helper">1</function><code funcs="other">helper()</code></module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("missing from funcs on <code>");
+    expect(errors[0]!.message).toContain('"helper()"');
+  });
+
+  it("compile-time <code> with explicit declarations surfaces JavaScript errors instead of collapsing to null", async () => {
+    const result = await compileSource(
+      `<module name="M"><temp name="x"/><code vars="x">x + missingName</code></module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("missingName");
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

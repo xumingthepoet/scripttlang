@@ -111,6 +111,24 @@ interface MacroExpansionErrorShape {
   readonly expansionChain: readonly MacroExpansionFrame[];
 }
 
+interface BuiltinModuleSource {
+  readonly source: string;
+  readonly sourceFile: string;
+}
+
+const BUILTIN_MODULE_SOURCES: ReadonlyMap<string, BuiltinModuleSource> =
+  Object.freeze(
+    new Map([
+      [
+        "stdlib",
+        Object.freeze({
+          source: STDLIB_SOURCE,
+          sourceFile: "/stdlib/stdlib.xml",
+        }),
+      ],
+    ]),
+  );
+
 function isMacroExpansionError(err: unknown): err is MacroExpansionErrorShape {
   return (
     err !== null &&
@@ -765,18 +783,8 @@ function evalPipelineCode(code: string, env: Env): Value {
   const normalized = normalizePipelineCodeSurface(code).trim();
   if (normalized.length === 0) return vNull();
   const scope = makePipelineJsScope(env);
-  try {
-    const result = PIPELINE_JS_EVAL(scope, normalized);
-    return jsToValue(result);
-  } catch (error) {
-    // Compile/macro evaluation has historically been permissive about missing
-    // bindings inside quoted helpers and metadata expressions. Keep that
-    // compatibility while the pipeline moves to JS-backed embedded code.
-    if (error instanceof ReferenceError || error instanceof SyntaxError) {
-      return vNull();
-    }
-    throw error;
-  }
+  const result = PIPELINE_JS_EVAL(scope, normalized);
+  return jsToValue(result);
 }
 
 function makePipelineCtx(env: Env, phase: "compile" | "macro"): EvalCtx {
@@ -811,16 +819,17 @@ async function ensureBuiltinModuleLoaded(
   env: Env,
   moduleName: string,
 ): Promise<Env> {
+  const builtinModule = BUILTIN_MODULE_SOURCES.get(moduleName);
   if (
-    moduleName !== "stdlib" ||
+    builtinModule === undefined ||
     getModuleEntry(env, moduleName) !== undefined
   ) {
     return env;
   }
-  const stdlibCst = parseXml(STDLIB_SOURCE);
-  const stdlibQast = lowerFile(stdlibCst, "/stdlib/stdlib.xml");
+  const builtinCst = parseXml(builtinModule.source);
+  const builtinQast = lowerFile(builtinCst, builtinModule.sourceFile);
   const ctx = makePipelineCtx(env, "compile");
-  const { ctx: finalCtx } = await evaluate(stdlibQast, ctx);
+  const { ctx: finalCtx } = await evaluate(builtinQast, ctx);
   return finalCtx.env;
 }
 

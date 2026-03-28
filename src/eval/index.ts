@@ -305,6 +305,265 @@ export class EvalCodeError extends Error {
   }
 }
 
+function parseDeclaredNames(
+  raw: AttrValue | undefined,
+): ReadonlySet<string> | undefined {
+  if (typeof raw !== "string") return undefined;
+  return Object.freeze(
+    new Set(
+      raw
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0),
+    ),
+  );
+}
+
+function collectLocalJsDeclarations(code: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  const patterns = [
+    /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
+    /\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
+    /\bcatch\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g,
+  ];
+  for (const pattern of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(code)) !== null) {
+      names.add(match[1]!);
+    }
+  }
+  return Object.freeze(names);
+}
+
+function extractIdentifierUses(
+  code: string,
+): ReadonlyArray<{ readonly name: string; readonly isCall: boolean }> {
+  const result: Array<{ name: string; isCall: boolean }> = [];
+  const seen = new Set<string>();
+  const jsKeywords = new Set([
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "of",
+    "return",
+    "switch",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+  ]);
+  let i = 0;
+
+  while (i < code.length) {
+    const ch = code[i]!;
+
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && code[i + 1] === "/") {
+      while (i < code.length && code[i] !== "\n") i++;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < code.length && code[i] !== quote) {
+        if (code[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === "`") {
+      i++;
+      while (i < code.length && code[i] !== "`") {
+        if (code[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+
+    if (
+      /\d/.test(ch) ||
+      (ch === "." && code[i + 1] !== undefined && /\d/.test(code[i + 1]!))
+    ) {
+      while (i < code.length && /[0-9._]/.test(code[i]!)) i++;
+      continue;
+    }
+
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i;
+      while (j < code.length && /[A-Za-z0-9_$]/.test(code[j]!)) j++;
+      const name = code.slice(i, j);
+      if (jsKeywords.has(name)) {
+        i = j;
+        continue;
+      }
+      let prev = i - 1;
+      while (prev >= 0 && /\s/.test(code[prev]!)) prev--;
+      let k = j;
+      while (k < code.length && /\s/.test(code[k]!)) k++;
+      if (
+        code[k] === ":" &&
+        (prev < 0 || code[prev] === "{" || code[prev] === ",")
+      ) {
+        i = k + 1;
+        continue;
+      }
+
+      const pushUse = (isCall: boolean) => {
+        const key = `${name}:${isCall ? "call" : "value"}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          result.push({ name, isCall });
+        }
+      };
+
+      if (code[k] === "(") {
+        pushUse(true);
+        let depth = 1;
+        k++;
+        while (k < code.length && depth > 0) {
+          if (code[k] === "(") depth++;
+          else if (code[k] === ")") depth--;
+          else if (code[k] === '"' || code[k] === "'") {
+            const q = code[k]!;
+            k++;
+            while (k < code.length && code[k] !== q) {
+              if (code[k] === "\\") k++;
+              k++;
+            }
+          }
+          k++;
+        }
+        i = k;
+        continue;
+      }
+
+      if (code[k] === ".") {
+        pushUse(false);
+        let dotK = k + 1;
+        while (dotK < code.length && /\s/.test(code[dotK]!)) dotK++;
+        while (dotK < code.length && /[A-Za-z0-9_$]/.test(code[dotK]!)) dotK++;
+        while (dotK < code.length && /\s/.test(code[dotK]!)) dotK++;
+        if (code[dotK] === "(") {
+          let depth = 1;
+          dotK++;
+          while (dotK < code.length && depth > 0) {
+            if (code[dotK] === "(") depth++;
+            else if (code[dotK] === ")") depth--;
+            else if (code[dotK] === '"' || code[dotK] === "'") {
+              const q = code[dotK]!;
+              dotK++;
+              while (dotK < code.length && code[dotK] !== q) {
+                if (code[dotK] === "\\") dotK++;
+                dotK++;
+              }
+            }
+            dotK++;
+          }
+        }
+        i = dotK;
+        continue;
+      }
+
+      pushUse(false);
+      i = j;
+      continue;
+    }
+
+    i++;
+  }
+
+  return Object.freeze(result);
+}
+
+function isArgVisible(env: Env, name: string): boolean {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    if (env.frames[i]!.args.has(name)) return true;
+  }
+  return false;
+}
+
+function enforceDeclaredCodeLookups(code: string, node: QAst, env: Env): void {
+  if (!isCode(node)) return;
+
+  const declaredVars = parseDeclaredNames(node.attrs.get("vars"));
+  const declaredFuncs = parseDeclaredNames(node.attrs.get("funcs"));
+  if (declaredVars === undefined && declaredFuncs === undefined) return;
+
+  const locals = collectLocalJsDeclarations(code);
+  const uses = extractIdentifierUses(code);
+
+  for (const use of uses) {
+    const name = use.name;
+    if (
+      locals.has(name) ||
+      name === "undefined" ||
+      name === "__MODULE__" ||
+      name === "__CALLER__" ||
+      name === "__ast_op__" ||
+      name.startsWith("__arg_")
+    ) {
+      continue;
+    }
+
+    if (use.isCall) {
+      if (
+        declaredFuncs !== undefined &&
+        !declaredFuncs.has(name) &&
+        getFunctionLikeCallable(env, name) !== undefined
+      ) {
+        throw new Error(
+          `[code] bare function call "${name}()" is visible in scope but missing from funcs on <code>`,
+        );
+      }
+      continue;
+    }
+
+    if (
+      declaredVars !== undefined &&
+      !declaredVars.has(name) &&
+      !isArgVisible(env, name) &&
+      getValue(env, name) !== undefined
+    ) {
+      throw new Error(
+        `[code] bare value reference "${name}" is visible in scope but missing from vars on <code>`,
+      );
+    }
+  }
+}
+
 /**
  * Build a call stack description from the current env frame stack.
  *
@@ -336,6 +595,34 @@ function currentScriptId(env: Env): string | undefined {
     }
   }
   return undefined;
+}
+
+function getScriptBodyChildren(scriptNode: QAst): readonly QAst[] {
+  if (
+    scriptNode.children.length === 1 &&
+    scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+  ) {
+    // Lowered source now keeps script bodies directly on the script node. This
+    // narrow unwrap only preserves compatibility for older hand-crafted tests.
+    return scriptNode.children[0]!.children;
+  }
+  return scriptNode.children;
+}
+
+function shouldCollapseCompileCodeError(
+  ctx: EvalCtx,
+  node: QAst,
+  err: unknown,
+): boolean {
+  if (ctx.phase === PHASE.RUNTIME) return false;
+  if (!(err instanceof ReferenceError || err instanceof SyntaxError)) {
+    return false;
+  }
+  if (!isCode(node)) return true;
+  return (
+    parseDeclaredNames(node.attrs.get("vars")) === undefined &&
+    parseDeclaredNames(node.attrs.get("funcs")) === undefined
+  );
 }
 
 function visibleCallableVariant(
@@ -422,6 +709,8 @@ async function evalCodeWithSpan(
   node: QAst,
 ): Promise<Value> {
   try {
+    enforceDeclaredCodeLookups(code, node, ctx.env);
+
     // Task 107 fast path: dispatch simple __ast_op__("op", args...) calls to
     // handlers.astOp. Complex JS-backed expressions must fall through to the
     // normal evalCode handler so object/array literals are parsed by the
@@ -435,6 +724,9 @@ async function evalCodeWithSpan(
     const result = ctx.handlers.evalCode(code, ctx.env);
     return result instanceof Promise ? await result : result;
   } catch (err) {
+    if (shouldCollapseCompileCodeError(ctx, node, err)) {
+      return vNull();
+    }
     const line = node.meta.span.start.line;
     const col = node.meta.span.start.col;
     const offset =
@@ -1327,21 +1619,13 @@ export async function evaluate(
     const scriptNode = getScript(ctx.env, script);
     if (!scriptNode) return { value: vNull(), ctx };
 
-    // Script nodes normally store their body directly as children. Keep the
-    // compile_block unwrap for compatibility with older hand-crafted tests.
-    const bodyChildren =
-      scriptNode.children.length > 0 &&
-      scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-        ? (scriptNode.children[0] as QAst).children
-        : scriptNode.children;
-
     // Push a SCRIPT frame for the call, then evaluate the script body.
     // Per goal.txt: call preserves the call stack; script body executes and
     // returns its last value as a Value-level computation.
     const callEnv = enterScript(ctx.env, script);
     const callCtx = { ...ctx, env: callEnv };
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
-      bodyChildren,
+      getScriptBodyChildren(scriptNode),
       callCtx,
     );
     return { value: callResult, ctx: callResultCtx };
@@ -2229,14 +2513,6 @@ export async function executeScript(
       `[runtime] cannot execute script "${scriptName}"; script lookup returned undefined`,
     );
   }
-  // Script nodes normally store their body directly as children. Keep the
-  // compile_block unwrap for compatibility with older hand-crafted tests.
-  const bodyChildren =
-    scriptNode.children.length > 0 &&
-    scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-      ? (scriptNode.children[0] as QAst).children
-      : scriptNode.children;
-
   // Set up the runtime context: pc-compatible evaluation via evalSeq.
   const runtimeEnv = enterScript(env, scriptName);
   const runtimeCtx: EvalCtx = {
@@ -2248,5 +2524,5 @@ export async function executeScript(
 
   // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
   // commit side effects, and propagate signals (return/end/goto/break/continue).
-  return await evalSeq(bodyChildren, runtimeCtx);
+  return await evalSeq(getScriptBodyChildren(scriptNode), runtimeCtx);
 }
