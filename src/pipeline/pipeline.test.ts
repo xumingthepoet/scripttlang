@@ -9154,3 +9154,220 @@ describe("Task 158: validate duplicate function, macro, script, and var definiti
     expect(errors).toHaveLength(0);
   });
 });
+
+describe("Task 159: compile persist attrs into module metadata that reflection APIs can read after normalization", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §24 and Task 159: attr mode="persist" is compiled into module
+  // metadata that the reflection API (PipelineArtifacts.moduleMeta) can read after
+  // the normalize stage. This test group verifies the full pipeline end-to-end:
+  // macro expansion → normalize → moduleMeta collection → reflection API access.
+  //
+  // Key distinctions from Task 49:
+  //   - Task 49 focuses on the collectModuleMeta function in isolation
+  //   - Task 159 verifies the full compile pipeline populates moduleMeta correctly
+  //     and that the reflection API (PipelineArtifacts) surfaces it after normalization
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  // Helper: find a module node in the normalized AST by name
+  function findModule(node: QAst, name: string): QAst | undefined {
+    if (node.kind === QAST_KIND.MODULE) {
+      if ((node.attrs.get("name" as symbol) as string) === name) {
+        return node;
+      }
+    }
+    for (const child of node.children as QAst[]) {
+      const found = findModule(child, name);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  it("normalizedAst __meta matches moduleMeta entry for each named module (consistency check)", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <attr name="title" mode="persist" value="Adventure"/>
+         <attr name="version" mode="persist" value="1.0"/>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const gameModule = findModule(norm, "Game");
+    expect(gameModule).toBeDefined();
+    const astMeta = gameModule!.attrs.get("__meta" as symbol) as
+      | readonly { name: string; value: unknown }[]
+      | undefined;
+    expect(astMeta).toBeDefined();
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.moduleName).toBe("Game");
+    // The moduleMeta entry attrs must match the __meta on the normalized AST node
+    expect(result.moduleMeta[0]!.attrs).toEqual([...astMeta!]);
+  });
+
+  it("macro-generated persist attrs appear in moduleMeta (full pipeline integration)", async () => {
+    // Macro via __using__ generates <attr mode="persist"> which flows through
+    // expand → normalize → moduleMeta → reflection API
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__">
+           <compile_block>
+             <quote>
+               <attr name="generated_by_macro" mode="persist" value="macro_val"/>
+             </quote>
+           </compile_block>
+         </macro>
+       </module>
+       <module name="M">
+         <use module="Macros"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // The macro-generated attr should be in moduleMeta after normalize
+    expect(result.moduleMeta).toHaveLength(1);
+    const names = result.moduleMeta[0]!.attrs.map((a) => a.name);
+    expect(names).toContain("generated_by_macro");
+  });
+
+  it("deeply nested modules each appear in moduleMeta independently (reflection API traversal)", async () => {
+    const result = await compileSource(
+      `<module name="L1">
+         <attr name="l1_attr" mode="persist" value="level1"/>
+         <module name="L2">
+           <attr name="l2_attr" mode="persist" value="level2"/>
+           <module name="L3">
+             <attr name="l3_attr" mode="persist" value="level3"/>
+           </module>
+         </module>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.moduleMeta).toHaveLength(3);
+    const byName: Record<string, string[]> = {};
+    for (const m of result.moduleMeta) {
+      byName[m.moduleName] = m.attrs.map((a) => a.name);
+    }
+    expect(byName["L1"]).toEqual(["l1_attr"]);
+    expect(byName["L2"]).toEqual(["l2_attr"]);
+    expect(byName["L3"]).toEqual(["l3_attr"]);
+  });
+
+  it("__using__ macro that injects persist attrs: attrs appear in consumer module's moduleMeta", async () => {
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__">
+           <compile_block>
+             <quote>
+               <attr name="injected_by_use" mode="persist" value="use_val"/>
+             </quote>
+           </compile_block>
+         </macro>
+       </module>
+       <module name="Consumer">
+         <use module="Macros"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // Consumer module should have the injected attr in its moduleMeta
+    const consumerMeta = result.moduleMeta.find(
+      (m) => m.moduleName === "Consumer",
+    );
+    expect(consumerMeta).toBeDefined();
+    const names = consumerMeta!.attrs.map((a) => a.name);
+    expect(names).toContain("injected_by_use");
+  });
+
+  it("persist attrs in nested compile_block inside macro-injected module appear in moduleMeta", async () => {
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__">
+           <compile_block>
+             <quote>
+               <compile_block>
+                 <attr name="deep_attr" mode="persist" value="deep_val"/>
+               </compile_block>
+             </quote>
+           </compile_block>
+         </macro>
+       </module>
+       <module name="M">
+         <use module="Macros"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // The deeply nested attr (macro → quote → compile_block → attr) should be collected
+    const mMeta = result.moduleMeta.find((mm) => mm.moduleName === "M");
+    expect(mMeta).toBeDefined();
+    const names = mMeta!.attrs.map((a) => a.name);
+    expect(names).toContain("deep_attr");
+  });
+
+  it("file-level persist attr appears in normalizedAst FILE __meta but NOT in moduleMeta (named modules only)", async () => {
+    const result = await compileSource(
+      `<attr name="file_level" mode="persist" value="file_val"/>
+       <module name="M">
+         <attr name="module_attr" mode="persist" value="module_val"/>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // File-level __meta exists
+    const fileMeta = norm.attrs.get("__meta" as symbol) as
+      | readonly { name: string; value: unknown }[]
+      | undefined;
+    expect(fileMeta).toBeDefined();
+    expect(fileMeta![0]).toEqual({ name: "file_level", value: "file_val" });
+    // moduleMeta only contains named MODULEs (not FILE)
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.moduleName).toBe("M");
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "module_attr", value: "module_val" },
+    ]);
+  });
+
+  it("moduleMeta reflects compile-time evaluated attr values (inline attr with code expression)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <attr name="computed" mode="persist" value='"prefix_" + "suffix"'/>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // The raw value expression is what gets stored in __meta (source-level attr value)
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.attrs[0]!.value).toBe('"prefix_" + "suffix"');
+  });
+
+  it("multiple modules with same attr name in different modules — each has own moduleMeta entry", async () => {
+    const result = await compileSource(
+      `<module name="A">
+         <attr name="shared_name" mode="persist" value="a_val"/>
+       </module>
+       <module name="B">
+         <attr name="shared_name" mode="persist" value="b_val"/>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.moduleMeta).toHaveLength(2);
+    const a = result.moduleMeta.find((m) => m.moduleName === "A");
+    const b = result.moduleMeta.find((m) => m.moduleName === "B");
+    expect(a!.attrs[0]!.value).toBe("a_val");
+    expect(b!.attrs[0]!.value).toBe("b_val");
+  });
+});

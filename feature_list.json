@@ -2035,7 +2035,7 @@
     ],
     "implementation_approach": "Continue using normalize-time __meta plus moduleMeta collection, then expose that metadata through reflection APIs instead of keeping raw persist attrs around at runtime.",
     "cautions": "Do not include inline or compile attrs, and do not bubble nested-module metadata into the parent module entry.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 160,
