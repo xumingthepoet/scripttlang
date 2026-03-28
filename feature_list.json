@@ -2074,7 +2074,7 @@
     ],
     "implementation_approach": "Finish this at the artifact boundary: after expansion, alias/import/require/use should have mutated compile env or injected output, and downstream normalized AST plus IR should assert that none of those directive nodes remain.",
     "cautions": "Do not defer directive handling into runtime or IR lowering, and do not keep placeholder directive nodes around for tooling convenience.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 163,

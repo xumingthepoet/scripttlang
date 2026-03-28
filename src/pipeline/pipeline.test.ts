@@ -9910,3 +9910,242 @@ describe("Task 161: drop compile attrs after compilation while preserving their 
     expect(macros.length).toBe(1);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 162: keep alias, import, require, and use out of normalized AST and core IR.
+//
+// Per goal.txt §24 and §23 pipeline: alias/import/require/use are compile-time
+// directives that affect the compile environment. They are consumed during the
+// expand phase (Stage 5), then stripped from the expanded AST before normalization.
+// The normalized AST and Core IR must contain zero directive nodes.
+//
+// Implementation is already complete:
+//   - Expand phase (pipeline/index.ts): alias → registerAlias(env), returns empty
+//     import → registerImportedFunction(env), returns empty
+//     require → requireModule(env), returns empty
+//     use → expand to require + __using__ macro, returns macro output (not use node)
+//   - Normalize (normalize/index.ts): ALIAS/IMPORT/REQUIRE/USE case → SKIP
+//   - IR lowering (ir/lower.ts): no case for directive kinds → default: break (skip)
+//   - validateNormalizedAst (normalize/view.ts): uses isNormalizedCoreNode which
+//     excludes alias/import/require/use — non-core nodes would be flagged
+//
+// Test strategy:
+//   - compileSource with all four directive types → normalizedAst has no directive nodes
+//   - compileSource with all four directive types → IR has no directive instruction kinds
+//   - The directives' effects are visible in compileEnv (aliases registered, modules required, etc.)
+//   - validateNormalizedAst returns allCoreNodes=true after directives are processed
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 162: keep alias, import, require, and use out of normalized AST and core IR", () => {
+  // Collect all distinct QAST node kinds from a tree
+  function collectQastKinds(root: QAst): string[] {
+    const kinds = new Set<string>();
+    const walk = (n: QAst) => {
+      kinds.add(n.kind);
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(root);
+    return Array.from(kinds).sort();
+  }
+
+  // Collect all IR instruction kinds from a script unit
+  function collectIrKinds(
+    ir: readonly { instructions: readonly { kind: string }[] }[],
+  ): string[] {
+    const kinds = new Set<string>();
+    for (const unit of ir) {
+      for (const instr of unit.instructions) {
+        kinds.add(instr.kind);
+      }
+    }
+    return Array.from(kinds).sort();
+  }
+
+  it("normalized AST has no alias/import/require/use nodes after full pipeline", async () => {
+    // Source has all four directive types at file level and module level.
+    // Modules referenced by directives are defined in the same source.
+    const result = await compileSource(
+      `<alias as="FileAlias" from="Lib"/>
+       <require module="stdlib"/>
+       <module name="Lib">
+         <function name="sharedFn"><code>"fn"</code></function>
+       </module>
+       <module name="Macros">
+         <macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro>
+       </module>
+       <module name="M">
+         <alias as="ModAlias" from="Lib"/>
+         <import function="sharedFn" from="Lib"/>
+         <require module="stdlib"/>
+         <use module="Macros"/>
+         <script name="main"><text>hello</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const kinds = collectQastKinds(norm);
+    expect(kinds).not.toContain("alias");
+    expect(kinds).not.toContain("import");
+    expect(kinds).not.toContain("require");
+    expect(kinds).not.toContain("use");
+    // Core nodes are still present
+    expect(kinds).toContain("module");
+    expect(kinds).toContain("script");
+    expect(kinds).toContain("text");
+  });
+
+  it("IR has no directive instruction kinds — only core execution instructions", async () => {
+    // Source has all four directive types; IR should only have valid instruction kinds
+    const result = await compileSource(
+      `<alias as="X" from="Y"/>
+       <import function="f" from="M"/>
+       <require module="stdlib"/>
+       <module name="Macros">
+         <macro name="__using__"><compile_block><quote><script name="hook"><text>hook</text></script></quote></compile_block></macro>
+       </module>
+       <use module="Macros"/>
+       <module name="M">
+         <function name="f"><code>"f"</code></function>
+         <script name="s"><text>directive test</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const irKinds = collectIrKinds(result.ir);
+    // IR should only contain valid instruction kinds — no directive names
+    expect(irKinds).not.toContain("alias");
+    expect(irKinds).not.toContain("import");
+    expect(irKinds).not.toContain("require");
+    expect(irKinds).not.toContain("use");
+    // IR should contain valid execution kinds
+    expect(irKinds).toContain("text");
+    // No unknown kinds either
+    const VALID_IR_KINDS = new Set([
+      "text",
+      "input",
+      "call",
+      "goto",
+      "return",
+      "end",
+      "temp",
+      "set_temp",
+      "code",
+      "if",
+      "while",
+      "for_each",
+      "break",
+      "continue",
+      "label",
+    ]);
+    for (const kind of irKinds) {
+      expect(VALID_IR_KINDS.has(kind)).toBe(true);
+    }
+  });
+
+  it("directive effects are preserved in compileEnv after directives are removed from artifacts", async () => {
+    // Alias, require, and import affect compileEnv — they must survive in env
+    // even though their nodes are stripped from normalizedAst and IR
+    const result = await compileSource(
+      `<alias as="ShortName" from="Long.Module.Name"/>
+       <require module="stdlib"/>
+       <module name="RemoteLib">
+         <function name="remoteFn"><code>"fn"</code></function>
+       </module>
+       <import function="remoteFn" from="RemoteLib"/>
+       <module name="M">
+         <script name="s"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // compileEnv is populated — aliases, imports, and required modules are registered
+    const env = result.compileEnv as {
+      frames: readonly {
+        modules: ReadonlyMap<string, unknown>;
+        imports: ReadonlyMap<string, unknown>;
+      }[];
+    };
+    // File-level alias is in the FILE frame's modules map (as AliasEntry)
+    const fileFrame = env.frames[0]!;
+    const aliasEntry = fileFrame.modules.get("ShortName") as
+      | { from?: string }
+      | undefined;
+    expect(aliasEntry).toBeDefined();
+    expect(aliasEntry!.from).toBe("Long.Module.Name");
+    // stdlib is required and registered in modules map under __required key
+    const required = fileFrame.modules.get("__required") as
+      | ReadonlySet<string>
+      | undefined;
+    expect(required).toBeDefined();
+    expect(required!.has("stdlib")).toBe(true);
+    // Normalized AST and IR have no directive nodes
+    const norm = result.normalizedAst as QAst;
+    expect(collectQastKinds(norm)).not.toContain("alias");
+    expect(collectQastKinds(norm)).not.toContain("require");
+    expect(collectIrKinds(result.ir)).not.toContain("alias");
+  });
+
+  it("use directive expands and injects content but use node itself is not in artifacts", async () => {
+    // use M expands to require M + M.__using__(opts). The use node itself is gone.
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__">
+           <compile_block>
+             <quote>
+               <script name="injected"><text>from macro</text></script>
+             </quote>
+           </compile_block>
+         </macro>
+       </module>
+       <module name="Consumer">
+         <use module="Macros"/>
+         <script name="main"><text>main</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // use node is gone from normalized AST
+    const norm = result.normalizedAst as QAst;
+    expect(collectQastKinds(norm)).not.toContain("use");
+    // The injected script from __using__ IS present (use effect is preserved).
+    // Script names in IR are simple names, not module-prefixed.
+    const scriptsInIr = result.ir.map((u) => u.name);
+    expect(scriptsInIr).toContain("injected");
+    expect(scriptsInIr).toContain("main");
+    // use node is gone from IR (only execution instructions remain)
+    expect(collectIrKinds(result.ir)).not.toContain("use");
+  });
+
+  it("validateNormalizedAst confirms allCoreNodes=true after directive processing", async () => {
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__"><compile_block><quote><script name="from_use"><text/></script></quote></compile_block></macro>
+       </module>
+       <module name="Lib">
+         <function name="foo"><code>"foo"</code></function>
+       </module>
+       <module name="Game">
+         <alias as="X" from="Macros"/>
+         <import function="foo" from="Lib"/>
+         <require module="stdlib"/>
+         <use module="Macros"/>
+         <script name="s1"><text>hi</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // Use the validation helper from normalize/view.ts
+    const { validateNormalizedAst } = await import("../normalize/view.js");
+    const validation = validateNormalizedAst(norm);
+    // allCoreNodes=true means no alias/import/require/use/quote/unquote nodes remain
+    expect(validation.allCoreNodes).toBe(true);
+    expect(validation.nonCoreKinds).toHaveLength(0);
+  });
+});
