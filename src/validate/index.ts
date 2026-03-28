@@ -21,7 +21,10 @@
  *     module | alias | import | require | use | attr | var
  *     | function | macro | script | compile_block
  *
- *   function / macro body:
+ *   function body:
+ *     at most one direct code child
+ *
+ *   macro body:
  *     compile block items (same as §9.3)
  */
 
@@ -433,7 +436,7 @@ function validateCompileBlockItems(
   }
 }
 
-/** Validate that a function body contains only a CODE child (direct CodeChunk).
+/** Validate that a function body is at most one direct CODE child.
  *
  *  Per goal.txt §8.3:
  *    "function body 必须直接是一个 CodeChunk"
@@ -448,10 +451,24 @@ function validateFunctionItems(
   container: QAst,
   errors: ValidationError[],
 ): void {
+  const codeChildren = container.children.filter(
+    (child) => child.kind === QAST_KIND.CODE,
+  );
   for (const child of container.children) {
     if (!FUNCTION_ITEMS.has(child.kind)) {
       errors.push(disallowedChildInList(child, FUNCTION_ITEMS, container.kind));
     }
+  }
+  if (codeChildren.length > 1) {
+    const loc = locOf(container);
+    errors.push({
+      message:
+        "<function> body must contain at most one direct code chunk; " +
+        `found ${codeChildren.length} CODE children`,
+      nodeId: container.id,
+      kind: container.kind,
+      span: loc,
+    });
   }
 }
 

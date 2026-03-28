@@ -135,7 +135,7 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
 
   it("function at file top appears in compileEnv callables", async () => {
     const result = await compileSource(
-      `<module name="M"><function name="greet"><compile_block><code text="x"/></compile_block></function></module>`,
+      `<module name="M"><function name="greet">x</function></module>`,
     );
     const env = result.compileEnv as {
       frames: readonly {
@@ -1374,20 +1374,15 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     }
   });
 
-  it("quote inside function body is removed and replaced by its children", async () => {
-    // expandedAst = FILE > COMPILE_BLOCK > MODULE > FUNCTION > [code]
+  it("quote inside function body is rejected by validation", async () => {
     const result = await compileSource(
       `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
     );
-    const expanded = result.expandedAst as QAst;
-    const cb = expanded.children[0] as QAst;
-    expect(cb.kind).toBe("compile_block");
-    const mod = cb.children[0] as QAst;
-    expect(mod.kind).toBe("module");
-    const fn = mod.children[0] as QAst;
-    expect(fn.kind).toBe("function");
-    expect(fn.children.length).toBe(1);
-    expect(fn.children[0]!.kind).toBe("code");
+    expect(
+      result.diagnostics.some((d) =>
+        d.message.includes("function") && d.message.includes("expected one of: code"),
+      ),
+    ).toBe(true);
   });
 
   it("expandedAst no longer contains quote nodes", async () => {

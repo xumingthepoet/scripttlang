@@ -264,7 +264,7 @@ describe("lowerFile", () => {
     expect(scriptNode.children[1].kind).toBe(QAST_KIND.INPUT);
   });
 
-  it("lowers <function> with a compile block body", () => {
+  it("lowers <function> to a direct code child", () => {
     // <function> is a module-level element, not a file-top element
     const doc = parseXml(
       `<module name="Math">

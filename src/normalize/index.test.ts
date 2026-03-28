@@ -802,18 +802,13 @@ describe("normalize: nested structures", () => {
     expect(countNodes(result, "import")).toBe(0);
   });
 
-  it("function body preserves compile block items", () => {
+  it("function body preserves a direct code child", () => {
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <code text="let x = 1;"/>
-          <return code="x"/>
-        </function>
-      </module>`,
+      `<module name="M"><function name="f"><code text="let x = 1;"/></function></module>`,
     );
     expect(countNodes(result, "function")).toBe(1);
     expect(countNodes(result, "code")).toBe(1);
-    expect(countNodes(result, "return")).toBe(1);
+    expect(countNodes(result, "return")).toBe(0);
   });
 });
 
@@ -849,11 +844,7 @@ describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
 
   it("return code is preserved as a string leaf in attrs (not evaluated)", () => {
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <return code="42"/>
-        </function>
-      </module>`,
+      `<module name="M"><script name="s"><return code="42"/></script></module>`,
     );
     const ret = findReturn(result);
     expect(ret).toBeDefined();
@@ -866,11 +857,7 @@ describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
 
   it("return code with single-quoted string is normalized to double-quoted", () => {
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <return code="'hello'"/>
-        </function>
-      </module>`,
+      `<module name="M"><script name="s"><return code="'hello'"/></script></module>`,
     );
     const ret = findReturn(result);
     expect(ret).toBeDefined();
@@ -881,11 +868,7 @@ describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
 
   it("return with no code attribute has no code key in attrs", () => {
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <return/>
-        </function>
-      </module>`,
+      `<module name="M"><script name="s"><return/></script></module>`,
     );
     const ret = findReturn(result);
     expect(ret).toBeDefined();
@@ -894,11 +877,7 @@ describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
 
   it("return node is a leaf (empty children array)", () => {
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <return code="x + 1"/>
-        </function>
-      </module>`,
+      `<module name="M"><script name="s"><return code="x + 1"/></script></module>`,
     );
     const ret = findReturn(result);
     expect(ret).toBeDefined();
@@ -908,11 +887,7 @@ describe("normalize: return code is a CodeChunk leaf (not evaluated)", () => {
   it("normalizeCodeSurface normalizes LT, LTE, AND without evaluating", () => {
     // LT → <, LTE → <=, AND → &&
     const result = parseNormalize(
-      `<module name="M">
-        <function name="f">
-          <return code="a LT b AND c LTE d"/>
-        </function>
-      </module>`,
+      `<module name="M"><script name="s"><return code="a LT b AND c LTE d"/></script></module>`,
     );
     const ret = findReturn(result);
     expect(ret).toBeDefined();
@@ -1126,14 +1101,12 @@ describe("Task 24: quote/unquote normalization", () => {
     expect(kinds).toContain(QAST_KIND.MODULE);
   });
 
-  it("quote in function body is removed", () => {
-    const result = parseNormalize(
-      `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
-    );
+  it("function body with direct code child contains no quote nodes", () => {
+    const result = parseNormalize(`<module name="M"><function name="f">1</function></module>`);
     const kinds = collectKinds(result);
     expect(kinds).not.toContain(QAST_KIND.QUOTE);
-    // Function should still be present
     expect(kinds).toContain(QAST_KIND.FUNCTION);
+    expect(kinds).toContain(QAST_KIND.CODE);
   });
 
   it("quote in macro body is removed", () => {
@@ -1434,16 +1407,16 @@ describe("normalize: code-surface normalization in return code attribute", () =>
     const moduleNode = compileBlock.children.find(
       (c) => c.kind === QAST_KIND.MODULE,
     )!;
-    const funcNode = moduleNode.children.find(
-      (c) => c.kind === QAST_KIND.FUNCTION,
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
     )!;
-    const retNode = funcNode.children.find((c) => c.kind === QAST_KIND.RETURN);
+    const retNode = scriptNode.children.find((c) => c.kind === QAST_KIND.RETURN);
     return retNode?.attrs.get("code") as string | undefined;
   }
 
   it("LT replaced in return code attribute", () => {
     const cst = parseXml(
-      `<module name="M"><function name="f"><return code="x LT y"/></function></module>`,
+      `<module name="M"><script name="s"><return code="x LT y"/></script></module>`,
     );
     const norm = normalizeQast(lowerFile(cst));
     expect(getReturnCode(norm)).toBe("x < y");
@@ -1451,7 +1424,7 @@ describe("normalize: code-surface normalization in return code attribute", () =>
 
   it("AND replaced in return code attribute", () => {
     const cst = parseXml(
-      `<module name="M"><function name="f"><return code="a AND b"/></function></module>`,
+      `<module name="M"><script name="s"><return code="a AND b"/></script></module>`,
     );
     const norm = normalizeQast(lowerFile(cst));
     expect(getReturnCode(norm)).toBe("a && b");
@@ -2283,7 +2256,7 @@ describe("normalize: char literal rejection in QCode nodes", () => {
 
   it("char literal in return code → throws", () => {
     const cst = parseXml(
-      `<module name="M"><function name="f"><return code="'z'"/></function></module>`,
+      `<module name="M"><script name="s"><return code="'z'"/></script></module>`,
     );
     expect(() => normalizeQast(lowerFile(cst))).toThrow(
       "char literal is not allowed",
@@ -2373,17 +2346,17 @@ describe("normalize: string normalization in when/from/code/transform attributes
 
   it("single-quoted string in return code → normalized", () => {
     const cst = parseXml(
-      `<module name="M"><function name="f"><return code="'done'"/></function></module>`,
+      `<module name="M"><script name="s"><return code="'done'"/></script></module>`,
     );
     const norm = normalizeQast(lowerFile(cst));
     const compileBlock = norm.children[0];
     const moduleNode = compileBlock.children.find(
       (c) => c.kind === QAST_KIND.MODULE,
     )!;
-    const funcNode = moduleNode.children.find(
-      (c) => c.kind === QAST_KIND.FUNCTION,
+    const scriptNode = moduleNode.children.find(
+      (c) => c.kind === QAST_KIND.SCRIPT,
     )!;
-    const returnNode = funcNode.children.find(
+    const returnNode = scriptNode.children.find(
       (c) => c.kind === QAST_KIND.RETURN,
     )!;
     // The normalized code value: single-quoted 'done' → double-quoted "done"

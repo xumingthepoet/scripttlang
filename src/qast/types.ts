@@ -311,7 +311,7 @@ export interface QFile extends QAstBase {
   readonly children: readonly [QCompileBlock];
 }
 
-/** A compile-time block: file-top, module body, function body, macro body.
+/** A compile-time block: file-top, module body, macro body.
  *  Items execute sequentially; the block's "value" is the last item's value
  *  (null for most blocks — the value is only meaningful inside
  *  function/macro/input bodies). */

@@ -7187,10 +7187,29 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
 // in function, macro, and helper contexts.
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe("Task 73: compile block last-value semantics in function/macro bodies", () => {
+describe("Task 73: callable body evaluation semantics", () => {
   // ── function body ─────────────────────────────────────────────────────────
 
-  it("function body: <code> returns last expression value", async () => {
+  it("function body: direct CODE child returns its value", async () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "42") return vInt(42);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const fn = node(QAST_KIND.FUNCTION, { name: "getValue" }, [
+      node(QAST_KIND.CODE, { text: "42" }),
+    ]);
+    const { value } = await evaluate(fn, ctx);
+
+    expect(value).toBe(42);
+  });
+
+  it("function body ignores compile-block-shaped legacy children", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
         if (code === "42") return vInt(42);
@@ -7204,137 +7223,9 @@ describe("Task 73: compile block last-value semantics in function/macro bodies",
     const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
       node(QAST_KIND.CODE, { text: "42" }),
     ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "getValue" }, [fnBody]);
+    const fn = node(QAST_KIND.FUNCTION, { name: "legacyShape" }, [fnBody]);
     const { value } = await evaluate(fn, ctx);
 
-    // Function body returns last expression value (via evalSeq).
-    expect(value).toBe(42);
-  });
-
-  it("function body: <if> returns last value of taken branch", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "true") return vBool(true);
-        if (code === "100") return vInt(100);
-        if (code === "200") return vInt(200);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.IF, { when: "true" }, [
-        node(QAST_KIND.CODE, { text: "100" }),
-      ]),
-      node(QAST_KIND.CODE, { text: "200" }),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "getIf" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    // Per goal.txt §22.3: if returns last value of taken branch (100),
-    // but the function body's evalSeq continues and returns 200 (last child).
-    // Wait — the IF node returns 100 but the compile_block's last child is 200.
-    // So the function returns 200 (the compile_block's last value).
-    // Actually: compile_block children = [IF, CODE(200)]. evalSeq: IF→100, CODE→200.
-    // Last value = 200.
-    expect(value).toBe(200);
-  });
-
-  it("function body: <if> last value of taken branch used when if is last child", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "true") return vBool(true);
-        if (code === "42") return vInt(42);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    // IF is the last child of the function body.
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.IF, { when: "true" }, [
-        node(QAST_KIND.CODE, { text: "42" }),
-      ]),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "getCond" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    // IF is the last child: its return value is the function's return value.
-    expect(value).toBe(42);
-  });
-
-  it("function body: <while> returns null (side effects only)", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "false") return vBool(false);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.WHILE, { when: "false" }, [
-        node(QAST_KIND.CODE, { text: "42" }),
-      ]),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "loop" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    // Per goal.txt §22.3: while returns null (side effects only).
-    expect(value).toBeNull();
-  });
-
-  it("function body: <group> returns last child's value", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "1") return vInt(1);
-        if (code === "2") return vInt(2);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.GROUP, {}, [
-        node(QAST_KIND.CODE, { text: "1" }),
-        node(QAST_KIND.CODE, { text: "2" }),
-      ]),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "getGroup" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    // Per goal.txt §22.3: group returns last child's value.
-    expect(value).toBe(2);
-  });
-
-  it("function body: <for_each> returns null (side effects only)", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "[1,2]") return vList([1, 2]);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.FOR_EACH, { as: "x", from: "[1,2]" }, [
-        node(QAST_KIND.CODE, { text: "x" }),
-      ]),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "iterate" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    // for_each returns null (side effects only).
     expect(value).toBeNull();
   });
 

@@ -602,6 +602,21 @@ describe("validateQast — negative cases", () => {
     expect(errors[0].kind).toBe(QAST_KIND.COMPILE_BLOCK);
   });
 
+  it("rejects multiple code children inside function body", () => {
+    const fn = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [
+        node(QAST_KIND.CODE, { text: "1" }, [], 1),
+        node(QAST_KIND.CODE, { text: "2" }, [], 2),
+      ],
+      0,
+    );
+    const errors = validateQast(fn);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("at most one direct code chunk");
+  });
+
   // ── Multiple errors ────────────────────────────────────────────────────
 
   it("reports violations for runtime-only items as direct children of module", () => {

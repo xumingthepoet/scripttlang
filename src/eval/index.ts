@@ -678,7 +678,7 @@ export async function evaluate(
     return { value: vNull(), ctx };
   }
 
-  // ── Compile block (file-top, module body, function body, macro body) ─────
+  // ── Compile block (file-top, module body, macro body) ────────────────────
   if (isCompileBlock(node)) {
     requireCapability(ctx, node.kind);
     return await evalSeq(node.children, ctx);
@@ -898,7 +898,11 @@ export async function evaluate(
 
     const callableEnv = registerFunction(ctx.env, name, node);
     const fnCtx = { ...ctx, env: callableEnv };
-    const { value: lv, ctx: fnResultCtx } = await evalSeq(node.children, fnCtx);
+    const bodyChildren =
+      node.children.length > 0 && node.children[0]!.kind === QAST_KIND.CODE
+        ? [node.children[0]!]
+        : [];
+    const { value: lv, ctx: fnResultCtx } = await evalSeq(bodyChildren, fnCtx);
     return { value: lv, ctx: fnResultCtx };
   }
 
@@ -1490,9 +1494,8 @@ export async function evaluate(
  * Evaluate a sequence of QAST nodes in order, returning the last value
  * and the updated ctx (with env reflecting all accumulated bindings).
  *
- * Per goal.txt §22.3 and Task 84: this is the shared callable execution path.
- * Both `<call script="...">` and function calls in code strings (`evalCode`)
- * route through here for consistent semantics.
+ * Per goal.txt §22.3 and Task 84: this is the shared sequence evaluator used by
+ * both script control-flow execution and value-level callable bodies.
  */
 export async function evalSeq(
   nodes: readonly QAst[],
@@ -2057,9 +2060,14 @@ export function makeCallableAwareHandlers(
       const entry = getFunctionLikeCallable(env, callableName);
       if (entry !== undefined) {
         const callableNode = entry.node;
-        // Per goal.txt §8.3: function body is a direct CodeChunk (validated in
-        // validate/index.ts via FUNCTION_ITEMS). No COMPILE_BLOCK wrapper exists.
-        const bodyChildren = callableNode.children;
+        // Per goal.txt §8.3: function body is a single direct CodeChunk. Ignore
+        // any invalid trailing children so value-level calls do not preserve the
+        // old function-as-compile-block semantics.
+        const bodyChildren =
+          callableNode.children.length > 0 &&
+          callableNode.children[0]!.kind === QAST_KIND.CODE
+            ? [callableNode.children[0]!]
+            : [];
         // Execute value-level callable bodies in a FUNCTION frame.
         const callEnv = enterFunction(env, callableName);
         // Build callable-aware handlers so that CODE nodes inside the callable
