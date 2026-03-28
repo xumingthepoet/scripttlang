@@ -47,6 +47,7 @@ import {
   setArg,
   hasValue,
   getCallable,
+  getCallableInModule,
   getFunctionLikeCallable,
   getScript,
   registerFunction,
@@ -417,6 +418,30 @@ describe("callable namespace", () => {
     const entry = getCallable(env, "len");
     expect(entry?.variant).toBe(CALLABLE_VARIANT.IMPORTED_FUNCTION);
     expect(entry?.importedFrom).toBe("Utils");
+  });
+
+  it("getCallableInModule resolves against the target module frame, not the nearest __using__", () => {
+    let env = emptyEnv();
+    env = enterModule(env, makeRef("A", 1));
+    env = registerMacro(env, "__using__", mockNode(11, "macro", "__using__"));
+    env = enterModule(env, makeRef("B", 2));
+    env = registerMacro(env, "__using__", mockNode(22, "macro", "__using__"));
+
+    const fromA = getCallableInModule(env, "A", "__using__");
+    const fromB = getCallableInModule(env, "B", "__using__");
+
+    expect(fromA?.node.id).toBe(11);
+    expect(fromB?.node.id).toBe(22);
+  });
+
+  it("getCallableInModule honors module aliases before reading the module frame", () => {
+    let env = emptyEnv();
+    env = enterModule(env, makeRef("Game.UI", 3));
+    env = registerMacro(env, "render", mockNode(33, "macro", "render"));
+    env = registerAlias(env, "UI", "Game.UI");
+
+    const entry = getCallableInModule(env, "UI", "render");
+    expect(entry?.node.id).toBe(33);
   });
 
   it("getCallable searches from innermost frame outward (shadowing)", () => {

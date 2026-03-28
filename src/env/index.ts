@@ -502,6 +502,36 @@ export function getFunctionLikeCallable(
 }
 
 /**
+ * Look up a callable inside a specific module's lexical frame.
+ *
+ * This is used for module-qualified references such as `M.__using__` and
+ * `stdlib.choice`, which must resolve against the target module's own callable
+ * namespace rather than whichever similarly named callable happens to be
+ * lexically nearest to the consumer.
+ */
+export function getCallableInModule(
+  env: Env,
+  moduleName: string,
+  name: string,
+): CallableEntry | undefined {
+  const resolvedModule = resolveModule(env, moduleName) ?? moduleName;
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (
+      frame.frameType === FRAME_TYPE.MODULE &&
+      frame.name === resolvedModule
+    ) {
+      const local = frame.locals.get(name);
+      if (local !== undefined) return local;
+      const imported = frame.imports.get(name);
+      if (imported !== undefined) return imported;
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Look up a script entry by searching from the innermost frame outward.
  *
  * Scripts are a distinct namespace: they are entered through <call>/<goto> and

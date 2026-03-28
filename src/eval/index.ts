@@ -74,6 +74,7 @@ import {
   isInsideLoop,
   enterCompileBlock,
   envForPhase,
+  FRAME_TYPE,
   isValueBound,
   isModuleBound,
   isCallableBound,
@@ -335,6 +336,48 @@ function currentScriptId(env: Env): string | undefined {
     }
   }
   return undefined;
+}
+
+function visibleCallableVariant(
+  env: Env,
+  name: string,
+): "function" | "macro" | undefined {
+  const currentModuleName = env.currentModule?.name;
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (
+      frame.frameType === FRAME_TYPE.MODULE &&
+      frame.name !== currentModuleName
+    ) {
+      continue;
+    }
+    const local = frame.locals.get(name);
+    if (local !== undefined) {
+      return local.variant === "macro" ? "macro" : "function";
+    }
+    const imported = frame.imports.get(name);
+    if (imported !== undefined) {
+      return "function";
+    }
+  }
+  return undefined;
+}
+
+function hasVisibleScript(env: Env, name: string): boolean {
+  const currentModuleName = env.currentModule?.name;
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (
+      frame.frameType === FRAME_TYPE.MODULE &&
+      frame.name !== currentModuleName
+    ) {
+      continue;
+    }
+    if (frame.scripts.has(name)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -669,9 +712,11 @@ export async function evaluate(
           if (isSignal(iv)) return { value: iv, ctx };
         }
       } else if (isScript(item)) {
-        const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
-        ctx = itemCtx;
-        if (isSignal(iv)) return { value: iv, ctx };
+        if (ctx.phase === PHASE.RUNTIME) {
+          const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
+          ctx = itemCtx;
+          if (isSignal(iv)) return { value: iv, ctx };
+        }
       }
     }
 
@@ -831,7 +876,21 @@ export async function evaluate(
       );
     }
 
-    const callableEnv = registerScript(ctx.env, name, node);
+    const scriptAlreadyVisible = hasVisibleScript(ctx.env, name);
+    if (scriptAlreadyVisible && ctx.phase !== PHASE.RUNTIME) {
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
+        `[eval] cannot define script "${name}"; a script with this name already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
+      );
+    }
+
+    const callableEnv = scriptAlreadyVisible
+      ? ctx.env
+      : registerScript(ctx.env, name, node);
     const bodyEnv = enterScript(callableEnv, name);
     const scriptCtx = { ...ctx, env: bodyEnv };
 
@@ -874,20 +933,11 @@ export async function evaluate(
 
     // Per goal.txt and Task 71: report duplicate function definitions with
     // namespace-aware errors. Check if a callable with this name already exists.
-    if (isCallableBound(ctx.env, name)) {
-      const existing = (() => {
-        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
-          const frame = ctx.env.frames[i]!;
-          if (frame.locals.has(name)) {
-            const entry = frame.locals.get(name);
-            return entry?.variant === "macro" ? "macro" : "function";
-          }
-        }
-        return "function";
-      })();
+    const existingCallable = visibleCallableVariant(ctx.env, name);
+    if (existingCallable !== undefined) {
       const span = nodeSpan(node);
       throw new EvalCodeError(
-        `[eval] cannot define function "${name}"; a ${existing} with this name ` +
+        `[eval] cannot define function "${name}"; a ${existingCallable} with this name ` +
           `already exists in the current scope`,
         span,
         node.meta.sourceFile,
@@ -929,20 +979,11 @@ export async function evaluate(
 
     // Per goal.txt and Task 71: report duplicate macro definitions with
     // namespace-aware errors. Check if a callable with this name already exists.
-    if (isCallableBound(ctx.env, name)) {
-      const existing = (() => {
-        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
-          const frame = ctx.env.frames[i]!;
-          if (frame.locals.has(name)) {
-            const entry = frame.locals.get(name);
-            return entry?.variant === "macro" ? "macro" : "function";
-          }
-        }
-        return "macro";
-      })();
+    const existingCallable = visibleCallableVariant(ctx.env, name);
+    if (existingCallable !== undefined) {
       const span = nodeSpan(node);
       throw new EvalCodeError(
-        `[eval] cannot define macro "${name}"; a ${existing} with this name ` +
+        `[eval] cannot define macro "${name}"; a ${existingCallable} with this name ` +
           `already exists in the current scope`,
         span,
         node.meta.sourceFile,
@@ -1360,7 +1401,9 @@ export async function evaluate(
     const from = node.attrs.get("from") as string | undefined;
     if (!fn || !from) return { value: vNull(), ctx };
     const resolved = ctx.handlers.resolveModule(from, ctx.env) ?? from;
-    const entry = ctx.handlers.lookupCallable(fn, ctx.env);
+    const entry =
+      ctx.handlers.lookupCallable(`${resolved}.${fn}`, ctx.env) ??
+      ctx.handlers.lookupCallable(fn, ctx.env);
     if (entry) {
       const newEnv = registerImportedFunction(
         ctx.env,
@@ -1667,7 +1710,7 @@ async function lowerQuoteNode(
     } else {
       // Task 136: Check for registered JavaScript helpers before falling through
       // to evalCode.  Helper names start with `__` to avoid collisions.
-      if (code.startsWith("__")) {
+      if (code.startsWith("__") && !code.startsWith("__ast_op__(")) {
         value = await _invokeJsHelper(code, ctx, node.meta);
       } else {
         value = await evalCodeWithSpan(code, ctx, node);
@@ -2050,7 +2093,10 @@ export function extractFirstCallableName(code: string): string | undefined {
 export function makeCallableAwareHandlers(
   ctx: EvalCtx,
   baseEvalCode: (code: string, env: Env) => Value,
+  extraHandlers: Partial<Omit<EvalHandlers, "evalCode">> = {},
 ): EvalHandlers {
+  const lookupCallable = extraHandlers.lookupCallable ?? (() => undefined);
+  const resolveModule = extraHandlers.resolveModule ?? (() => undefined);
   // Extract evalCode into a named const so it can reference itself in callableAware.
   const evalCodeFn = async (code: string, env: Env): Promise<Value> => {
     // Extract the first function call from the code string.
@@ -2074,8 +2120,17 @@ export function makeCallableAwareHandlers(
         // body are evaluated with baseEvalCode (not the outer no-op handlers).
         const callableAware: EvalHandlers = Object.freeze({
           evalCode: evalCodeFn,
-          lookupCallable: () => undefined,
-          resolveModule: () => undefined,
+          lookupCallable,
+          resolveModule,
+          ...(extraHandlers.emitText !== undefined
+            ? { emitText: extraHandlers.emitText }
+            : {}),
+          ...(extraHandlers.emitInput !== undefined
+            ? { emitInput: extraHandlers.emitInput }
+            : {}),
+          ...(extraHandlers.astOp !== undefined
+            ? { astOp: extraHandlers.astOp }
+            : {}),
         });
         const callCtx: EvalCtx = {
           ...ctx,
@@ -2098,8 +2153,17 @@ export function makeCallableAwareHandlers(
 
   return Object.freeze({
     evalCode: evalCodeFn,
-    lookupCallable: () => undefined,
-    resolveModule: () => undefined,
+    lookupCallable,
+    resolveModule,
+    ...(extraHandlers.emitText !== undefined
+      ? { emitText: extraHandlers.emitText }
+      : {}),
+    ...(extraHandlers.emitInput !== undefined
+      ? { emitInput: extraHandlers.emitInput }
+      : {}),
+    ...(extraHandlers.astOp !== undefined
+      ? { astOp: extraHandlers.astOp }
+      : {}),
   });
 }
 

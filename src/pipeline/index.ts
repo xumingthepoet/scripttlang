@@ -60,12 +60,14 @@ import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import {
   emptyEnv,
   getCallable,
-  isCallableBound,
+  getCallableInModule,
+  getModuleEntry,
+  getValue,
   registerAlias,
   registerImportedFunction,
-  registerMacro,
   requireModule,
   recordUse,
+  resolveModule,
   setCallerContext,
   setModuleContext,
   setTemp,
@@ -75,13 +77,15 @@ import {
   evaluate,
   makeCompileCtx,
   makeMacroCtx,
+  makeCallableAwareHandlers,
   lowerQuote,
+  escapeToAst,
   registerJsHelper,
   EvalCodeError,
 } from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
 import type { Value } from "../value/types.js";
-import { vAst, vNull, vString } from "../value/types.js";
+import { vAst, vList, vNull, vString } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
@@ -471,6 +475,401 @@ function expandChoiceMacroArg(choiceNode: QAst): QAst {
   };
 }
 
+function splitTopLevelOperator(
+  code: string,
+  operator: string,
+): [string, string] | undefined {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let quote: '"' | "'" | "`" | null = null;
+
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i]!;
+    if (quote !== null) {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") parenDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]") bracketDepth--;
+    else if (ch === "{") braceDepth++;
+    else if (ch === "}") braceDepth--;
+
+    if (
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0 &&
+      code.startsWith(operator, i)
+    ) {
+      return [code.slice(0, i).trim(), code.slice(i + operator.length).trim()];
+    }
+  }
+
+  return undefined;
+}
+
+function splitTopLevelCommaSeparated(code: string): string[] {
+  const parts: string[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let quote: '"' | "'" | "`" | null = null;
+  let start = 0;
+
+  for (let i = 0; i <= code.length; i++) {
+    const ch = i < code.length ? code[i]! : ",";
+    if (quote !== null) {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") parenDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]") bracketDepth--;
+    else if (ch === "{") braceDepth++;
+    else if (ch === "}") braceDepth--;
+
+    if (
+      ch === "," &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0
+    ) {
+      const part = code.slice(start, i).trim();
+      if (part.length > 0) parts.push(part);
+      start = i + 1;
+    }
+  }
+
+  return parts;
+}
+
+function parseQuotedString(code: string): string | undefined {
+  const trimmed = code.trim();
+  if (trimmed.length < 2) return undefined;
+  const quote = trimmed[0];
+  if (
+    (quote !== '"' && quote !== "'") ||
+    trimmed[trimmed.length - 1] !== quote
+  ) {
+    return undefined;
+  }
+  let result = "";
+  for (let i = 1; i < trimmed.length - 1; i++) {
+    const ch = trimmed[i]!;
+    if (ch === "\\" && i + 1 < trimmed.length - 1) {
+      result += trimmed[i + 1]!;
+      i++;
+      continue;
+    }
+    result += ch;
+  }
+  return result;
+}
+
+function valueEquals(left: Value, right: Value): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return left === right;
+  if (typeof left !== "object" || typeof right !== "object") {
+    return left === right;
+  }
+  if ("type" in left && "type" in right) {
+    if (left.type !== right.type) return false;
+    if (left.type === "list" && right.type === "list") {
+      if (left.elements.length !== right.elements.length) return false;
+      for (let i = 0; i < left.elements.length; i++) {
+        if (!valueEquals(left.elements[i]!, right.elements[i]!)) return false;
+      }
+      return true;
+    }
+    if (left.type === "map" && right.type === "map") {
+      if (left.keys.length !== right.keys.length) return false;
+      for (let i = 0; i < left.keys.length; i++) {
+        if (!valueEquals(left.keys[i]!, right.keys[i]!)) return false;
+        if (!valueEquals(left.values[i]!, right.values[i]!)) return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveModuleName(env: Env, name: string): string | undefined {
+  return (
+    resolveModule(env, name) ?? (getModuleEntry(env, name) ? name : undefined)
+  );
+}
+
+function resolveCallableReference(env: Env, name: string) {
+  const direct = getCallable(env, name);
+  if (direct !== undefined) return direct;
+  const lastDot = name.lastIndexOf(".");
+  if (lastDot > 0) {
+    const moduleName = name.slice(0, lastDot);
+    const callableName = name.slice(lastDot + 1);
+    return getCallableInModule(env, moduleName, callableName);
+  }
+  return undefined;
+}
+
+function evalPipelineCode(code: string, env: Env): Value {
+  const trimmed = code.trim();
+  if (trimmed.length === 0 || trimmed === "null") return vNull();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+
+  const eq = splitTopLevelOperator(trimmed, "==");
+  if (eq !== undefined) {
+    return valueEquals(
+      evalPipelineCode(eq[0], env),
+      evalPipelineCode(eq[1], env),
+    );
+  }
+
+  const plus = splitTopLevelOperator(trimmed, "+");
+  if (plus !== undefined) {
+    const left = evalPipelineCode(plus[0], env);
+    const right = evalPipelineCode(plus[1], env);
+    if (typeof left === "number" && typeof right === "number") {
+      return left + right;
+    }
+    return `${left ?? ""}${right ?? ""}`;
+  }
+
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+
+  const quoted = parseQuotedString(trimmed);
+  if (quoted !== undefined) {
+    return quoted;
+  }
+
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner.length === 0) return vList([]);
+    return vList(
+      splitTopLevelCommaSeparated(inner).map((part) =>
+        evalPipelineCode(part, env),
+      ),
+    );
+  }
+
+  if (trimmed === "__MODULE__") {
+    return env.currentModule?.name ?? vNull();
+  }
+
+  if (trimmed === "__CALLER__") {
+    return env.caller?.name ?? vNull();
+  }
+
+  const bound = getValue(env, trimmed);
+  if (bound !== undefined) {
+    return bound;
+  }
+
+  return vNull();
+}
+
+function resolveAstOpArg(arg: unknown, env: Env): unknown {
+  if (typeof arg === "string") {
+    if (arg === "__MODULE__") return env.currentModule?.name ?? null;
+    if (arg === "__CALLER__") return env.caller?.name ?? null;
+    const bound = getValue(env, arg);
+    if (bound !== undefined) return bound;
+  }
+  return arg;
+}
+
+function asAstNode(value: unknown): QAst | undefined {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "kind" in value
+  ) {
+    return value as QAst;
+  }
+  return undefined;
+}
+
+function coerceAstChildren(value: unknown): readonly QAst[] {
+  if (Array.isArray(value)) {
+    return Object.freeze(
+      value
+        .map((item) => asAstNode(item))
+        .filter((item): item is QAst => item !== undefined),
+    );
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "list"
+  ) {
+    return Object.freeze(
+      value.elements
+        .map((item) => asAstNode(item))
+        .filter((item): item is QAst => item !== undefined),
+    );
+  }
+  const single = asAstNode(value);
+  return single ? Object.freeze([single]) : Object.freeze([]);
+}
+
+function coerceConstructAttrs(value: unknown): ReadonlyMap<Symbol, AttrValue> {
+  if (value instanceof Map) {
+    return _makeAttrs([...value.entries()] as [Symbol, AttrValue][]);
+  }
+  return _makeAttrs([]);
+}
+
+function makeAstPrimitiveNode(
+  kind: string,
+  attrs: ReadonlyMap<Symbol, AttrValue>,
+  children: readonly QAst[],
+): QAst {
+  const span = {
+    start: { line: 0, col: 0 },
+    end: { line: 0, col: 0 },
+    offsets: { start: 0, end: 0 },
+  };
+  return Object.freeze({
+    id: _nextExpId(),
+    kind: kind as QAst["kind"],
+    head: kind as QAst["head"],
+    attrs,
+    children: Object.freeze([...children]),
+    meta: Object.freeze({
+      span,
+      origin: { _tag: "compiler" as const, reason: "ast_op" },
+    }),
+  }) as QAst;
+}
+
+function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
+  const resolvedArgs = args.map((arg) => resolveAstOpArg(arg, env));
+  switch (op) {
+    case "kind": {
+      const ast = asAstNode(resolvedArgs[0]);
+      return ast?.kind ?? vNull();
+    }
+    case "children": {
+      const ast = asAstNode(resolvedArgs[0]);
+      return vList(ast ? [...ast.children] : []);
+    }
+    case "attr": {
+      const ast = asAstNode(resolvedArgs[0]);
+      const attrName =
+        typeof resolvedArgs[1] === "string" ? resolvedArgs[1] : undefined;
+      if (!ast || attrName === undefined) return vNull();
+      return (
+        (ast.attrs.get(attrName as Symbol) as Value | undefined) ?? vNull()
+      );
+    }
+    case "construct": {
+      const kind =
+        typeof resolvedArgs[0] === "string" ? resolvedArgs[0] : "group";
+      const attrs =
+        resolvedArgs.length >= 3
+          ? coerceConstructAttrs(resolvedArgs[1])
+          : _makeAttrs([]);
+      const children =
+        resolvedArgs.length >= 3
+          ? coerceAstChildren(resolvedArgs[2])
+          : coerceAstChildren(resolvedArgs[1]);
+      return vAst(makeAstPrimitiveNode(kind, attrs, children));
+    }
+    case "escape": {
+      const escaped = escapeToAst(
+        (resolvedArgs[0] as Value | undefined) ?? vNull(),
+        {
+          span: {
+            start: { line: 0, col: 0 },
+            end: { line: 0, col: 0 },
+            offsets: { start: 0, end: 0 },
+          },
+        },
+        _nextExpId(),
+      );
+      return escaped.length > 0 ? vAst(escaped[0]!) : vNull();
+    }
+    case "is_ast":
+      return asAstNode(resolvedArgs[0]) !== undefined;
+    default:
+      return vNull();
+  }
+}
+
+function makePipelineCtx(env: Env, phase: "compile" | "macro"): EvalCtx {
+  const extraHandlers = Object.freeze({
+    lookupCallable: (name: string, currentEnv: Env) =>
+      resolveCallableReference(currentEnv, name),
+    resolveModule: (name: string, currentEnv: Env) =>
+      resolveModuleName(currentEnv, name),
+    astOp: (op: string, args: unknown[], currentEnv: Env) =>
+      handlePipelineAstOp(op, args, currentEnv),
+  });
+  const seedHandlers = Object.freeze({
+    evalCode: evalPipelineCode,
+    ...extraHandlers,
+  });
+  const seedCtx =
+    phase === "macro"
+      ? makeMacroCtx(env, seedHandlers)
+      : makeCompileCtx(env, seedHandlers);
+  const handlers = makeCallableAwareHandlers(
+    seedCtx,
+    evalPipelineCode,
+    extraHandlers,
+  );
+  return {
+    ...seedCtx,
+    handlers,
+  };
+}
+
+async function ensureBuiltinModuleLoaded(
+  env: Env,
+  moduleName: string,
+): Promise<Env> {
+  if (
+    moduleName !== "stdlib" ||
+    getModuleEntry(env, moduleName) !== undefined
+  ) {
+    return env;
+  }
+  const stdlibCst = parseXml(STDLIB_SOURCE);
+  const stdlibQast = lowerFile(stdlibCst, "/stdlib/stdlib.xml");
+  const ctx = makePipelineCtx(env, "compile");
+  const { ctx: finalCtx } = await evaluate(stdlibQast, ctx);
+  return finalCtx.env;
+}
+
 /**
  * Create the evaluation context used during the expand phase.
  * Uses compile capabilities (quote/unquote allowed) with no-op code evaluation
@@ -479,11 +878,7 @@ function expandChoiceMacroArg(choiceNode: QAst): QAst {
  * Task 108: Also uses compileEnv so macro lookups are available during expansion.
  */
 function makeExpandCtx(compileEnv: Env): EvalCtx {
-  return makeCompileCtx(compileEnv, {
-    evalCode: () => vNull(),
-    lookupCallable: () => undefined,
-    resolveModule: () => undefined,
-  });
+  return makePipelineCtx(compileEnv, "compile");
 }
 
 /**
@@ -520,123 +915,126 @@ async function expandNode(
   // ── call: invoke macro if script is registered as a macro ─────────────────
   if (node.kind === QAST_KIND.CALL) {
     const scriptName = node.attrs.get("script") as string | undefined;
-    if (scriptName !== undefined && isCallableBound(ctx.env, scriptName)) {
-      const entry = getCallable(ctx.env, scriptName);
-      if (entry?.variant === "macro") {
-        // Task 108: macro invocation during expand phase.
-        // Per goal.txt §20: macro = compile-phase AST transformer.
-        // Task 111: macro receives AST inputs (call children) and Value inputs.
-        const macroNode = entry.node;
+    const entry =
+      scriptName !== undefined
+        ? (ctx.handlers.lookupCallable(scriptName, ctx.env) as
+            | { variant?: string; node: QAst }
+            | undefined)
+        : undefined;
+    if (entry?.variant === "macro") {
+      // Task 108: macro invocation during expand phase.
+      // Per goal.txt §20: macro = compile-phase AST transformer.
+      // Task 111: macro receives AST inputs (call children) and Value inputs.
+      const macroNode = entry.node;
 
-        // ── Task 111: Extract and bind macro arguments ─────────────────────────
-        // Per goal.txt §8.4: macro receives AST / Value inputs.
-        // Call children are passed as AST inputs: each child is wrapped as a VAst
-        // and bound to __arg_N__ in the macro context.  The macro body uses
-        // <unquote code="__arg_N__"> to splice the Nth argument into the output.
-        const callChildren = node.children;
-        let macroCtx = makeMacroCtx(ctx.env, ctx.handlers);
+      // ── Task 111: Extract and bind macro arguments ─────────────────────────
+      // Per goal.txt §8.4: macro receives AST / Value inputs.
+      // Call children are passed as AST inputs: each child is wrapped as a VAst
+      // and bound to __arg_N__ in the macro context.  The macro body uses
+      // <unquote code="__arg_N__"> to splice the Nth argument into the output.
+      const callChildren = node.children;
+      let macroCtx = makeMacroCtx(ctx.env, ctx.handlers);
 
-        // Task 111: Propagate outer __arg_N__ bindings so that nested macro
-        // calls can access the original caller's arguments.  Without this, a
-        // macro invoked inside another macro's body would lose access to the
-        // caller's __arg_N__ bindings.
-        macroCtx = propagateOuterArgs(ctx, macroCtx);
+      // Task 111: Propagate outer __arg_N__ bindings so that nested macro
+      // calls can access the original caller's arguments.  Without this, a
+      // macro invoked inside another macro's body would lose access to the
+      // caller's __arg_N__ bindings.
+      macroCtx = propagateOuterArgs(ctx, macroCtx);
 
-        for (let i = 0; i < callChildren.length; i++) {
-          const argNode = callChildren[i]!;
-          const argName = `__arg_${i}__` as string;
-          macroCtx = {
-            ...macroCtx,
-            env: setTemp(macroCtx.env, argName, vAst(argNode)),
-          };
-        }
-
-        // Task 118: Set up call site attribution for macro body evaluation.
-        // __CALLER_SITE__ = outermost call site (never overwritten in nested expansions).
-        //   Set only when not already established by an outer macro invocation.
-        // __CALL_SITE__   = immediate call site (always updated for each macro call).
-        // This dual-binding approach ensures that TEXT nodes from nested macro expansions
-        // (e.g., macro A → call macro B → TEXT) are attributed to A's call site, not B's.
-        const callerSiteExists =
-          macroCtx.env.compileTemps.get("__CALLER_SITE__") !== undefined;
-        if (!callerSiteExists) {
-          macroCtx = {
-            ...macroCtx,
-            env: setTemp(macroCtx.env, "__CALLER_SITE__", vAst(node)),
-          };
-        }
+      for (let i = 0; i < callChildren.length; i++) {
+        const argNode = callChildren[i]!;
+        const argName = `__arg_${i}__` as string;
         macroCtx = {
           ...macroCtx,
-          env: setTemp(macroCtx.env, "__CALL_SITE__", vAst(node)),
+          env: setTemp(macroCtx.env, argName, vAst(argNode)),
         };
-
-        // Task 119: Set env.caller to the module at the macro call site.
-        // Per goal.txt §17.6: __CALLER__ is the compile-time caller context,
-        // visible inside macro execution, read-only.  This enables macros to read
-        // the caller's alias/import/require state.  env.caller is immutable, so
-        // the macro cannot mutate the caller's context.
-        macroCtx = {
-          ...macroCtx,
-          env: setCallerContext(macroCtx.env, ctx.env.currentModule),
-        };
-
-        // Determine macro body: unwrap COMPILE_BLOCK if present.
-        const bodyChildren =
-          macroNode.children.length > 0 &&
-          macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-            ? (macroNode.children[0] as QAst).children
-            : macroNode.children;
-        // Use current ctx.env (macros are registered in compileEnv during
-        // the compile evaluation phase that ran before expand).
-        // Evaluate all body children in sequence, threading the context.
-        // Each evaluate() call returns an updated ctx for the next child.
-        // We evaluate each child individually to capture all AST values
-        // (not just the last one from a sequence function).
-        // Task 113: Validate macro body before invocation.
-        // During macro registration (compile phase), non-quote children are evaluated.
-        // During macro invocation (expand phase), evalCode is a no-op → non-quote
-        // children return null.  This means a macro body with non-quote/non-unquote
-        // children silently produces empty output, which is almost certainly a bug.
-        // We detect this at invocation time by checking bodyChildren.
-        const nonQuoteChildren = bodyChildren.filter(
-          (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
-        );
-        if (nonQuoteChildren.length > 0) {
-          const macroName =
-            (macroNode.attrs.get("name") as string | undefined) ?? scriptName;
-          throw new Error(
-            `Macro "${macroName}" has non-<quote> body children (${nonQuoteChildren.length}). ` +
-              `Macro bodies must produce AST via <quote>. ` +
-              `Did you forget to wrap output in <quote>, or use <code> instead of <quote><code>…</quote>?`,
-          );
-        }
-
-        let currentCtx = macroCtx;
-        const allNodes: QAst[] = [];
-        for (const child of bodyChildren) {
-          const { value: childVal, ctx: childCtx } = await evaluate(
-            child,
-            currentCtx,
-          );
-          currentCtx = childCtx;
-          // VAst values (from quote) contribute their children to the output.
-          if (
-            typeof childVal === "object" &&
-            childVal !== null &&
-            "id" in childVal &&
-            "kind" in childVal
-          ) {
-            const childAst = childVal as unknown as QAst;
-            const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
-              childAst.children,
-              childCtx,
-            );
-            allNodes.push(...childNodes);
-            currentCtx = childCtx2;
-          }
-        }
-        return { nodes: Object.freeze(allNodes), ctx: currentCtx };
       }
+
+      // Task 118: Set up call site attribution for macro body evaluation.
+      // __CALLER_SITE__ = outermost call site (never overwritten in nested expansions).
+      //   Set only when not already established by an outer macro invocation.
+      // __CALL_SITE__   = immediate call site (always updated for each macro call).
+      // This dual-binding approach ensures that TEXT nodes from nested macro expansions
+      // (e.g., macro A → call macro B → TEXT) are attributed to A's call site, not B's.
+      const callerSiteExists =
+        macroCtx.env.compileTemps.get("__CALLER_SITE__") !== undefined;
+      if (!callerSiteExists) {
+        macroCtx = {
+          ...macroCtx,
+          env: setTemp(macroCtx.env, "__CALLER_SITE__", vAst(node)),
+        };
+      }
+      macroCtx = {
+        ...macroCtx,
+        env: setTemp(macroCtx.env, "__CALL_SITE__", vAst(node)),
+      };
+
+      // Task 119: Set env.caller to the module at the macro call site.
+      // Per goal.txt §17.6: __CALLER__ is the compile-time caller context,
+      // visible inside macro execution, read-only.  This enables macros to read
+      // the caller's alias/import/require state.  env.caller is immutable, so
+      // the macro cannot mutate the caller's context.
+      macroCtx = {
+        ...macroCtx,
+        env: setCallerContext(macroCtx.env, ctx.env.currentModule),
+      };
+
+      // Determine macro body: unwrap COMPILE_BLOCK if present.
+      const bodyChildren =
+        macroNode.children.length > 0 &&
+        macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+          ? (macroNode.children[0] as QAst).children
+          : macroNode.children;
+      // Use current ctx.env (macros are registered in compileEnv during
+      // the compile evaluation phase that ran before expand).
+      // Evaluate all body children in sequence, threading the context.
+      // Each evaluate() call returns an updated ctx for the next child.
+      // We evaluate each child individually to capture all AST values
+      // (not just the last one from a sequence function).
+      // Task 113: Validate macro body before invocation.
+      // During macro registration (compile phase), non-quote children are evaluated.
+      // During macro invocation (expand phase), evalCode is a no-op → non-quote
+      // children return null.  This means a macro body with non-quote/non-unquote
+      // children silently produces empty output, which is almost certainly a bug.
+      // We detect this at invocation time by checking bodyChildren.
+      const nonQuoteChildren = bodyChildren.filter(
+        (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
+      );
+      if (nonQuoteChildren.length > 0) {
+        const macroName =
+          (macroNode.attrs.get("name") as string | undefined) ?? scriptName;
+        throw new Error(
+          `Macro "${macroName}" has non-<quote> body children (${nonQuoteChildren.length}). ` +
+            `Macro bodies must produce AST via <quote>. ` +
+            `Did you forget to wrap output in <quote>, or use <code> instead of <quote><code>…</quote>?`,
+        );
+      }
+
+      let currentCtx = macroCtx;
+      const allNodes: QAst[] = [];
+      for (const child of bodyChildren) {
+        const { value: childVal, ctx: childCtx } = await evaluate(
+          child,
+          currentCtx,
+        );
+        currentCtx = childCtx;
+        // VAst values (from quote) contribute their children to the output.
+        if (
+          typeof childVal === "object" &&
+          childVal !== null &&
+          "id" in childVal &&
+          "kind" in childVal
+        ) {
+          const childAst = childVal as unknown as QAst;
+          const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
+            childAst.children,
+            childCtx,
+          );
+          allNodes.push(...childNodes);
+          currentCtx = childCtx2;
+        }
+      }
+      return { nodes: Object.freeze(allNodes), ctx: currentCtx };
     }
     // Not a macro call (not bound, or bound but not a macro): return the
     // call node unchanged.  Script calls are runtime-only; function/script
@@ -717,7 +1115,9 @@ async function expandNode(
     if (fn && from) {
       // Try to resolve through the expand context's handlers (noop in expand).
       const resolved = ctx.handlers.resolveModule?.(from, ctx.env) ?? from;
-      const entry = ctx.handlers.lookupCallable?.(fn, ctx.env);
+      const entry =
+        ctx.handlers.lookupCallable?.(`${resolved}.${fn}`, ctx.env) ??
+        ctx.handlers.lookupCallable?.(fn, ctx.env);
       if (entry) {
         const newEnv = registerImportedFunction(
           ctx.env,
@@ -738,10 +1138,8 @@ async function expandNode(
   if (isRequire(node)) {
     const moduleName = node.attrs.get("module") as string | undefined;
     if (moduleName) {
-      let newEnv = requireModule(ctx.env, moduleName);
-      if (moduleName === "stdlib") {
-        newEnv = registerStdlibMacros(newEnv);
-      }
+      const loadedEnv = await ensureBuiltinModuleLoaded(ctx.env, moduleName);
+      const newEnv = requireModule(loadedEnv, moduleName);
       return { nodes: [], ctx: { ...ctx, env: newEnv } };
     }
     return { nodes: [], ctx };
@@ -759,10 +1157,15 @@ async function expandNode(
     }
 
     // Step 1: require M — register module M in the env.
-    const afterRequire = requireModule(ctx.env, moduleName);
+    const loadedEnv = await ensureBuiltinModuleLoaded(ctx.env, moduleName);
+    const afterRequire = requireModule(loadedEnv, moduleName);
 
-    // Step 2: look up __using__ in the env (searches all frames).
-    const macroEntry = getCallable(afterRequire, "__using__");
+    // Step 2: look up M.__using__ in the provider module's namespace.
+    const macroEntry = getCallableInModule(
+      afterRequire,
+      moduleName,
+      "__using__",
+    );
     if (!macroEntry || macroEntry.variant !== "macro") {
       // Per goal.txt §17.4 and Task 121: use M, opts requires M.__using__ to
       // be a macro. Throw with the USE node's span so diagnostics point there.
@@ -1322,52 +1725,9 @@ function emptyArtifacts(
  */
 async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
   const env = emptyEnv();
-  const handlers = Object.freeze({
-    evalCode: () => vNull(),
-    lookupCallable: () => undefined,
-    resolveModule: () => undefined,
-  });
-  const ctx = makeCompileCtx(env, handlers);
+  const ctx = makePipelineCtx(env, "compile");
   const { ctx: finalCtx } = await evaluate(parsedAst, ctx);
   return finalCtx.env;
-}
-
-/**
- * Register kernel stdlib macros into the current expansion environment.
- *
- * Parses the stdlib source, extracts macro definitions (without evaluating the
- * stdlib module itself as a top-level file item), and registers each macro
- * in the env so it is found through normal getCallable() lookup after
- * `<require module="stdlib"/>` has been expanded.
- *
- * Task 136.
- */
-/**
- * Recursively collect all macro nodes from a QAST subtree.
- */
-function collectMacros(node: QAst): QAst[] {
-  const result: QAst[] = [];
-  if (isMacro(node)) {
-    result.push(node);
-  }
-  for (const child of node.children) {
-    result.push(...collectMacros(child));
-  }
-  return result;
-}
-
-function registerStdlibMacros(env: Env): Env {
-  const stdlibCst = parseXml(STDLIB_SOURCE);
-  const stdlibQast = lowerFile(stdlibCst);
-  const macros = collectMacros(stdlibQast);
-  let newEnv = env;
-  for (const macro of macros) {
-    const name = macro.attrs.get("name" as Symbol) as string | undefined;
-    if (name) {
-      newEnv = registerMacro(newEnv, name, macro);
-    }
-  }
-  return newEnv;
 }
 
 /** Convert a caught error into a PipelineDiagnostic.

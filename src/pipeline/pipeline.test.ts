@@ -756,6 +756,7 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     const moduleFrame = env.frames[1]!;
     expect(moduleFrame.frameType).toBe("module");
     expect(moduleFrame.attrs.has("val")).toBe(true);
+    expect(moduleFrame.attrs.get("val")).toBe(42);
     // In COMPILE phase, temps go into compileTemps (isolated from runtime;
     // part of Task 58 — compile temps stay out of runtime state).
     expect(env.compileTemps.has("local_tmp")).toBe(true);
@@ -3314,6 +3315,32 @@ describe("Task 111: macro receives and returns AST inputs/outputs via compile VM
     expect(texts).toContain("static output");
   });
 
+  it("macro unquote can reach __ast_op__ through the real compile pipeline", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="emit_via_ast_op">
+          <compile_block>
+            <quote>
+              <unquote code='__ast_op__("construct", "text")'/>
+            </quote>
+          </compile_block>
+        </macro>
+        <script name="main"><call script="emit_via_ast_op"/></script>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "emit_via_ast_op")).toBe(0);
+    const texts: QAst[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "text") texts.push(n);
+    });
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
   // ── Nested macro calls with arguments ──────────────────────────────────
 
   it("nested macro calls pass arguments through correctly", async () => {
@@ -4626,6 +4653,55 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
     walk(result.expandedAst as QAst);
     // __using__ output should contain the opts value "hello".
     expect(codes.some((c) => c.includes("hello"))).toBe(true);
+  });
+
+  it("use resolves the provider module's own __using__ macro instead of the nearest lexical one", async () => {
+    const result = await compileSource(
+      `<module name="A">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text tag="picked">A</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="B">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text tag="picked">B</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="App">
+        <use module="A"/>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const compileBlock = expanded.children[0] as QAst;
+    const appModule = (compileBlock.children as QAst[]).find(
+      (n) =>
+        n.kind === "module" &&
+        n.attrs.get("name" as unknown as symbol) === "App",
+    )!;
+
+    const pickedTexts: string[] = [];
+    const walk = (n: QAst) => {
+      if (
+        n.kind === "text" &&
+        n.attrs.get("tag" as unknown as symbol) === "picked"
+      ) {
+        const text = n.attrs.get("text" as unknown as symbol);
+        if (typeof text === "string") pickedTexts.push(text);
+      }
+      for (const child of n.children as QAst[]) walk(child);
+    };
+    walk(appModule);
+
+    expect(pickedTexts).toContain("A");
+    expect(pickedTexts).not.toContain("B");
   });
 
   it("use M, opts with null opts invokes __using__ with null", async () => {
@@ -7234,6 +7310,37 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     expect(findAll(expanded, "for_each")).toHaveLength(1);
   });
 
+  it("module-qualified macro calls resolve through the provider module frame", async () => {
+    const result = await compileSource(
+      `<module name="Macros">
+        <macro name="emit">
+          <quote><text tag="qualified_macro">from module</text></quote>
+        </macro>
+      </module>
+      <module name="App">
+        <require module="Macros"/>
+        <script name="main">
+          <call script="Macros.emit"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const compileBlock = expanded.children[0] as QAst;
+    const appModule = (compileBlock.children as QAst[]).find(
+      (n) => n.kind === "module" && n.attrs.get("name" as const) === "App",
+    )!;
+    const qualifiedTexts = findAll(appModule, "text").filter(
+      (n) => n.attrs.get("tag" as const) === "qualified_macro",
+    );
+    expect(qualifiedTexts).toHaveLength(1);
+    expect(qualifiedTexts[0]!.attrs.get("text" as const)).toBe("from module");
+  });
+
   // ═══════════════════════════════════════════════════════════════════════════════
   // Task 136/137: stdlib loading and regression guardrails
   // resolution and consumed by a high-level surface form.
@@ -7369,11 +7476,13 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     expect(callsToStdlib).toHaveLength(1);
   });
 
-  it("Task 137: a user-defined stdlib.choice macro can intercept surface choice", async () => {
+  it("Task 137: a user-defined stdlib module macro can intercept surface choice", async () => {
     const src = `<module name="M">
-      <macro name="stdlib.choice">
-        <quote><text tag="choice_override">shadowed</text></quote>
-      </macro>
+      <module name="stdlib">
+        <macro name="choice">
+          <quote><text tag="choice_override">shadowed</text></quote>
+        </macro>
+      </module>
       <script name="main">
         <choice prompt="Choose:">
           <option text="Stay"><goto script="@M.stay"/></option>

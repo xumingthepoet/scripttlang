@@ -1,5 +1,5 @@
 <module name="stdlib">
-  <macro name="stdlib.choice">
+  <macro name="choice">
     <quote>
       <unquote code="__expand_choice__(__arg_0__)"/>
     </quote>
