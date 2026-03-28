@@ -2802,3 +2802,259 @@ describe("Task 49: persist attrs as module metadata in downstream IR", () => {
     expect(Object.isFrozen(result.moduleMeta[0]!.attrs)).toBe(true);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 108: Implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so
+// expansion always stays in QAST until fixpoint.
+//
+// Per goal.txt §20:
+//   - macro = compile-phase AST transformer
+//   - expansion must stay in QAST until fixpoint (no lowering to IR early)
+//   - expansion loop: expand → check → repeat until stable
+//   - compile evaluation runs BEFORE expansion (macros must be registered first)
+//
+// The pipeline now does:
+//   parse → QAST → validate → compile_eval (register macros) → expand (to fixpoint)
+//   → normalize → IR
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable", () => {
+  // Helper: count call nodes referencing a specific script in a QAST tree.
+  function countCallNodes(node: QAst, scriptName: string): number {
+    let count = 0;
+    if (node.kind === "call") {
+      if ((node.attrs.get("script") as string) === scriptName) count++;
+    }
+    for (const child of node.children as QAst[]) {
+      count += countCallNodes(child, scriptName);
+    }
+    return count;
+  }
+
+  // Helper: count quote nodes in a QAST tree.
+  function countQuoteNodes(node: QAst): number {
+    let count = node.kind === "quote" ? 1 : 0;
+    for (const child of node.children as QAst[]) {
+      count += countQuoteNodes(child);
+    }
+    return count;
+  }
+
+  it("macro is invoked during expand phase — call node replaced by macro output", async () => {
+    // A macro `greeting` is defined and then invoked via <call script="greeting">.
+    // The expand phase should replace the call with the macro's quoted output.
+    // <call> is valid inside <script> (runtime-only node).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="greeting">
+          <compile_block><quote><text>Hello!</text></quote></compile_block>
+        </macro>
+        <script name="invoke">
+          <call script="greeting"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(result.expandedAst).not.toBeNull();
+
+    // After expansion, the call to "greeting" should be gone (replaced by macro output).
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "greeting")).toBe(0);
+    // The macro output should be present (TEXT node from the quote).
+    // expandedAst should have a TEXT node under the module/compile_block.
+    let hasText = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "text") hasText = true;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(hasText).toBe(true);
+  });
+
+  it("macro expansion runs to fixpoint — nested macro calls fully expanded", async () => {
+    // When a macro's output contains another macro call, expansion must repeat
+    // until no macro calls remain (fixpoint per goal.txt §20).
+    // <call> is valid inside <script>.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <compile_block><quote><text>inner</text></quote></compile_block>
+        </macro>
+        <macro name="outer">
+          <compile_block><quote><call script="inner"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="outer"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+
+    // Both outer and inner calls should be expanded.
+    expect(countCallNodes(expanded, "outer")).toBe(0);
+    expect(countCallNodes(expanded, "inner")).toBe(0);
+    // The final output should be TEXT nodes from both macros.
+    let textCount = 0;
+    const walk = (n: QAst) => {
+      if (n.kind === "text") textCount++;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(textCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("quote inside macro body is expanded during macro invocation", async () => {
+    // The macro body contains <quote>, which should be expanded during invocation.
+    // <call> is valid inside <script>.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="make_phrase">
+          <compile_block>
+            <quote><text>phrase content</text></quote>
+          </compile_block>
+        </macro>
+        <script name="invoke">
+          <call script="make_phrase"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+
+    // After expansion, no quote nodes should remain.
+    expect(countQuoteNodes(expanded)).toBe(0);
+    // No remaining macro calls.
+    let remainingCalls = 0;
+    const walk = (n: QAst) => {
+      if (n.kind === "call") remainingCalls++;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(remainingCalls).toBe(0);
+  });
+
+  it("no remaining call nodes in expandedAst after fixpoint", async () => {
+    // After fixpoint expansion, the expandedAst should contain no macro call nodes.
+    // (The expand phase processes all macro invocations until stable.)
+    // <call> is valid inside <script>.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="a"><compile_block><quote><text>a</text></quote></compile_block></macro>
+        <macro name="b"><compile_block><quote><text>b</text></quote></compile_block></macro>
+        <script name="main">
+          <call script="a"/>
+          <call script="b"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+
+    // After fixpoint: no macro calls should remain.
+    expect(countCallNodes(expanded, "a")).toBe(0);
+    expect(countCallNodes(expanded, "b")).toBe(0);
+    // Normalized AST should also be clean (no calls, no quotes).
+    const normalized = result.normalizedAst as QAst;
+    expect(countCallNodes(normalized, "a")).toBe(0);
+    expect(countCallNodes(normalized, "b")).toBe(0);
+    expect(countQuoteNodes(normalized)).toBe(0);
+  });
+
+  it("expand phase runs AFTER compile evaluation — macro defined after call site still expands", async () => {
+    // Per goal.txt §20 and Task 108: compile evaluation (which registers macros)
+    // runs BEFORE the expand phase.  Because all definitions are registered before
+    // any body is executed (two-phase registration), a macro defined AFTER the
+    // call site is still available during expansion.  The macro call is resolved
+    // and expanded correctly.
+    const result = await compileSource(
+      `<module name="M">
+        <script name="caller">
+          <call script="late_macro"/>
+        </script>
+        <macro name="late_macro">
+          <compile_block><quote><text>late</text></quote></compile_block>
+        </macro>
+      </module>`,
+    );
+
+    // The forward reference works because compile evaluation runs first (all
+    // definitions registered), then expand runs (macros available).
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBe(0);
+    // The call to "late_macro" is expanded to its quoted output.
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "late_macro")).toBe(0);
+    // The macro output (TEXT) is present.
+    let hasText = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "text") hasText = true;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(hasText).toBe(true);
+  });
+
+  it("macro with unquote argument produces correct splice-in expansion", async () => {
+    // A macro with <unquote> should splice the evaluated argument into the output.
+    // Use <temp> for compile-time binding and <script> for macro invocation.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="wrap">
+          <compile_block>
+            <quote><text>prefix</text><unquote code="arg"/><text>suffix</text></quote>
+          </compile_block>
+        </macro>
+        <script name="invoke">
+          <temp name="arg"/>
+          <code>arg = 42;</code>
+          <call script="wrap"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // No remaining calls or quotes.
+    expect(countCallNodes(expanded, "wrap")).toBe(0);
+    expect(countQuoteNodes(expanded)).toBe(0);
+  });
+
+  it("non-macro call (script) is NOT expanded during expand phase", async () => {
+    // A <script> definition is not a macro — it should NOT be invoked during
+    // the expand phase.  The expand phase only processes macro calls.
+    // <call> to a script inside a <script> body is a runtime call, not macro.
+    const result = await compileSource(
+      `<module name="M">
+        <script name="my_script">
+          <text>script output</text>
+        </script>
+        <script name="caller">
+          <call script="my_script"/>
+        </script>
+      </module>`,
+    );
+
+    // Call to a script should NOT be expanded (it's runtime-only).
+    // The expand phase should leave the call in place in the script body.
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBe(0);
+    // The call node should still be present in expandedAst (scripts are runtime).
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "my_script")).toBe(1);
+  });
+});

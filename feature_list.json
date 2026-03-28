@@ -1290,7 +1290,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so expansion always stays in QAST until fixpoint."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

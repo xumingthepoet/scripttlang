@@ -7,10 +7,14 @@
  *   → parse CST
  *   → lower to QAST           ← parsed AST artifact
  *   → validate
- *   → compile evaluation        ← executes file top-level as compile block
- *   → macro expansion           ← expanded AST artifact (stubbed at this stage)
+ *   → compile evaluation        ← registers macros/functions/scripts (before expand)
+ *   → macro expansion           ← expanded AST artifact (quote/unquote + macro fixpoint)
  *   → normalize                ← normalized AST artifact
  *   → lower to IR              ← Core IR artifact
+ *
+ * Task 108: The expand phase now runs to fixpoint, invoking macro calls and
+ * expanding quote/unquote until no more expandable forms remain, all while
+ * staying in QAST form per goal.txt §20.
  *
  * This module exposes a single `compileSource()` function that runs the full
  * pipeline and returns all five artifacts.  Each artifact is stable and
@@ -36,10 +40,16 @@ import { normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import type { ModuleMeta } from "../ir/types.js";
 import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
-import { emptyEnv, type Env } from "../env/index.js";
+import {
+  emptyEnv,
+  getCallable,
+  isCallableBound,
+  type Env,
+} from "../env/index.js";
 import {
   evaluate,
   makeCompileCtx,
+  makeMacroCtx,
   lowerQuote,
   EvalCodeError,
 } from "../eval/index.js";
@@ -47,51 +57,76 @@ import type { EvalCtx } from "../eval/types.js";
 import { vNull } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Macro expansion — quote/unquote evaluation
+// Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Expand quote/unquote nodes in a QAST.
+ * Expand quote/unquote nodes and macro calls in a QAST to fixpoint.
  *
- * Per goal.txt §20.4 and Task 26:
- *   - `<quote>` captures its body as AST nodes (quote children become quoted content)
- *   - `<unquote>` inside a quote evaluates its code expression and splices the
- *     result into the quoted AST child list in source order
+ * Per goal.txt §20:
+ *   - `<quote>` captures its body as AST nodes; `<unquote>` splices results
+ *   - macro = compile-phase AST transformer; expansion must stay in QAST until fixpoint
+ *   - expansion loop: parse → QAST → expand → ... → normalize → IR
  *
- * This produces the `expandedAst` artifact: a QAST where `quote` nodes have been
- * replaced by their children (with `unquote` results spliced in at the correct
- * positions in source order).
+ * This produces the `expandedAst` artifact: a QAST with no remaining macro calls
+ * or quote nodes.  The expansion is repeated until a stable fixpoint is reached.
  *
- * The expand phase uses a compile-capable context with no-op code evaluation
- * (unquote results are escaped as null/code nodes in the no-op case).
+ * Task 108: Implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so
+ * expansion always stays in QAST until fixpoint.
  */
-async function expandAst(root: QAst): Promise<QAst> {
-  const ctx = makeExpandCtx();
-  // expandNode returns QAst[] to support quote splice-in.
-  // For the root (a FILE), we expect exactly one child (the compile block).
-  const result = await expandNode(root, ctx);
-  // The root is always a FILE, so result should be a single-element array.
-  if (result.length === 1) {
-    return result[0]!;
+async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
+  let current = root;
+  let ctx = makeExpandCtx(compileEnv);
+  let changed = true;
+  let iterations = 0;
+  const MAX_ITERATIONS = 100; // Guard against runaway expansion
+
+  // Fixpoint loop: repeat until no more macro calls or quotes remain.
+  while (changed && iterations < MAX_ITERATIONS) {
+    iterations++;
+    const prev = current;
+    const result = await expandNode(current, ctx);
+    // expandNode returns {nodes, ctx}; the root FILE is always a single element.
+    const expanded = result.nodes.length === 1 ? result.nodes[0]! : current;
+    // Thread the context forward (macro invocations may accumulate env state).
+    ctx = result.ctx;
+    // Check for fixpoint: did the AST change?
+    changed = !astEqual(expanded, prev);
+    current = expanded;
   }
-  // Fallback: wrap in a synthetic file node (should not happen in practice).
-  return Object.freeze({
-    id: root.id,
-    kind: QAST_KIND.FILE,
-    head: QAST_KIND.FILE,
-    attrs: Object.freeze(new Map()),
-    children: Object.freeze(result) as readonly QAst[],
-    meta: root.meta,
-  }) as unknown as QAst;
+
+  return current;
+}
+
+/**
+ * Check structural equality of two QAST nodes for fixpoint detection.
+ * Two nodes are equal if they have the same kind, attrs, and children.
+ */
+function astEqual(a: QAst, b: QAst): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind) return false;
+  if (a.children.length !== b.children.length) return false;
+  // Shallow attr equality (same Map entries).
+  if (a.attrs.size !== b.attrs.size) return false;
+  for (const [k, av] of a.attrs) {
+    if (b.attrs.get(k) !== av) return false;
+  }
+  // Recurse on children.
+  for (let i = 0; i < a.children.length; i++) {
+    if (!astEqual(a.children[i]!, b.children[i]!)) return false;
+  }
+  return true;
 }
 
 /**
  * Create the evaluation context used during the expand phase.
- * Uses compile capabilities (quote/unquote allowed) with no-op handlers
- * (evalCode returns null, so unquote results are null/code nodes).
+ * Uses compile capabilities (quote/unquote allowed) with no-op code evaluation
+ * (unquote results are escaped as null/code nodes in the no-op case).
+ *
+ * Task 108: Also uses compileEnv so macro lookups are available during expansion.
  */
-function makeExpandCtx(): EvalCtx {
-  return makeCompileCtx(emptyEnv(), {
+function makeExpandCtx(compileEnv: Env): EvalCtx {
+  return makeCompileCtx(compileEnv, {
     evalCode: () => vNull(),
     lookupCallable: () => undefined,
     resolveModule: () => undefined,
@@ -99,64 +134,154 @@ function makeExpandCtx(): EvalCtx {
 }
 
 /**
- * Recursively expand a QAST node:
- *   - `quote` node → call lowerQuote, return its children as an array
- *     (unquote results are spliced in at correct source positions)
- *   - Other nodes  → recursively expand children, return single-element array
+ * Recursively expand a QAST node in the expand phase.
  *
- * Returns an array to support the splice-in effect: when a quote expands
- * to N children, those N children replace the single quote node in the
- * parent's child list.
+ * Handles:
+ *   - `quote`  → lowerQuote (unquote evaluation + splice-in)
+ *   - `call`    → invoke macro if the script is registered as a macro
+ *   - FILE       → expand compile block
+ *   - Other nodes → recursively expand children
+ *
+ * Returns { nodes, ctx } where nodes is a QAst[] (supports splice-in) and ctx
+ * carries any accumulated environment state (for macro binding accumulation).
  */
-async function expandNode(node: QAst, ctx: EvalCtx): Promise<QAst[]> {
+async function expandNode(
+  node: QAst,
+  ctx: EvalCtx,
+): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
+  // ── quote: evaluate unquote expressions, splice results ────────────────────
   if (node.kind === QAST_KIND.QUOTE) {
-    // Evaluate the quote: lowerQuote processes children and splices unquote results.
-    // lowerQuote returns a GROUP node whose children are the quoted content.
-    // Task 41: pass node.meta so callSite is preserved for diagnostics.
+    // lowerQuote returns the GROUP node containing the quoted+unquoted children.
     const expanded = await lowerQuote(node.children, ctx, node.meta);
-    // Return the children as an array (quote → multiple nodes splice-in).
+    // Expand the quoted children (may contain more quotes/macros → fixpoint loop).
     return expandChildren(expanded.children, ctx);
   }
 
-  if (node.kind === QAST_KIND.FILE) {
-    // File: expand the compile block child; return as single-element array.
-    // The FILE's children is always [compile_block]. We must return a new FILE
-    // (with the same id/attrs/meta) containing the expanded compile block.
-    const [cb] = node.children as readonly [QAst];
-    const expandedCbArr = await expandNode(cb, ctx);
-    // expandedCbArr is always a single-element array [expandedCompileBlock].
-    // Spread it directly into children (not [...[expandedCb]]).
-    const expandedCb = expandedCbArr[0]!;
-    return [
-      Object.freeze({
-        ...node,
-        children: Object.freeze([expandedCb]),
-      }) as QAst,
-    ];
+  // ── call: invoke macro if script is registered as a macro ─────────────────
+  if (node.kind === QAST_KIND.CALL) {
+    const scriptName = node.attrs.get("script") as string | undefined;
+    if (scriptName !== undefined && isCallableBound(ctx.env, scriptName)) {
+      const entry = getCallable(ctx.env, scriptName);
+      if (entry?.variant === "macro") {
+        // Task 108: macro invocation during expand phase.
+        // Per goal.txt §20: macro = compile-phase AST transformer.
+        const macroNode = entry.node;
+        // Determine macro body: unwrap COMPILE_BLOCK if present.
+        const bodyChildren =
+          macroNode.children.length > 0 &&
+          macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+            ? (macroNode.children[0] as QAst).children
+            : macroNode.children;
+        // Use current ctx.env (macros are registered in compileEnv during
+        // the compile evaluation phase that ran before expand).
+        const macroCtx = makeMacroCtx(ctx.env, ctx.handlers);
+        // Evaluate all body children in sequence, threading the context.
+        // Each evaluate() call returns an updated ctx for the next child.
+        // We evaluate each child individually to capture all AST values
+        // (not just the last one from a sequence function).
+        let currentCtx = macroCtx;
+        const allNodes: QAst[] = [];
+        for (const child of bodyChildren) {
+          const { value: childVal, ctx: childCtx } = await evaluate(
+            child,
+            currentCtx,
+          );
+          currentCtx = childCtx;
+          // VAst values (from quote) contribute their children to the output.
+          // Scalar/non-Ast values are discarded (no AST representation).
+          if (
+            typeof childVal === "object" &&
+            childVal !== null &&
+            "id" in childVal &&
+            "kind" in childVal
+          ) {
+            const childAst = childVal as unknown as QAst;
+            const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
+              childAst.children,
+              childCtx,
+            );
+            allNodes.push(...childNodes);
+            currentCtx = childCtx2;
+          }
+        }
+        return { nodes: Object.freeze(allNodes), ctx: currentCtx };
+      }
+    }
+    // Not a macro call (not bound, or bound but not a macro): return the
+    // call node unchanged.  Script calls are runtime-only; function/script
+    // refs are inert data.  In both cases the call stays in the output.
+    return { nodes: [node], ctx };
   }
 
-  // All other node kinds: recursively expand children, return as single element.
-  const expandedChildren = await expandChildren(node.children, ctx);
-  return [
-    Object.freeze({
+  // ── SCRIPT: expand macro calls in script body (but not runtime nodes) ──────
+  // Per goal.txt §22.2: expansion runs to fixpoint before normalize/IR.
+  // Script bodies contain runtime nodes (TEXT, INPUT, etc.) which are not
+  // permitted in MACRO-phase evaluation.  We only expand macro CALL nodes;
+  // runtime nodes are left as-is for runtime execution.
+  if (node.kind === QAST_KIND.SCRIPT) {
+    const result: QAst[] = [];
+    let currentCtx = ctx;
+    for (const child of node.children) {
+      if (child.kind === QAST_KIND.CALL) {
+        // Expand macro calls inline (may replace the call with macro output).
+        const { nodes: expanded, ctx: childCtx } = await expandNode(
+          child,
+          currentCtx,
+        );
+        result.push(...expanded);
+        currentCtx = childCtx;
+      } else {
+        // Runtime nodes (TEXT, INPUT, etc.) and other non-call children
+        // are left as-is for runtime execution.
+        result.push(child);
+      }
+    }
+    const newScript = Object.freeze({
       ...node,
-      children: Object.freeze(expandedChildren),
-    }) as QAst,
-  ];
+      children: Object.freeze(result),
+    }) as QAst;
+    return { nodes: [newScript], ctx: currentCtx };
+  }
+
+  // ── FILE: expand compile block child ─────────────────────────────────────
+  if (node.kind === QAST_KIND.FILE) {
+    const [cb] = node.children as readonly [QAst];
+    const { nodes: expandedCbArr, ctx: cbCtx } = await expandNode(cb, ctx);
+    const expandedCb = expandedCbArr[0]!;
+    const newFile = Object.freeze({
+      ...node,
+      children: Object.freeze([expandedCb]),
+    }) as QAst;
+    return { nodes: [newFile], ctx: cbCtx };
+  }
+
+  // ── default: expand children ─────────────────────────────────────────────
+  const { nodes: expandedChildren, ctx: childCtx } = await expandChildren(
+    node.children,
+    ctx,
+  );
+  const newNode = Object.freeze({
+    ...node,
+    children: Object.freeze(expandedChildren),
+  }) as QAst;
+  return { nodes: [newNode], ctx: childCtx };
 }
 
-/** Expand children, flattening any quote-splice results (quote → N children). */
+/**
+ * Expand children, threading context and flattening splice-in results.
+ */
 async function expandChildren(
   children: readonly QAst[],
   ctx: EvalCtx,
-): Promise<QAst[]> {
+): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
   const result: QAst[] = [];
+  let currentCtx = ctx;
   for (const child of children) {
-    // expandNode returns QAst[] to support quote splice-in.
-    // Flatten the result directly into our parent's children list.
-    result.push(...(await expandNode(child, ctx)));
+    const { nodes, ctx: childCtx } = await expandNode(child, currentCtx);
+    result.push(...nodes);
+    currentCtx = childCtx;
   }
-  return result;
+  return { nodes: Object.freeze(result), ctx: currentCtx };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -288,15 +413,15 @@ export async function compileSource(
     });
   }
 
-  // ── Stage 4: Macro expansion (quote/unquote evaluation) ──────────────────
-  // Per goal.txt §20.4: <quote> captures its body as AST nodes.
-  // Inside a <quote>, <unquote> evaluates its code expression and splices the
-  // result into the quoted AST child list in source order.
-  // This implements the expand phase of the pipeline, replacing quote nodes
-  // with their expanded children (unquote results spliced in source order).
-  let expandedAst: QAst;
+  // ── Stage 4: Compile evaluation (execute file top-level as compile block) ─
+  // Per goal.txt §7.3 and §10.1: the file top-level is a compile block.
+  // Evaluating it registers module/function/macro/script definitions, aliases,
+  // imports, requires, and executes compile-time code (temp/attr/code) in
+  // sequential visibility order.
+  // Task 108: Must run BEFORE expandAst so macros are registered for expansion.
+  let compileEnv: Env;
   try {
-    expandedAst = await expandAst(parsedAst);
+    compileEnv = await runCompileEvaluation(parsedAst);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
@@ -311,21 +436,22 @@ export async function compileSource(
     };
   }
 
-  // ── Stage 5: Compile evaluation (execute file top-level as compile block) ─
-  // Per goal.txt §7.3 and §10.1: the file top-level is a compile block.
-  // Evaluating it registers module/function/macro/script definitions, aliases,
-  // imports, requires, and executes compile-time code (temp/attr/code) in
-  // sequential visibility order.
-  let compileEnv: Env;
+  // ── Stage 5: Macro expansion (quote/unquote + macro invocation to fixpoint) ─
+  // Per goal.txt §20:
+  //   - `<quote>` captures its body as AST nodes; `<unquote>` splices results
+  //   - macro = compile-phase AST transformer; expansion must stay in QAST until fixpoint
+  //   - Expansion loop: expand → check → repeat until stable
+  // Task 108: expandAst now accepts compileEnv and invokes macro calls to fixpoint.
+  let expandedAst: QAst;
   try {
-    compileEnv = await runCompileEvaluation(parsedAst);
+    expandedAst = await expandAst(parsedAst, compileEnv);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {
       sourceFile: sourcePath,
       parsedAst,
-      expandedAst,
-      compileEnv: null,
+      expandedAst: null,
+      compileEnv,
       normalizedAst: null,
       ir: [],
       moduleMeta: Object.freeze([]),
