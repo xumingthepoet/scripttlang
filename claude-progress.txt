@@ -5664,3 +5664,25 @@ What I accomplished:
 Next task: Task 161 (first remaining task in list)
 
 Completion status: 161/209 tasks passing
+
+Session 9 (continued 4): Complete Task 161 - drop compile attrs after compilation while preserving their compile-time effects
+Date: 2026-03-29
+
+What I accomplished:
+- Added collectCompileAttrNames(root): pre-pass over expanded AST that walks all attr
+  nodes and collects names of mode="compile" attrs into _compileAttrNames set
+- Updated collectInlineAttrsFromFrame: now checks _compileAttrNames and skips
+  compile attrs (they are NOT substituted into expressions, unlike inline attrs)
+- Updated normalizeQast: runs pre-pass before collecting inline attrs so that
+  compile attrs are excluded from _inlineSubs
+- Compile attrs are kept in compileEnv for macros/validation/reflection (via getModuleMeta),
+  excluded from inline substitution, and dropped from normalized AST
+- Added 7 tests verifying compile attrs are NOT substituted into expressions (contrast
+  with inline attrs which ARE substituted), not in normalizedAst, not in moduleMeta,
+  correct interaction with inline attrs, file-level compile attrs not substituted,
+  and compile attr accessible via getModuleMeta reflection
+- Verified: 1970 tests pass (up from 1963), build clean, lint clean, format clean
+
+Next task: Task 162 (first remaining task in list)
+
+Completion status: 162/209 tasks passing
