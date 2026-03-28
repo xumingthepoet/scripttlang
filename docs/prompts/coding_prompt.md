@@ -1,7 +1,7 @@
 ## YOUR ROLE - CODING AGENT
 
 You are continuing a long-running autonomous language implementation task.
-This is a FRESH context window. You must reconstruct state from the repository, the task list, the progress log, and the current working tree.
+This is a FRESH context window. You must reconstruct state from the repository, the task list, the progress log, and recent git history.
 
 This project is a TypeScript codebase for a narrative language, compiler frontend, macro system, runtime VM, and tooling.
 
@@ -36,7 +36,7 @@ tail -50 claude-progress.txt
 git status --short
 git log --oneline -20
 
-# 7. If there are local changes, inspect what was already in progress
+# 7. Confirm there are no unexpected local changes
 git diff --stat
 
 # 8. Count remaining unfinished tasks
@@ -44,7 +44,7 @@ jq '[.[] | select(.passes == false)] | length' feature_list.json
 ```
 
 Understanding `docs/goal.txt` is critical. It defines what must be built.
-Understanding the `feature_list.json` format, the current highest-priority unfinished task, and the few tasks immediately above it is critical. That is the default context unless the working tree shows earlier in-progress work.
+Understanding the `feature_list.json` format, the current highest-priority unfinished task, and the few tasks immediately above it is critical. That is the default context.
 
 ## FILE SIZE GUARDRAIL
 
@@ -57,25 +57,22 @@ Do not dump the full contents of `claude-progress.txt` or `feature_list.json`.
 
 If more detail is needed, use a narrowly targeted command and read or edit the smallest relevant slice.
 
-## STEP 2: RESUME THE CURRENT ENVIRONMENT BEFORE STARTING NEW WORK
+## STEP 2: CONFIRM THE EXPECTED CLEAN STATE BEFORE STARTING NEW WORK
 
-Do not assume the working tree is clean.
-The previous session may have left partially completed work in progress.
+When launched through `coding-task-loop.sh`, you should start in a clean worktree.
 
-If there are uncommitted changes:
+If uncommitted changes are present, treat that as an abnormal state rather than normal continuation work.
 
-- inspect them carefully with `git diff`
-- determine which `feature_list.json` task they belong to
-- if they are clearly part of the current highest-priority unfinished task, continue and finish that work first
-- if they are not part of the current highest-priority unfinished task, reset them immediately and return to the expected clean state before proceeding
-- this should be treated as an unexpected repo state; normal loop behavior should not create it
-- do not throw away useful partial work just because the session restarted
+- inspect the changes with `git diff`
+- do not assume they are the right starting point for this session
+- do not use a dirty worktree as your default context
+- resolve the inconsistency before starting new work
 
-Your first responsibility is continuity:
+Your default continuity sources are:
 
-- know what is already done
-- know what is partially done
-- know what the current highest-priority unfinished task is in `feature_list.json`
+- committed history
+- `feature_list.json`
+- `claude-progress.txt`
 
 ## STEP 3: VERIFY THE BASELINE (CRITICAL)
 
@@ -111,10 +108,6 @@ The durable task list only tracks two states:
 
 - `false` means unfinished
 - `true` means fully completed and verified
-
-Exception:
-
-- if Step 2 revealed partial in-progress work for the current highest-priority unfinished task, finish that work first instead of re-starting it from scratch
 
 Focus on completing one task thoroughly before moving on.
 It is completely acceptable if you only finish one task this session.
@@ -187,6 +180,15 @@ git commit -m "Implement [task name] with test verification
 "
 ```
 
+Normal task completion requires a clean worktree at the end of the session.
+
+If `claude-progress.txt` needs to mention the commit hash of the code change you just made, use two commits:
+
+1. First commit: code, tests, and `feature_list.json`
+2. Second commit: `claude-progress.txt` only
+
+If you do not need to record the code-change commit hash inside `claude-progress.txt`, you may choose any clean commit sequence, but the worktree must still end clean.
+
 ## STEP 9: UPDATE `claude-progress.txt`
 
 Update `claude-progress.txt` with:
@@ -201,6 +203,8 @@ Update `claude-progress.txt` with:
 
 This file is how the next fresh-context agent understands the environment quickly.
 
+If `claude-progress.txt` references the previous code-change commit hash, it must be committed separately after the code commit. Do not leave `claude-progress.txt` modified in the worktree after a normally completed task.
+
 ## STEP 10: END SESSION CLEANLY
 
 Before context fills up:
@@ -210,6 +214,7 @@ Before context fills up:
 3. Ensure `feature_list.json` accurately reflects pass/fail state
 4. Ensure the repo state is understandable to the next agent
 5. Leave the project in a working state whenever possible
+6. Ensure the worktree is clean before you stop
 
 ## TESTING REQUIREMENTS
 

@@ -8,11 +8,13 @@ cd "${REPO_ROOT}"
 
 PROMPT_FILE="${REPO_ROOT}/docs/prompts/coding_prompt.md"
 RESUME_PROMPT_FILE="${REPO_ROOT}/docs/prompts/resume-coding_prompt.md"
+CODEX_RECOVERY_PROMPT_FILE="${REPO_ROOT}/docs/prompts/codex-overflow-recovery_prompt.md"
 MAX_ROUNDS="${1:-1000}"
 MINIMAX_API_KEY='sk-cp-aeAJDl7VGOCjblST-3fQYvCNi7tYA2tK_2akcvDRsYaQFjgHDLswqPzf8obZkpA5yUgj_qH-NaNenRxGi4rmBcHLGVQLopRm5bTUglttroEi_IIqyHQ19_Q'
 MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 MINIMAX_MODEL_NAME="MiniMax-M*"
 MINIMAX_RETRY_SLEEP_SECONDS=300
+CODEX_RECOVERY_RETRY_SLEEP_SECONDS=600
 
 child_pid=""
 interrupted=0
@@ -21,12 +23,26 @@ CLAUDE_OUTPUT_VALID=0
 CLAUDE_CONTEXT_TOKENS=""
 CLAUDE_REMAINING_CONTEXT_TOKENS=""
 CLAUDE_SESSION_ID=""
+LAST_CLAUDE_RAW_OUTPUT=""
+LAST_CLAUDE_WAS_RESUME_REQUEST=0
+LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=0
+LAST_CLAUDE_REQUEST_START_LABEL=""
+LAST_CLAUDE_REQUEST_DURATION_SECONDS=0
 
-reset_claude_output_metadata() {
+reset_claude_output_parse_metadata() {
   CLAUDE_OUTPUT_VALID=0
   CLAUDE_CONTEXT_TOKENS=""
   CLAUDE_REMAINING_CONTEXT_TOKENS=""
   CLAUDE_SESSION_ID=""
+}
+
+reset_claude_output_metadata() {
+  reset_claude_output_parse_metadata
+  LAST_CLAUDE_RAW_OUTPUT=""
+  LAST_CLAUDE_WAS_RESUME_REQUEST=0
+  LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=0
+  LAST_CLAUDE_REQUEST_START_LABEL=""
+  LAST_CLAUDE_REQUEST_DURATION_SECONDS=0
 }
 
 usage() {
@@ -38,7 +54,10 @@ Behavior:
   - Read docs/prompts/coding_prompt.md each round and send it as the only prompt.
   - Run 1000 rounds by default.
   - Before each LLM call, check MiniMax-M* quota pace and wait if usage is ahead of time progress.
+  - Never start Claude in a dirty worktree; tracked and untracked changes are reset first.
   - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
+  - If a non-resume Claude call fails with "Prompt is too long", run Codex recovery until one task frontier step is advanced.
+  - Other Claude failures do not preserve local state; any dirty worktree is reset immediately before continuing.
   - If a round fails, log the error and continue directly to the next round.
 EOF
 }
@@ -58,7 +77,7 @@ if [[ ! -f "${PROMPT_FILE}" ]]; then
   exit 1
 fi
 
-for required_cmd in claude curl jq python3; do
+for required_cmd in claude codex curl git jq python3; do
   if ! command -v "${required_cmd}" >/dev/null 2>&1; then
     echo "${required_cmd} is required for ./coding-task-loop.sh" >&2
     exit 1
@@ -67,6 +86,80 @@ done
 
 command_exists() {
   command -v "$1" >/dev/null 2>&1
+}
+
+worktree_status() {
+  git status --short --untracked-files=all
+}
+
+worktree_is_clean() {
+  [[ -z "$(worktree_status)" ]]
+}
+
+hard_reset_worktree() {
+  echo "Resetting tracked and untracked worktree state..."
+  git reset --hard HEAD >/dev/null 2>&1
+  git clean -fd >/dev/null 2>&1
+}
+
+reset_worktree_if_dirty() {
+  local reason="$1"
+  local status_output=""
+
+  status_output="$(worktree_status)"
+  if [[ -z "${status_output}" ]]; then
+    return 0
+  fi
+
+  echo "${reason}"
+  echo "${status_output}"
+  hard_reset_worktree
+}
+
+ensure_clean_worktree() {
+  local reason="$1"
+  local status_output=""
+
+  status_output="$(worktree_status)"
+  if [[ -z "${status_output}" ]]; then
+    return 0
+  fi
+
+  echo "Dirty worktree detected before ${reason}; forcing a clean state."
+  echo "${status_output}"
+  hard_reset_worktree
+
+  status_output="$(worktree_status)"
+  if [[ -n "${status_output}" ]]; then
+    echo "Failed to clean worktree before ${reason}."
+    echo "${status_output}"
+    return 1
+  fi
+
+  echo "Worktree cleaned before ${reason}."
+  return 0
+}
+
+get_first_false_task_index() {
+  jq -r 'to_entries | map(select(.value.passes == false)) | (.[0].key // -1)' feature_list.json
+}
+
+print_feature_frontier_window() {
+  python3 - <<'PY'
+import json
+from pathlib import Path
+
+items = json.loads(Path("feature_list.json").read_text())
+first_false = next((i for i, item in enumerate(items) if not item["passes"]), None)
+if first_false is None:
+    print("No unfinished tasks remain.")
+else:
+    start = max(0, first_false - 3)
+    end = min(len(items), first_false + 8)
+    for i in range(start, end):
+        item = items[i]
+        print(f"{i}\t{item['passes']}\t{item['category']}\t{item['description']}")
+PY
 }
 
 cleanup_last_output_file() {
@@ -172,7 +265,7 @@ print_claude_round_summary() {
   local output_tokens=0
   local session_id=""
 
-  reset_claude_output_metadata
+  reset_claude_output_parse_metadata
   result_file="$(mktemp)"
 
   if metadata="$(
@@ -197,7 +290,7 @@ print_claude_round_summary() {
     ] | @tsv
     else empty
     end
-  ' "${output_file}"
+  ' "${output_file}" 2>/dev/null
   )"; then
     IFS=$'\t' read -r session_id input_tokens output_tokens cache_read_input_tokens cache_creation_input_tokens context_window <<< "${metadata}"
     context_tokens=$((output_tokens + cache_creation_input_tokens))
@@ -222,13 +315,6 @@ print_claude_round_summary() {
 
   echo "--- output ---"
   cat "${output_file}" || true
-  echo "input tokens: N/A"
-  echo "output tokens: N/A"
-  echo "cache read input tokens: N/A"
-  echo "cache creation input tokens: N/A"
-  echo "token total (output + cache creation input): N/A"
-  echo "context window: N/A"
-  echo "remaining context tokens: N/A"
   echo "--------------------------------"
   rm -f "${result_file}"
   return 1
@@ -244,6 +330,16 @@ run_claude_request() {
   local claude_status=0
   local -a claude_cmd=(claude -p --output-format json --dangerously-skip-permissions)
 
+  reset_claude_output_metadata
+  LAST_CLAUDE_WAS_RESUME_REQUEST=0
+  if [[ -n "${resume_session_id}" ]]; then
+    LAST_CLAUDE_WAS_RESUME_REQUEST=1
+  fi
+
+  if ! ensure_clean_worktree "Claude launch"; then
+    return 1
+  fi
+
   if [[ "${use_quota_check}" == "1" ]]; then
     wait_for_minimax_quota_window
   fi
@@ -255,10 +351,19 @@ run_claude_request() {
 
   request_start_label="$(date '+%Y-%m-%d %H:%M:%S %Z')"
   request_start_seconds="$(date +%s)"
+  LAST_CLAUDE_REQUEST_START_LABEL="${request_start_label}"
   echo "llm start time: ${request_start_label}"
   run_and_capture "${claude_cmd[@]}"
   claude_status="${LAST_STATUS}"
   request_duration_seconds="$(( $(date +%s) - request_start_seconds ))"
+  LAST_CLAUDE_REQUEST_DURATION_SECONDS="${request_duration_seconds}"
+
+  if [[ "${claude_status}" -ne 0 ]]; then
+    LAST_CLAUDE_RAW_OUTPUT="$(cat "${LAST_OUTPUT_FILE}")"
+    if [[ "${LAST_CLAUDE_RAW_OUTPUT}" == *"Prompt is too long"* ]]; then
+      LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=1
+    fi
+  fi
 
   echo "claude exit code: ${claude_status}"
   echo "round duration: $(format_duration "${request_duration_seconds}")"
@@ -271,6 +376,141 @@ run_claude_request() {
   fi
 
   return "${claude_status}"
+}
+
+run_codex_overflow_recovery() {
+  local round="$1"
+  local first_false_before="$2"
+  local codex_last_message_file=""
+  local codex_status=0
+  local combined_prompt_file=""
+  local first_false_after=""
+  local codex_final_message=""
+
+  if [[ ! -f "${CODEX_RECOVERY_PROMPT_FILE}" ]]; then
+    echo "Codex recovery prompt file not found: ${CODEX_RECOVERY_PROMPT_FILE}"
+    return 1
+  fi
+
+  while true; do
+    if [[ "${interrupted}" -ne 0 ]]; then
+      echo "Interrupted before Codex recovery completed, exiting."
+      exit 130
+    fi
+
+    codex_last_message_file="$(mktemp)"
+    combined_prompt_file="$(mktemp)"
+
+    {
+      cat "${CODEX_RECOVERY_PROMPT_FILE}"
+      cat <<EOF
+
+## INCIDENT APPENDIX
+
+Round: ${round}
+Main Claude prompt: ${PROMPT_FILE}
+Resume Claude prompt: ${RESUME_PROMPT_FILE}
+Codex recovery prompt: ${CODEX_RECOVERY_PROMPT_FILE}
+Claude start time: ${LAST_CLAUDE_REQUEST_START_LABEL}
+Claude request duration: $(format_duration "${LAST_CLAUDE_REQUEST_DURATION_SECONDS}")
+Was resume request: no
+Prompt-too-long detected: yes
+First unfinished task index before recovery: ${first_false_before}
+
+### Claude Failure Output
+\`\`\`text
+${LAST_CLAUDE_RAW_OUTPUT}
+\`\`\`
+
+### git status --short --untracked-files=all
+\`\`\`text
+$(worktree_status)
+\`\`\`
+
+### git diff --stat
+\`\`\`text
+$(git diff --stat || true)
+\`\`\`
+
+### git log --oneline -20
+\`\`\`text
+$(git log --oneline -20 || true)
+\`\`\`
+
+### feature_list.json current frontier window
+\`\`\`text
+$(print_feature_frontier_window)
+\`\`\`
+EOF
+    } > "${combined_prompt_file}"
+
+    echo "Triggering Codex overflow recovery for round ${round}..."
+    run_and_capture bash -lc '
+      cat "$1" | codex exec \
+        -m gpt-5.4 \
+        -c '\''model_reasoning_effort="xhigh"'\'' \
+        --dangerously-bypass-approvals-and-sandbox \
+        -C "$2" \
+        -o "$3" \
+        -
+    ' _ "${combined_prompt_file}" "${REPO_ROOT}" "${codex_last_message_file}"
+    codex_status="${LAST_STATUS}"
+
+    echo "codex exit code: ${codex_status}"
+    echo "--- codex output (last 40 lines) ---"
+    tail -40 "${LAST_OUTPUT_FILE}" || true
+    echo "------------------------------------"
+
+    if [[ -f "${codex_last_message_file}" ]]; then
+      codex_final_message="$(cat "${codex_last_message_file}")"
+    else
+      codex_final_message=""
+    fi
+
+    rm -f "${combined_prompt_file}" "${codex_last_message_file}"
+
+    if [[ "${codex_status}" -ne 0 ]]; then
+      cleanup_last_output_file
+      echo "Codex recovery failed; sleeping ${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}s before retry."
+      if ! sleep_with_interrupt "${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}"; then
+        [[ "${interrupted}" -ne 0 ]] && exit 130
+      fi
+      continue
+    fi
+
+    if ! worktree_is_clean; then
+      cleanup_last_output_file
+      echo "Codex recovery exited 0 but left a dirty worktree; retrying after ${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}s."
+      echo "$(worktree_status)"
+      if ! sleep_with_interrupt "${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}"; then
+        [[ "${interrupted}" -ne 0 ]] && exit 130
+      fi
+      continue
+    fi
+
+    first_false_after="$(get_first_false_task_index)"
+    if [[ "${first_false_after}" != "-1" ]] && (( first_false_after != first_false_before + 1 )); then
+      cleanup_last_output_file
+      echo "Codex recovery did not advance the feature_list frontier by exactly one task."
+      echo "first false before: ${first_false_before}"
+      echo "first false after: ${first_false_after}"
+      echo "Retrying Codex recovery after ${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}s."
+      if ! sleep_with_interrupt "${CODEX_RECOVERY_RETRY_SLEEP_SECONDS}"; then
+        [[ "${interrupted}" -ne 0 ]] && exit 130
+      fi
+      continue
+    fi
+
+    cleanup_last_output_file
+    echo "Codex recovery succeeded."
+    echo "Latest commit: $(git log --oneline -1)"
+    if [[ -n "${codex_final_message}" ]]; then
+      echo "--- codex final message ---"
+      printf '%s\n' "${codex_final_message}"
+      echo "---------------------------"
+    fi
+    return 0
+  done
 }
 
 wait_for_minimax_quota_window() {
@@ -395,6 +635,7 @@ wait_for_minimax_quota_window() {
 
 for ((round = 1; round <= MAX_ROUNDS; round++)); do
   resume_count=0
+  round_first_false_index=0
 
   if [[ "${interrupted}" -ne 0 ]]; then
     echo "Interrupted before round ${round}, exiting."
@@ -408,8 +649,19 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
     continue
   fi
 
+  round_first_false_index="$(get_first_false_task_index)"
   if ! run_claude_request "${prompt}" 1; then
+    if [[ "${LAST_CLAUDE_WAS_RESUME_REQUEST}" -eq 0 ]] && [[ "${LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE}" -eq 1 ]]; then
+      echo "resume triggered: no"
+      if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}"; then
+        echo "Codex overflow recovery could not start; exiting."
+        exit 1
+      fi
+      echo "Round ${round} handed off to Codex recovery; continuing to next round."
+      continue
+    fi
     echo "resume triggered: no"
+    reset_worktree_if_dirty "Round ${round} failed without overflow recovery; discarding leftover worktree state before the next round."
     echo "Round ${round} failed; continuing to next round."
     continue
   fi
@@ -429,22 +681,26 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
     if [[ ! -f "${RESUME_PROMPT_FILE}" ]]; then
       echo "Resume prompt file not found: ${RESUME_PROMPT_FILE}"
+      hard_reset_worktree
       echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
       break
     fi
 
     if ! resume_prompt="$(cat "${RESUME_PROMPT_FILE}")"; then
       echo "Failed to read resume prompt file for resume ${resume_count}."
+      hard_reset_worktree
       echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
       break
     fi
 
     if ! run_claude_request "${resume_prompt}" 0 "${resume_session_id}"; then
+      hard_reset_worktree
       echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
       break
     fi
 
     if [[ "${CLAUDE_OUTPUT_VALID}" -ne 1 ]] || [[ -z "${CLAUDE_SESSION_ID}" ]] || [[ -z "${CLAUDE_REMAINING_CONTEXT_TOKENS}" ]]; then
+      hard_reset_worktree
       echo "Resume ${resume_count} output could not be parsed; breaking resume loop and continuing to next round."
       break
     fi
