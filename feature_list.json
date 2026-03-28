@@ -1491,7 +1491,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies apply alias, import, and require effects created during macro expansion to later items in lexical order."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

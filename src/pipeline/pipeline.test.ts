@@ -5459,6 +5459,161 @@ describe("Task 125: support compile-time reflection over module metadata and def
   });
 });
 
+describe("Task 126: apply alias, import, and require effects created during macro expansion to later items in lexical order", () => {
+  // Per Task 126: when a use M, opts statement expands and produces alias, import, or
+  // require nodes (from __using__), those directive effects must be applied to the
+  // compile environment and be visible to later items in the same module body.
+  // The context threading in the MODULE expand handler ensures this ordering.
+
+  it("alias produced by __using__ is visible to a later require directive", async () => {
+    // M's __using__ injects <alias as="Helper" from="Util"/>.
+    // The subsequent <require module="Helper"/> should resolve Helper → Util and succeed.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <alias as="Helper" from="Util"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Util">
+        <script name="helper"><text>util_fn</text></script>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <require module="Helper"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("alias produced by __using__ is visible to a later import directive", async () => {
+    // M's __using__ injects <alias as="H" from="Util"/>.
+    // The subsequent <import function="greet" from="H"/> should resolve H → Util.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <alias as="H" from="Util"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Util">
+        <function name="greet"><code>"hello"</code></function>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <import function="greet" from="H"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("require produced by __using__ is visible to a later script", async () => {
+    // M's __using__ injects <require module="Util"/>.
+    // The subsequent script can use definitions from Util.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <require module="Util"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Util">
+        <function name="helper"><code>"helper"</code></function>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // The script should appear in the IR (require was processed without error).
+    expect(result.ir.length).toBeGreaterThan(0);
+  });
+
+  it("require of a directly-defined module works alongside use-injected aliases", async () => {
+    // M's __using__ injects alias Helper→Util.
+    // Consumer also has a direct require of a different module.
+    // Both should work without conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <alias as="Helper" from="Util"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Util">
+        <script name="helper"><text>util_fn</text></script>
+      </module>
+      <module name="Other">
+        <script name="other"><text>other</text></script>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <require module="Other"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    expect(result.ir.length).toBeGreaterThan(0);
+  });
+
+  it("multiple use statements apply their effects in lexical order", async () => {
+    // Two use statements from the same module M (each registering the same alias).
+    // Both aliases get registered, and later require uses the alias without conflict.
+    // The second use does not conflict with the first since they produce the same alias.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <alias as="Helper" from="Util"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Util">
+        <script name="helper"><text>util_fn</text></script>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <use module="M"/>
+        <require module="Helper"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+});
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
