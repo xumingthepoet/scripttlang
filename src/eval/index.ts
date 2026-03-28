@@ -252,6 +252,9 @@ function nodeSpan(node: QAst): { line: number; col: number; offset: number } {
  * Task 104: also capture the enclosing script id, source file, and call stack
  * so that runtime errors carry full execution context.
  *
+ * Task 107: detect `__ast_op__("op", ...)` calls and dispatch to handlers.astOp
+ * so that Rhai code can invoke AST read/construct/transform primitives.
+ *
  * @param code       The Rhai code string to evaluate.
  * @param ctx        The current evaluation context.
  * @param node       The QAST node whose span to use for diagnostics.
@@ -262,6 +265,15 @@ async function evalCodeWithSpan(
   node: QAst,
 ): Promise<Value> {
   try {
+    // Task 107: dispatch __ast_op__("op", args...) calls to handlers.astOp.
+    // This makes AST read/construct/transform available as evaluator-visible
+    // primitives callable from Rhai code via evalCode.
+    const astOp = ctx.handlers.astOp;
+    if (astOp !== undefined && code.startsWith("__ast_op__(")) {
+      const result = parseAndDispatchAstOp(code, ctx.env, astOp);
+      return result instanceof Promise ? await result : result;
+    }
+
     const result = ctx.handlers.evalCode(code, ctx.env);
     return result instanceof Promise ? await result : result;
   } catch (err) {
@@ -284,6 +296,95 @@ async function evalCodeWithSpan(
       callStack,
     );
   }
+}
+
+/**
+ * Parse a `__ast_op__("op", arg1, arg2, ...)` call from a Rhai code string
+ * and dispatch it to the astOp handler.
+ *
+ * This enables Rhai code to invoke AST read/construct/transform primitives
+ * through the evalCode interface (Task 107).
+ *
+ * Supported ops:
+ *   "kind":        __ast_op__("kind", ast)          → node kind string
+ *   "children":    __ast_op__("children", ast)      → list of VAst children
+ *   "construct":   __ast_op__("construct", kind)     → empty VAst node
+ *   "escape":      __ast_op__("escape", value)       → escaped QCODE/QFRef/QScriptRef node
+ *   "is_ast":      __ast_op__("is_ast", value)       → boolean
+ *
+ * @param code   The full Rhai code string (must start with __ast_op__).
+ * @param env    The current Env.
+ * @param astOp  The astOp handler from EvalHandlers.
+ */
+function parseAndDispatchAstOp(
+  code: string,
+  env: Env,
+  astOp: (op: string, args: unknown[], env: Env) => Value | Promise<Value>,
+): Value | Promise<Value> {
+  // Strip __ast_op__ prefix and outer parens: __ast_op__("op", arg, ...) → "op", arg, ...
+  const inner = code.slice("__ast_op__(".length, code.lastIndexOf(")"));
+  if (inner.length === 0) return vNull();
+
+  // Parse the first double-quoted string as the operation name.
+  let idx = 0;
+  // Skip whitespace
+  while (idx < inner.length && /\s/.test(inner[idx]!)) idx++;
+  if (inner[idx] !== '"') return vNull();
+  idx++; // skip opening "
+  let opEnd = idx;
+  while (opEnd < inner.length && inner[opEnd] !== '"') opEnd++;
+  const op = inner.slice(idx, opEnd);
+  idx = opEnd + 1; // skip closing "
+
+  // Collect remaining arguments by reading comma-separated Rhai expressions.
+  const args: unknown[] = [];
+  while (idx < inner.length) {
+    // Skip whitespace and commas
+    while (idx < inner.length && (/\s/.test(inner[idx]!) || inner[idx] === ","))
+      idx++;
+    if (idx >= inner.length) break;
+
+    const ch = inner[idx]!;
+    if (ch === '"' || ch === "'") {
+      // String literal
+      const quote = ch;
+      idx++;
+      let str = "";
+      while (idx < inner.length && inner[idx] !== quote) {
+        if (inner[idx] === "\\") {
+          idx++;
+          if (idx < inner.length) str += inner[idx++];
+        } else {
+          str += inner[idx++];
+        }
+      }
+      idx++; // skip closing quote
+      args.push(str);
+    } else if (ch === "t" && inner.slice(idx, idx + 4) === "true") {
+      args.push(true);
+      idx += 4;
+    } else if (ch === "f" && inner.slice(idx, idx + 5) === "false") {
+      args.push(false);
+      idx += 5;
+    } else if (ch === "n" && inner.slice(idx, idx + 4) === "null") {
+      args.push(null);
+      idx += 4;
+    } else if (/[-\d]/.test(ch)) {
+      // Number literal
+      let num = "";
+      while (idx < inner.length && /[-\d.]/.test(inner[idx]!))
+        num += inner[idx++];
+      args.push(Number(num));
+    } else {
+      // Identifier — pass as-is as a string for host to resolve.
+      let ident = "";
+      while (idx < inner.length && /[a-zA-Z0-9_]/.test(inner[idx]!))
+        ident += inner[idx++];
+      if (ident) args.push(ident);
+    }
+  }
+
+  return astOp(op, args, env);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

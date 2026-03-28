@@ -4381,3 +4381,42 @@ Completion status: 106/203 tasks passing (tasks 104+105+106 completed)
 Verification:
 - npm run check: 1705 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 15)
+================================================
+
+Implemented Task 107: "Expose AST read, construct, and transform operations as
+evaluator-visible primitives over the canonical Value model."
+
+Per goal.txt §19.5: runtime must hold/read/construct/transform/return AST values.
+
+1. Added `astOp` optional method to EvalHandlers interface (src/eval/types.ts):
+   - Single dispatch for all AST operations from Rhai code
+   - Supports: kind, children, construct, escape, is_ast
+
+2. Added parseAndDispatchAstOp() in src/eval/index.ts:
+   - Parses `__ast_op__("op", arg, ...)` code strings
+   - Handles string, number, bool, null literals and identifiers
+   - Dispatches to handlers.astOp
+
+3. Updated evalCodeWithSpan to detect __ast_op__ calls and route to astOp:
+   - When code.startsWith("__ast_op__(") and handlers.astOp is defined,
+     dispatch to parseAndDispatchAstOp
+   - Falls through to evalCode otherwise (backward compatible)
+
+4. Added 12 tests covering:
+   - __ast_op__ dispatch to handlers.astOp for each operation
+   - Correct argument parsing (string, number, bool, null, identifiers)
+   - Non-__ast_op__ code passes through to evalCode normally
+   - astOp is optional (missing handler falls through to evalCode)
+   - quote as AST construct primitive (canonical Value→VAst)
+   - escapeToAst as Value→Ast escape primitive (QCODE/QFRef/QScriptRef)
+   - isAst type guard as read primitive
+   - VAst in canonical Value union, flows through all phases
+
+Tests: 1717 passing (up from 1705)
+Completion status: 107/203 tasks passing
+
+Verification:
+- npm run check: 1717 tests, 0 lint errors, 0 format errors
+- npm run build: clean

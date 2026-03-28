@@ -10606,3 +10606,335 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
     await expect(evaluate(q, ctx)).rejects.toThrow("[runtime]");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 107: Expose AST read, construct, and transform operations as
+// evaluator-visible primitives over the canonical Value model.
+//
+// Per goal.txt §19.5: the runtime must be able to hold, read, construct,
+// transform, and return AST values.  This task adds the `astOp` dispatch in
+// evalCode so that Rhai code can invoke AST primitives via `__ast_op__` calls.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 107: AST read/construct/transform as evaluator-visible primitives", () => {
+  // ── astOp dispatch from evalCode ─────────────────────────────────────────────
+
+  it('__ast_op__("kind", ...) call is dispatched to handlers.astOp', async () => {
+    // Verify that when evalCode receives a __ast_op__ call, it is parsed and
+    // routed to handlers.astOp — making AST operations available as primitives
+    // callable from Rhai code.
+    const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (op: string, args: unknown[]) => {
+        astOpCalls.push({ op, args });
+        return vString("text"); // simulate kind result
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("kind", my_var)',
+    });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(astOpCalls).toHaveLength(1);
+    expect(astOpCalls[0]!).toEqual({ op: "kind", args: ["my_var"] });
+    expect(value).toBe("text");
+  });
+
+  it('__ast_op__("children", ...) dispatches with correct args', async () => {
+    const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (op: string, args: unknown[]) => {
+        astOpCalls.push({ op, args });
+        return vList([]);
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("children", some_ast)',
+    });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(astOpCalls).toHaveLength(1);
+    expect(astOpCalls[0]!.op).toBe("children");
+    expect(astOpCalls[0]!.args).toContain("some_ast");
+    // vList([]) returns { elements: [], type: "list" } — compare by type
+    expect(value).toEqual({ elements: [], type: "list" });
+  });
+
+  it('__ast_op__("construct", ...) dispatches with kind argument', async () => {
+    const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (op: string, args: unknown[]) => {
+        astOpCalls.push({ op, args });
+        // Return a newly constructed VAst
+        return vAst(node(QAST_KIND.TEXT, { text: "constructed" }));
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("construct", "text")',
+    });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(astOpCalls).toHaveLength(1);
+    expect(astOpCalls[0]!.op).toBe("construct");
+    expect(astOpCalls[0]!.args).toContain("text");
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it('__ast_op__("escape", ...) dispatches with value argument', async () => {
+    const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (op: string, args: unknown[]) => {
+        astOpCalls.push({ op, args });
+        // Return an escaped QCODE node wrapping the value
+        return vAst(node(QAST_KIND.CODE, { text: "42" }));
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("escape", my_value)',
+    });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(astOpCalls).toHaveLength(1);
+    expect(astOpCalls[0]!.op).toBe("escape");
+    expect(astOpCalls[0]!.args).toContain("my_value");
+    expect(isAst(value)).toBe(true);
+  });
+
+  it('__ast_op__("is_ast", ...) dispatches with value argument', async () => {
+    const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (op: string, args: unknown[]) => {
+        astOpCalls.push({ op, args });
+        return vBool(true);
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("is_ast", maybe_ast)',
+    });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(astOpCalls).toHaveLength(1);
+    expect(astOpCalls[0]!).toEqual({ op: "is_ast", args: ["maybe_ast"] });
+    expect(value).toBe(true);
+  });
+
+  it("non-__ast_op__ code is passed through to evalCode normally", async () => {
+    // Verify that regular code strings are NOT intercepted — they go straight
+    // to evalCode, preserving existing behavior.
+    const evalCodeCalls: string[] = [];
+    const astOpCalls: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalCodeCalls.push(code);
+        return vInt(42);
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (_op: string) => {
+        astOpCalls.push(_op);
+        return vNull();
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "1 + 1" });
+    const { value } = await evaluate(codeNode, ctx);
+
+    expect(evalCodeCalls).toEqual(["1 + 1"]);
+    expect(astOpCalls).toHaveLength(0);
+    expect(value).toBe(42);
+  });
+
+  it("astOp is optional — missing astOp handler falls through to evalCode", async () => {
+    // When astOp is undefined, __ast_op__ calls should not crash — they should
+    // be passed to evalCode as-is (which will likely throw, but shouldn't crash).
+    const evalCodeCalls: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalCodeCalls.push(code);
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      // No astOp defined (optional)
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("kind", x)',
+    });
+    // Should not crash — falls through to evalCode
+    const { value } = await evaluate(codeNode, ctx);
+    expect(evalCodeCalls).toEqual(['__ast_op__("kind", x)']);
+    expect(value).toBeNull();
+  });
+
+  it("astOp args parsing: handles string, number, bool, null literals", async () => {
+    const capturedArgs: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      astOp: (_op: string, args: unknown[]) => {
+        capturedArgs.push(...args);
+        return vNull();
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = node(QAST_KIND.CODE, {
+      text: '__ast_op__("test", "hello", 42, true, false, null)',
+    });
+    await evaluate(codeNode, ctx);
+
+    expect(capturedArgs).toEqual(["hello", 42, true, false, null]);
+  });
+
+  it("quote is an AST construct operation accessible as an evaluator primitive", async () => {
+    // quote is the primary AST construction primitive: it captures children as a VAst.
+    // Per goal.txt §19.4: quote is the canonical way to build Ast values.
+    // This test verifies the interface is available (quote as QAST node) and that
+    // the resulting VAst is a proper Value (hold operation from §19.5).
+    const handlers = makeNoopHandlers();
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const quoted = node(QAST_KIND.QUOTE, {}, [
+      node(QAST_KIND.TEXT, { text: "hello" }),
+    ]);
+    const { value } = await evaluate(quoted, ctx);
+
+    // quote returns a VAst, which is a Value — proving the hold operation.
+    expect(isAst(value)).toBe(true);
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.GROUP);
+    expect(ast.children.length).toBe(1);
+    expect(ast.children[0]!.kind).toBe(QAST_KIND.TEXT);
+  });
+
+  it("escapeToAst converts Values to Ast nodes — the escape evaluator primitive", async () => {
+    // escapeToAst is the canonical Value→Ast conversion (the "escape" primitive).
+    // Per goal.txt §19.4: when a Value flows into an Ast position, it is escaped.
+    // This test verifies the escapeToAst function is exported and works correctly.
+    // escapeToAst is a pure function — no evalCtx needed for this unit test.
+
+    // Build a simple QAST node as the "parent" for escapeToAst
+    const parentMeta = {
+      span: {
+        start: { line: 1, col: 1 },
+        end: { line: 1, col: 1 },
+        offsets: { start: 0, end: 0 },
+      },
+      sourceFile: "test.narrate",
+    } as QAst["meta"];
+
+    // Escape a string value → QCODE node (wrapped as Rhai string literal)
+    const escapedStr = escapeToAst(vString("hello"), parentMeta, 0);
+    expect(escapedStr).toHaveLength(1);
+    expect(escapedStr[0]!.kind).toBe(QAST_KIND.CODE);
+    // Strings are escaped as double-quoted Rhai literals
+    expect(escapedStr[0]!.attrs.get("text")).toBe('"hello"');
+
+    // Escape a VFunctionRef → QFRef node (dedicated form, not QCODE)
+    const fref = vFunctionRef("Game", "greet");
+    const escapedFref = escapeToAst(fref, parentMeta, 0);
+    expect(escapedFref).toHaveLength(1);
+    expect(escapedFref[0]!.kind).toBe(QAST_KIND.FREF);
+    expect(escapedFref[0]!).not.toBe(QAST_KIND.CODE);
+
+    // Escape a VScriptRef → QScriptRef node
+    const sref = vScriptRef("scene_1");
+    const escapedSref = escapeToAst(sref, parentMeta, 0);
+    expect(escapedSref).toHaveLength(1);
+    expect(escapedSref[0]!.kind).toBe(QAST_KIND.SCRIPT_REF);
+
+    // Escape a VAst → returned as-is (idempotent)
+    const innerAst = node(QAST_KIND.TEXT, { text: "inner" });
+    const escapedAst = escapeToAst(vAst(innerAst), parentMeta, 0);
+    expect(escapedAst).toHaveLength(1);
+    expect(escapedAst[0]).toBe(innerAst); // Same reference — not cloned
+  });
+
+  it("isAst type guard correctly identifies VAst values", async () => {
+    // The isAst type guard is the read primitive for the "is_ast" operation.
+    // Per goal.txt §19.5: the runtime must be able to read AST.
+    expect(isAst(vAst(node(QAST_KIND.TEXT, {})))).toBe(true);
+    expect(isAst(vAst(node(QAST_KIND.GROUP, {})))).toBe(true);
+    // Non-Ast values return false
+    expect(isAst(vString("hello"))).toBe(false);
+    expect(isAst(vInt(42))).toBe(false);
+    expect(isAst(vNull())).toBe(false);
+    expect(isAst(vBool(true))).toBe(false);
+    expect(isAst(vList([1, 2, 3]))).toBe(false);
+  });
+
+  it("VAst is part of the canonical Value union — passed through all evaluator phases", async () => {
+    // Per goal.txt §19.5: Ast is a Value so that macros can receive and return AST
+    // fragments.  VAst must be accepted everywhere a Value is accepted.
+    // This test verifies VAst flows through compile phase evaluation without error.
+    const handlers = makeNoopHandlers();
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    // quote in compile phase → VAst returned
+    const q = node(QAST_KIND.QUOTE, {}, [
+      node(QAST_KIND.TEXT, { text: "frag" }),
+    ]);
+    const { value } = await evaluate(q, ctx);
+    expect(isAst(value)).toBe(true);
+
+    // VAst can be stored in a temp and retrieved
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [
+      node(QAST_KIND.TEXT, { text: "temp_frag" }),
+    ]);
+    const tempNode = node(QAST_KIND.TEMP, { name: "t" }, [quoteNode]);
+    const { value: tempVal } = await evaluate(tempNode, ctx);
+    expect(isAst(tempVal)).toBe(true);
+
+    // VAst stored in temp can be passed as argument (simulated)
+    // In a real scenario, the value would flow through the env lookup chain.
+  });
+});

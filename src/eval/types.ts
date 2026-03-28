@@ -260,6 +260,35 @@ export interface EvalHandlers {
     transform: string | null,
     env: Env,
   ) => Promise<string>;
+
+  /**
+   * AST operation primitive dispatched from evalCode when Rhai code calls
+   * `__ast_op__("op", args...)`.
+   *
+   * Per goal.txt §19.5: the runtime must be able to read, construct, transform,
+   * and return AST values as evaluator-visible primitives over the canonical Value
+   * model.  This method is the single dispatch point for all such operations.
+   *
+   * Task 107: Expose AST read, construct, and transform operations as
+   * evaluator-visible primitives over the canonical Value model.
+   *
+   * Supported operations:
+   *   - "kind":      readAst.kind → returns the node kind as a string
+   *   - "children":   readAst.children → returns a list of VAst child nodes
+   *   - "construct":  constructAst(kind, attrs?, children?) → returns a new VAst
+   *   - "escape":    escape a Value to a QCODE/QFRef/QScriptRef Ast node
+   *   - "is_ast":    test whether a Value is a VAst
+   *
+   * @param op    The operation name (kind | children | construct | escape | is_ast).
+   * @param args  Operation-specific arguments (varies by op).
+   * @param env   The current lexical environment.
+   * @returns The operation result as a Value.
+   */
+  readonly astOp?: (
+    op: string,
+    args: unknown[],
+    env: Env,
+  ) => Value | Promise<Value>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
