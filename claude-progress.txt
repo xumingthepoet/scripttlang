@@ -5419,3 +5419,46 @@ Verification:
 Next task: Task 139 (still the first unfinished task)
 
 Completion status: 140/209 tasks passing
+
+Session 7: Complete Tasks 139 and 141-150 macro/module frontier
+Date: 2026-03-29
+
+What I accomplished:
+- Added focused pipeline tests for Tasks 139 and 141-150, covering use-template
+  metadata emission, shared QAST expansion routing, deterministic runaway
+  diagnostics, expansion chains, compile helper blocks in macro bodies, lexical
+  sequencing for macro-injected directives, expanded-AST tooling access,
+  post-expand structural validation, attr retention/stripping, absolute/nested
+  module registration, and multi-module same-file compilation.
+- Fixed the expand pipeline so macro-injected script-context `if` / `while` /
+  `for_each` bodies validate against script node sets instead of compile-block
+  node sets, and added a second validation gate immediately after macro
+  expansion before normalization begins.
+- Tightened macro expansion diagnostics by threading `expansionChain` through
+  pipeline errors and enforcing a deterministic macro step budget for runaway
+  expansion.
+- Fixed `invokeMacroBody()` so direct AST values returned from macro helper code
+  are emitted correctly, and so macro-definition children are only preprocessed
+  for directive nodes (`alias/import/require/use`) while other helper nodes stay
+  deferred until invoke time.
+- Fixed the embedded-code `__ast_op__` fast path in the shared evaluator:
+  complex JS expressions with object/array literals now fall through to normal
+  JS evaluation instead of hitting the old Rhai-style helper parser, and the
+  helper parser now aborts cleanly on unsupported tokens instead of spinning.
+- Updated validation to allow `code vars` / `code funcs` and `return code`,
+  and refreshed normalize/validate fixtures that still depended on old illegal
+  module-level macro output or old function-body assumptions.
+
+Verification:
+- Targeted macro frontier tests:
+  `npx vitest run src/pipeline/pipeline.test.ts -t 'Task 139:|Task 141:|Task 142:|Task 143:|Task 144:|Task 145:|Task 146:|Task 147:|Task 148:|Task 149:|Task 150:'`
+- Targeted regressions:
+  `npx vitest run src/eval/index.test.ts -t 'Task 107:'`
+  `npx vitest run src/pipeline/pipeline.test.ts -t 'Task 120:|Task 122:|Task 125:|Task 126:|Task 127:|Task 136:|Task 137:|Task 140:|Task 140_1:'`
+  `npx vitest run src/normalize/index.test.ts -t 'normalized AST has no directive nodes|complex nested structure: all nodes are core nodes'`
+  `npx vitest run src/validate/index.test.ts -t 'unexpected .* attr on code|unexpected .* attr on return'`
+- Final verification: `npm run check` passed (1882 tests)
+
+Next task: Task 151
+
+Completion status: 151/209 tasks passing

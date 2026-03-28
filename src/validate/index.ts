@@ -169,14 +169,14 @@ const ALLOWED_ATTRS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [QAST_KIND.INPUT, new Set(["bind", "prompt", "transform"])],
   [QAST_KIND.CALL, new Set(["script"])],
   [QAST_KIND.GOTO, new Set(["script"])],
-  [QAST_KIND.RETURN, new Set()],
+  [QAST_KIND.RETURN, new Set(["code"])],
   // Module directives
   [QAST_KIND.ALIAS, new Set(["as", "from"])],
   [QAST_KIND.IMPORT, new Set(["function", "from"])],
   [QAST_KIND.REQUIRE, new Set(["module"])],
   [QAST_KIND.USE, new Set(["module", "opts"])],
   // Code block
-  [QAST_KIND.CODE, new Set(["text"])],
+  [QAST_KIND.CODE, new Set(["text", "vars", "funcs"])],
   // Quote / unquote
   [QAST_KIND.QUOTE, new Set()],
   [QAST_KIND.UNQUOTE, new Set(["code"])],
@@ -279,11 +279,17 @@ function validateAttrs(node: QAst, errors: ValidationError[]): void {
  */
 export function validateQast(root: QAst): ValidationError[] {
   const errors: ValidationError[] = [];
-  walk(root, errors);
+  walk(root, errors, "compile");
   return errors;
 }
 
-function walk(node: QAst, errors: ValidationError[]): void {
+type ValidationContext = "compile" | "script";
+
+function walk(
+  node: QAst,
+  errors: ValidationError[],
+  context: ValidationContext,
+): void {
   // Validate attributes first — applies to every node kind.
   validateAttrs(node, errors);
   switch (node.kind) {
@@ -298,7 +304,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
         validateFileTopItems(topItems, errors);
         // Recurse into container children without double-validating via COMPILE_BLOCK
         for (const child of topItems.children) {
-          recurseChild(child, errors);
+          recurseChild(child, errors, "compile");
         }
       }
       break;
@@ -308,7 +314,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
     case QAST_KIND.COMPILE_BLOCK: {
       validateCompileBlockItems(node, errors);
       for (const child of node.children) {
-        walk(child, errors);
+        walk(child, errors, "compile");
       }
       break;
     }
@@ -318,7 +324,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
       validateModuleChildren(node, errors);
       for (const child of node.children) {
         // Module children that are themselves containers need recursive validation
-        walk(child, errors);
+        walk(child, errors, "compile");
       }
       break;
     }
@@ -327,7 +333,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
     case QAST_KIND.SCRIPT: {
       validateScriptItems(node, errors);
       for (const child of node.children) {
-        walk(child, errors);
+        walk(child, errors, "script");
       }
       break;
     }
@@ -339,7 +345,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
     case QAST_KIND.FUNCTION: {
       validateFunctionItems(node, errors);
       for (const child of node.children) {
-        walk(child, errors);
+        walk(child, errors, "compile");
       }
       break;
     }
@@ -348,19 +354,31 @@ function walk(node: QAst, errors: ValidationError[]): void {
     case QAST_KIND.MACRO: {
       validateCompileBlockItems(node, errors);
       for (const child of node.children) {
-        walk(child, errors);
+        walk(child, errors, "compile");
       }
       break;
     }
 
-    // ── if / while / for_each / input: children are compile block items ──
+    // ── if / while / for_each: children follow the surrounding context ───
     case QAST_KIND.IF:
     case QAST_KIND.WHILE:
-    case QAST_KIND.FOR_EACH:
+    case QAST_KIND.FOR_EACH: {
+      if (context === "script") {
+        validateScriptItems(node, errors);
+      } else {
+        validateCompileBlockItems(node, errors);
+      }
+      for (const child of node.children) {
+        walk(child, errors, context);
+      }
+      break;
+    }
+
+    // ── input body remains a compile helper block ─────────────────────────
     case QAST_KIND.INPUT: {
       validateCompileBlockItems(node, errors);
       for (const child of node.children) {
-        walk(child, errors);
+        walk(child, errors, "compile");
       }
       break;
     }
@@ -385,7 +403,7 @@ function walk(node: QAst, errors: ValidationError[]): void {
       // recurse into group children if needed.
       if (node.kind === QAST_KIND.GROUP) {
         for (const child of node.children) {
-          walk(child, errors);
+          walk(child, errors, context);
         }
       }
       break;
@@ -518,7 +536,11 @@ function validateFileTopItems(
  *
  * Only container nodes with their own validation rules need recursion.
  * Leaf nodes (temp, text, code, etc.) have no children to recurse into. */
-function recurseChild(child: QAst, errors: ValidationError[]): void {
+function recurseChild(
+  child: QAst,
+  errors: ValidationError[],
+  context: ValidationContext,
+): void {
   switch (child.kind) {
     // Container children that have their own validation rules
     case QAST_KIND.MODULE:
@@ -534,7 +556,7 @@ function recurseChild(child: QAst, errors: ValidationError[]): void {
     case QAST_KIND.IMPORT:
     case QAST_KIND.REQUIRE:
     case QAST_KIND.USE: {
-      walk(child, errors);
+      walk(child, errors, context);
       break;
     }
     // Leaf / expression nodes: no container children to recurse into

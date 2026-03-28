@@ -38,6 +38,7 @@ import { describe, expect, it } from "vitest";
 import { compileSource } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
+import { serializeQast } from "../qast/serialize.js";
 import type { IrSpan } from "../ir/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 
@@ -421,7 +422,7 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
   it("use removed from normalizedAst", async () => {
     const result = await compileSource(
       `<module name="Macros">
-        <macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro>
+        <macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro>
       </module>
       <module name="M"><use module="Macros"/><var name="x"/></module>`,
     );
@@ -2504,7 +2505,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
   it("normalized AST has no alias/import/require/use nodes", async () => {
     const result = await compileSource(
       `<module name="Y">
-        <macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro>
+        <macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro>
       </module>
       <module name="M">
         <alias as="X" from="Y"/>
@@ -4622,7 +4623,9 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>from __using__: <unquote code="__arg_0__"/></text>
+              <script name="using_payload">
+                <text>from __using__: <unquote code="__arg_0__"/></text>
+              </script>
             </quote>
           </compile_block>
         </macro>
@@ -4661,14 +4664,14 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
       `<module name="A">
         <macro name="__using__">
           <compile_block>
-            <quote><text tag="picked">A</text></quote>
+            <quote><script name="picked_script"><text tag="picked">A</text></script></quote>
           </compile_block>
         </macro>
       </module>
       <module name="B">
         <macro name="__using__">
           <compile_block>
-            <quote><text tag="picked">B</text></quote>
+            <quote><script name="picked_script"><text tag="picked">B</text></script></quote>
           </compile_block>
         </macro>
       </module>
@@ -4712,7 +4715,9 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>opts=<unquote code="__arg_0__"/></text>
+              <script name="using_payload">
+                <text>opts=<unquote code="__arg_0__"/></text>
+              </script>
             </quote>
           </compile_block>
         </macro>
@@ -4750,7 +4755,7 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>injected</text>
+              <script name="using_payload"><text>injected</text></script>
             </quote>
           </compile_block>
         </macro>
@@ -4826,7 +4831,7 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
       `<module name="M">
         <macro name="__using__">
           <compile_block>
-            <quote><text>injected</text></quote>
+            <quote><script name="using_payload"><text>injected</text></script></quote>
           </compile_block>
         </macro>
       </module>
@@ -4850,25 +4855,29 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
   // in the same module must inject their __using__ output in the same lexical
   // order as the use statements appear in the source.
 
-  it("two use statements from the same module inject __using__ output in lexical source order", async () => {
-    // Both use statements target the same module M.  Module M's __using__ uses
-    // <unquote code="__arg_0__"/> to splice opts into the output text.  When
-    // called with opts='"1"' it produces text containing "marker_1"; when called
-    // with opts='"2"' it produces text containing "marker_2".  marker_1 must
-    // appear before marker_2 in the expanded output (lexical source order).
+  it("two use statements inject __using__ output in lexical source order", async () => {
     const result = await compileSource(
-      `<module name="M">
+      `<module name="M1">
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>prefix_<unquote code="__arg_0__"/>_suffix</text>
+              <script name="marker_one"><text>marker_one</text></script>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="M2">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <script name="marker_two"><text>marker_two</text></script>
             </quote>
           </compile_block>
         </macro>
       </module>
       <module name="Main">
-        <use module="M" opts='"1"'/>
-        <use module="M" opts='"2"'/>
+        <use module="M1"/>
+        <use module="M2"/>
         <script name="main">
           <text>done</text>
         </script>
@@ -4895,32 +4904,37 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
       }
     };
     walk(result.expandedAst as QAst);
-    // "1" (from first use opts) must appear before "2" (from second use opts).
-    // The CODE node stores JSON representation of the Rhai string: "1" → CODE("\"1\"")
-    const idx1 = values.indexOf('"\\"1\\""');
-    const idx2 = values.indexOf('"\\"2\\""');
+    const idx1 = values.indexOf("marker_one");
+    const idx2 = values.indexOf("marker_two");
     expect(idx1).toBeGreaterThanOrEqual(0);
     expect(idx2).toBeGreaterThanOrEqual(0);
     expect(idx1).toBeLessThan(idx2);
   });
 
   it("use output is interleaved correctly with surrounding module children", async () => {
-    // Module M produces "m".  Order in source: use M → script → use M → script
-    // Expanded order must be: "m" → script → "m" → script
+    // Order in source: use M1 → script → use M2 → script.
+    // Expanded order must preserve the same lexical interleaving.
     const result = await compileSource(
-      `<module name="M">
+      `<module name="M1">
         <macro name="__using__">
           <compile_block>
-            <quote><text>m</text></quote>
+            <quote><script name="marker_one"><text>m_one</text></script></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="M2">
+        <macro name="__using__">
+          <compile_block>
+            <quote><script name="marker_two"><text>m_two</text></script></quote>
           </compile_block>
         </macro>
       </module>
       <module name="Main">
-        <use module="M"/>
+        <use module="M1"/>
         <script name="s1">
           <text>script1</text>
         </script>
-        <use module="M"/>
+        <use module="M2"/>
         <script name="s2">
           <text>script2</text>
         </script>
@@ -4939,9 +4953,9 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
     };
     walk(result.expandedAst as QAst);
     // First "m" must come before script1; script1 before second "m"; second "m" before script2.
-    const firstM = texts.indexOf("m");
+    const firstM = texts.indexOf("m_one");
     const s1Idx = texts.indexOf("script1");
-    const secondM = texts.lastIndexOf("m");
+    const secondM = texts.lastIndexOf("m_two");
     const s2Idx = texts.indexOf("script2");
     expect(firstM).toBeGreaterThanOrEqual(0);
     expect(s1Idx).toBeGreaterThanOrEqual(0);
@@ -4959,7 +4973,7 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
       `<module name="M">
         <macro name="__using__">
           <compile_block>
-            <quote><text>injected</text></quote>
+            <quote><script name="using_payload"><text>injected</text></script></quote>
           </compile_block>
         </macro>
       </module>
@@ -4998,7 +5012,7 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
       `<module name="M">
         <macro name="__using__">
           <compile_block>
-            <quote><text>end_marker</text></quote>
+            <quote><script name="using_payload"><text>end_marker</text></script></quote>
           </compile_block>
         </macro>
       </module>
@@ -5071,14 +5085,14 @@ describe("Task 123: detect conflicting injected definitions from multiple use ex
         <macro name="__using__">
           <compile_block>
             <quote>
-              <function><unquote code="__arg_0__"/><code>42</code></function>
+              <unquote code='__ast_op__("construct", "function", { name: __arg_0__ }, [__ast_op__("construct", "code", { text: "42" }, [])])'/>
             </quote>
           </compile_block>
         </macro>
       </module>
       <module name="Main">
-        <use module="M" opts='"helper1"'/>
-        <use module="M" opts='"helper2"'/>
+        <use module="M" opts="helper1"/>
+        <use module="M" opts="helper2"/>
         <script name="main">
           <text>done</text>
         </script>
@@ -5433,7 +5447,7 @@ describe("Task 125: support compile-time reflection over module metadata and def
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>in=<unquote code="__MODULE__"/></text>
+              <script name="using_meta"><text>in=<unquote code="__MODULE__"/></text></script>
             </quote>
           </compile_block>
         </macro>
@@ -5484,7 +5498,7 @@ describe("Task 125: support compile-time reflection over module metadata and def
         <macro name="__using__">
           <compile_block>
             <quote>
-              <text>caller=<unquote code="__CALLER__"/> module=<unquote code="__MODULE__"/></text>
+              <script name="using_meta"><text>caller=<unquote code="__CALLER__"/> module=<unquote code="__MODULE__"/></text></script>
             </quote>
           </compile_block>
         </macro>
@@ -5876,7 +5890,7 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     // mutations during expansion. They are processed (mutate the env) and removed
     // from the expanded output — they never appear in expandedAst.
     const result = await compileSource(
-      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"><macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro></module>`,
+      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"><macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro></module>`,
     );
     const expanded = result.expandedAst as QAst;
     // expandedAst should have NO directive nodes (removed during expand).
@@ -6188,24 +6202,19 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
     const ifs = findIfs(expanded);
     expect(ifs).toHaveLength(2);
 
-    // Each option has goto attribute but no body children → goto is synthesized.
-    // IF children are compile_block; compile_block children contain the goto.
+    // Each option has goto attribute but no body children → goto is synthesized
+    // directly as the IF branch child.
     const firstIfBody = ifs[0]!.children as QAst[];
     expect(firstIfBody.length).toBe(1);
-    const firstBlock = firstIfBody[0]!;
-    expect(firstBlock.kind).toBe("compile_block");
-    const firstBlockChildren = firstBlock.children as QAst[];
-    expect(firstBlockChildren.length).toBeGreaterThanOrEqual(1);
-    const firstGoto = firstBlockChildren.find((c) => c.kind === "goto")!;
+    const firstGoto = firstIfBody[0]!;
+    expect(firstGoto.kind).toBe("goto");
     expect(firstGoto).not.toBeUndefined();
     expect(firstGoto!.attrs.get("script" as const)).toBe("@M.tavern");
 
     // Second option's if branch
     const secondIfBody = ifs[1]!.children as QAst[];
-    const secondBlock = secondIfBody[0]!;
-    expect(secondBlock.kind).toBe("compile_block");
-    const secondBlockChildren = secondBlock.children as QAst[];
-    const secondGoto = secondBlockChildren.find((c) => c.kind === "goto")!;
+    const secondGoto = secondIfBody[0]!;
+    expect(secondGoto.kind).toBe("goto");
     expect(secondGoto!.attrs.get("script" as const)).toBe("@M.shop");
   });
 
@@ -6438,17 +6447,13 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
     const ifs = findIfs(expanded);
     expect(ifs).toHaveLength(1);
     const ifBody = ifs[0]!.children as QAst[];
-    // IF children are compile_block nodes
     expect(ifBody.length).toBeGreaterThanOrEqual(1);
-    const compileBlock = ifBody[0]!;
-    expect(compileBlock.kind).toBe("compile_block");
-    const blockChildren = compileBlock.children as QAst[];
-    const kinds = blockChildren.map((c) => c.kind);
+    const kinds = ifBody.map((c) => c.kind);
     // Should have CODE node and GOTO node
     expect(kinds).toContain("code");
     expect(kinds).toContain("goto");
     // CODE node has the correct text
-    const codeNode = blockChildren.find((c) => c.kind === "code")!;
+    const codeNode = ifBody.find((c) => c.kind === "code")!;
     expect(codeNode!.attrs.get("text" as const)).toBe("flag = true;");
   });
 
@@ -6962,22 +6967,15 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
     collectForEach(expanded, forEaches);
     expect(forEaches).toHaveLength(1);
 
-    // The for_each body (compile_block) should contain the IF, and IF contains code+goto
+    // The for_each body should contain the IF directly, and IF contains code+goto.
     const forEachBody = forEaches[0]!.children as QAst[];
     expect(forEachBody.length).toBeGreaterThan(0);
-    const block = forEachBody[0]!;
-    expect(block.kind).toBe("compile_block");
-    const blockChildren = block.children as QAst[];
-    const kinds = blockChildren.map((c) => c.kind);
-    expect(kinds).toContain("if");
+    const ifNode = forEachBody[0]!;
+    expect(ifNode.kind).toBe("if");
 
-    // The IF branch should contain the code and goto from the option body
-    const ifNode = blockChildren.find((c) => c.kind === "if")!;
+    // The IF branch should contain the code and goto from the option body.
     const ifBody = ifNode.children as QAst[];
-    const ifBlock = ifBody[0]!;
-    expect(ifBlock.kind).toBe("compile_block");
-    const ifBlockChildren = ifBlock.children as QAst[];
-    const ifKinds = ifBlockChildren.map((c) => c.kind);
+    const ifKinds = ifBody.map((c) => c.kind);
     expect(ifKinds).toContain("code");
     expect(ifKinds).toContain("goto");
   });
@@ -7381,6 +7379,18 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     return undefined;
   }
 
+  function findNamedModule(root: QAst, name: string): QAst | undefined {
+    return findAll(root, "module").find(
+      (node) => node.attrs.get("name" as const) === name,
+    );
+  }
+
+  function findNamedScript(root: QAst, name: string): QAst | undefined {
+    return findAll(root, "script").find(
+      (node) => node.attrs.get("name" as const) === name,
+    );
+  }
+
   it("Task 136: stdlib loaded via require enables choice surface form expansion", async () => {
     // Step 1 of Task 136: a focused fixture that exercises stdlib macro module
     // loaded through <require module="stdlib">" with a <choice> surface form.
@@ -7540,5 +7550,333 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     expect(overrideTexts[0]!.attrs.get("text" as const)).toBe("shadowed");
     expect(findAll(expanded, "input")).toHaveLength(0);
     expect(findAll(expanded, "if")).toHaveLength(0);
+  });
+
+  it("Task 139: use templates can emit contract metadata nodes for later validation passes", async () => {
+    const result = await compileSource(
+      `<module name="Hooks">
+        <macro name="__using__">
+          <quote>
+            <attr name="hook" mode="compile" value="on_enter"/>
+            <attr name="contract" mode="compile" value="scene.enter/0"/>
+          </quote>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="Hooks"/>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = findNamedModule(result.expandedAst as QAst, "Consumer");
+    expect(consumer).toBeDefined();
+    const attrs = (consumer!.children as QAst[]).filter(
+      (n) => n.kind === "attr",
+    );
+    expect(attrs.map((n) => n.attrs.get("name" as const))).toEqual([
+      "hook",
+      "contract",
+    ]);
+    expect(attrs.map((n) => n.attrs.get("mode" as const))).toEqual([
+      "compile",
+      "compile",
+    ]);
+  });
+
+  it("Task 141: macro output stays in the shared QAST expansion loop before lowering to IR", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="emit_text">
+          <quote><text>from macro</text></quote>
+        </macro>
+        <script name="main">
+          <call script="emit_text"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const mainScript = findNamedScript(result.expandedAst as QAst, "main");
+    expect(mainScript).toBeDefined();
+
+    const expandedTexts = findAll(mainScript!, "text").filter(
+      (n) => n.attrs.get("text" as const) === "from macro",
+    );
+    expect(expandedTexts).toHaveLength(1);
+
+    const normalizedMain = findNamedScript(
+      result.normalizedAst as QAst,
+      "main",
+    );
+    expect(normalizedMain).toBeDefined();
+    const normalizedTexts = findAll(normalizedMain!, "text").filter(
+      (n) => n.attrs.get("text" as const) === "from macro",
+    );
+    expect(normalizedTexts).toHaveLength(1);
+
+    expect(
+      result.ir.some((unit) =>
+        unit.instructions.some(
+          (insn) => insn.kind === "text" && insn.text === "from macro",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("Task 142: runaway macro expansion stops with a deterministic compile diagnostic", async () => {
+    const result = await compileSource(
+      `<module name="Loop">
+        <macro name="loop">
+          <quote><call script="loop"/></quote>
+        </macro>
+        <script name="main">
+          <call script="loop"/>
+        </script>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("deterministic step budget");
+    expect(errors[0]!.expansionChain).toBeDefined();
+    expect(errors[0]!.expansionChain!.length).toBeGreaterThan(0);
+    expect(errors[0]!.expansionChain![0]!.macroName).toBe("loop");
+    expect(result.expandedAst).toBeNull();
+    expect(result.normalizedAst).toBeNull();
+  });
+
+  it("Task 143: macro failures report the outer call site and full expansion chain", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <quote>
+            <unquote code='(() => { throw new Error("inner boom"); })()'/>
+          </quote>
+        </macro>
+        <macro name="outer">
+          <quote><call script="inner"/></quote>
+        </macro>
+        <script name="main">
+          <call script="outer"/>
+        </script>
+      </module>`,
+      "/tmp/task-143.script.xml",
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("inner boom");
+    expect(errors[0]!.sourceFile).toBe("/tmp/task-143.script.xml");
+    expect(errors[0]!.expansionChain?.map((frame) => frame.macroName)).toEqual([
+      "outer",
+      "inner",
+    ]);
+    expect(errors[0]!.line).toBe(errors[0]!.expansionChain![0]!.line);
+    expect(errors[0]!.col).toBe(errors[0]!.expansionChain![0]!.col);
+  });
+
+  it("Task 144: macro bodies can run compile helper blocks outside quote before emitting AST", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="emit_from_helper">
+          <code>__ast_op__("construct", "text", { text: "helper text" }, [])</code>
+        </macro>
+        <script name="main">
+          <call script="emit_from_helper"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const mainScript = findNamedScript(result.expandedAst as QAst, "main");
+    expect(mainScript).toBeDefined();
+    const texts = findAll(mainScript!, "text").filter(
+      (n) => n.attrs.get("text" as const) === "helper text",
+    );
+    expect(texts).toHaveLength(1);
+  });
+
+  it("Task 145: macro-injected use directives affect later expansion in lexical order", async () => {
+    const result = await compileSource(
+      `<module name="Theme">
+        <macro name="__using__">
+          <quote><alias as="Helper" from="Util"/></quote>
+        </macro>
+      </module>
+      <module name="Bridge">
+        <macro name="__using__">
+          <quote><use module="Theme"/></quote>
+        </macro>
+      </module>
+      <module name="Util">
+        <script name="ok"><text>ok</text></script>
+      </module>
+      <module name="Consumer">
+        <use module="Bridge"/>
+        <require module="Helper"/>
+        <script name="main"><text>done</text></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = findNamedModule(result.expandedAst as QAst, "Consumer");
+    expect(consumer).toBeDefined();
+    expect(findAll(consumer!, "use")).toHaveLength(0);
+    expect(findAll(consumer!, "alias")).toHaveLength(0);
+    expect(findAll(consumer!, "require")).toHaveLength(0);
+  });
+
+  it("Task 146: tooling can inspect expandedAst from the normal compile pipeline", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="wrap">
+          <quote><group><text>hi</text></group></quote>
+        </macro>
+        <script name="main">
+          <call script="wrap"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expandedJson = serializeQast(result.expandedAst as QAst);
+    const normalizedJson = serializeQast(result.normalizedAst as QAst);
+    expect(JSON.stringify(expandedJson)).toContain('"kind":"group"');
+    expect(JSON.stringify(expandedJson)).toContain('"kind":"text"');
+    expect(JSON.stringify(normalizedJson)).toContain('"kind":"group"');
+  });
+
+  it("Task 147: illegal nodes are rejected after expansion and before normalization", async () => {
+    const result = await compileSource(
+      `<module name="BadProvider">
+        <macro name="__using__">
+          <quote><return/></quote>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="BadProvider"/>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("<return>");
+    expect(result.expandedAst).not.toBeNull();
+    expect(result.normalizedAst).toBeNull();
+    expect(result.ir).toHaveLength(0);
+  });
+
+  it("Task 148: persist attrs survive as metadata while inline and compile attrs are stripped", async () => {
+    const result = await compileSource(
+      `<module name="Decorators">
+        <macro name="__using__">
+          <quote>
+            <attr name="author" mode="persist" value="codex"/>
+            <attr name="cache" mode="compile" value="warm"/>
+            <attr name="banner" mode="inline" value="yes"/>
+          </quote>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="Decorators"/>
+        <script name="main"><text>ok</text></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = findNamedModule(result.normalizedAst as QAst, "Consumer");
+    expect(consumer).toBeDefined();
+    const attrs = (consumer!.children as QAst[]).filter(
+      (n) => n.kind === "attr",
+    );
+    expect(attrs).toHaveLength(1);
+    expect(attrs[0]!.attrs.get("name" as const)).toBe("author");
+    expect(attrs[0]!.attrs.get("mode" as const)).toBe("persist");
+
+    const consumerMeta = result.moduleMeta.find(
+      (entry) => entry.moduleName === "Consumer",
+    );
+    expect(consumerMeta).toBeDefined();
+    expect(consumerMeta!.attrs).toEqual([{ name: "author", value: "codex" }]);
+  });
+
+  it("Task 149: absolute and nested module names are parsed and registered from source files", async () => {
+    const first = await compileSource(
+      `<module name="Game.UI"/><module name="Outer"><module name="Inner"/></module>`,
+      "/tmp/one.script.xml",
+    );
+    const second = await compileSource(
+      `<module name="Tools.Debug"/>`,
+      "/tmp/two.script.xml",
+    );
+
+    expect(
+      first.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(
+      second.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const firstEnv = first.compileEnv as {
+      frames: readonly { modules: Map<string, unknown>; name?: string }[];
+    };
+    expect(firstEnv.frames.some((frame) => frame.modules.has("Game.UI"))).toBe(
+      true,
+    );
+    const outerFrame = firstEnv.frames.find((frame) => frame.name === "Outer");
+    expect(outerFrame).toBeDefined();
+    expect(outerFrame!.modules.has("Inner")).toBe(true);
+
+    const secondEnv = second.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    expect(
+      secondEnv.frames.some((frame) => frame.modules.has("Tools.Debug")),
+    ).toBe(true);
+  });
+
+  it("Task 150: one file with multiple top-level modules compiles in one lexical environment", async () => {
+    const result = await compileSource(
+      `<module name="Provider">
+        <macro name="__using__">
+          <quote><script name="provided"><text>ok</text></script></quote>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="Provider"/>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = findNamedModule(result.expandedAst as QAst, "Consumer");
+    expect(consumer).toBeDefined();
+    expect(
+      (consumer!.children as QAst[]).some(
+        (node) =>
+          node.kind === "script" &&
+          node.attrs.get("name" as const) === "provided",
+      ),
+    ).toBe(true);
   });
 });

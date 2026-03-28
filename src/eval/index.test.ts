@@ -4110,7 +4110,7 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
 
   // ── __MODULE__ is exposed in macro body ────────────────────────────────────
 
-  it("evalCode receives the module name inside a macro body", async () => {
+  it("compile phase registers macros without evaluating their bodies", async () => {
     const { handlers, evalLog } = makeModuleAwareHandlers();
     const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
 
@@ -4121,10 +4121,7 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
 
     await evaluate(mod, ctx);
 
-    // The code inside the macro body should see the enclosing module name "Game".
-    expect(evalLog).toHaveLength(1);
-    expect(evalLog[0]!.code).toBe("__MODULE__");
-    expect(evalLog[0]!.moduleName).toBe("Game");
+    expect(evalLog).toHaveLength(0);
   });
 
   // ── __MODULE__ via setModuleContext ───────────────────────────────────────
@@ -4367,7 +4364,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     expect(evalLog[0]!.callerName).toBe("OriginalCaller");
   });
 
-  it("__CALLER__ via macro body: caller set before macro body is evaluated", async () => {
+  it("__CALLER__ is not evaluated during compile-phase macro registration", async () => {
     // This models the real scenario: a macro is invoked from module "Client",
     // the macro expander calls setCallerContext(env, clientModuleRef), then
     // evaluates the macro body where __CALLER__ should be "Client".
@@ -4392,10 +4389,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
 
     await evaluate(mod, ctx);
 
-    // The macro body evaluated __CALLER__ and should see "Client" as the caller.
-    expect(evalLog).toHaveLength(1);
-    expect(evalLog[0]!.code).toBe("__CALLER__");
-    expect(evalLog[0]!.callerName).toBe("Client");
+    expect(evalLog).toHaveLength(0);
   });
 });
 

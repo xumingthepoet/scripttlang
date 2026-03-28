@@ -422,11 +422,12 @@ async function evalCodeWithSpan(
   node: QAst,
 ): Promise<Value> {
   try {
-    // Task 107: dispatch __ast_op__("op", args...) calls to handlers.astOp.
-    // This makes AST read/construct/transform available as evaluator-visible
-    // primitives callable from Rhai code via evalCode.
+    // Task 107 fast path: dispatch simple __ast_op__("op", args...) calls to
+    // handlers.astOp. Complex JS-backed expressions must fall through to the
+    // normal evalCode handler so object/array literals are parsed by the
+    // embedded language rather than by the old helper-call parser.
     const astOp = ctx.handlers.astOp;
-    if (astOp !== undefined && code.startsWith("__ast_op__(")) {
+    if (astOp !== undefined && shouldUseAstOpFastPath(code)) {
       const result = parseAndDispatchAstOp(code, ctx.env, astOp);
       return result instanceof Promise ? await result : result;
     }
@@ -453,6 +454,11 @@ async function evalCodeWithSpan(
       callStack,
     );
   }
+}
+
+function shouldUseAstOpFastPath(code: string): boolean {
+  if (!code.startsWith("__ast_op__(")) return false;
+  return !/[{}[\]]|=>|;/.test(code);
 }
 
 /**
@@ -537,7 +543,11 @@ function parseAndDispatchAstOp(
       let ident = "";
       while (idx < inner.length && /[a-zA-Z0-9_]/.test(inner[idx]!))
         ident += inner[idx++];
-      if (ident) args.push(ident);
+      if (ident) {
+        args.push(ident);
+        continue;
+      }
+      return vNull();
     }
   }
 
@@ -994,6 +1004,9 @@ export async function evaluate(
 
     const callableEnv = registerMacro(ctx.env, name, node);
     const macCtx = { ...ctx, env: callableEnv };
+    if (ctx.phase === PHASE.COMPILE) {
+      return { value: vNull(), ctx: macCtx };
+    }
     // Task 111: Evaluate macro body during registration EXCEPT for <quote> nodes.
     // Quote nodes contain <unquote> which require macro arguments (bound to __arg_N__
     // at invoke time). Evaluating quote during registration would process unquote

@@ -1413,14 +1413,14 @@ describe("validateQast — attribute validation (Task 43)", () => {
     );
   });
 
-  it("rejects an unexpected 'x' attr on return (return has no valid attrs)", () => {
+  it("rejects an unexpected 'x' attr on return (return only allows code)", () => {
     const s = script("main", [node(QAST_KIND.RETURN)], 0);
     const retNode = s.children[0] as QAst;
     (retNode.attrs as Map<string, unknown>).set("x", "val");
     const errors = validateQast(s);
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toBe(
-      `unexpected attribute "x" on <${QAST_KIND.RETURN}>; allowed: (none)`,
+      `unexpected attribute "x" on <${QAST_KIND.RETURN}>; allowed: code`,
     );
   });
 
@@ -1586,7 +1586,7 @@ describe("validateQast — attribute validation (Task 43)", () => {
     const errors = validateQast(cb);
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toBe(
-      `unexpected attribute "bad" on <${QAST_KIND.CODE}>; allowed: text`,
+      `unexpected attribute "bad" on <${QAST_KIND.CODE}>; allowed: text, vars, funcs`,
     );
   });
 

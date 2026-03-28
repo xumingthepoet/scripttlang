@@ -1765,7 +1765,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies emit hook or contract metadata from use templates for later module validation passes."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 140,
@@ -1798,7 +1798,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 142,
@@ -1816,7 +1816,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 143,
@@ -1827,7 +1827,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies report macro failures at call-site spans with the expansion chain and one primary error cause."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 144,
@@ -1838,7 +1838,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies allow macro bodies to run compile helper blocks outside quote without creating a second evaluator model."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 145,
@@ -1849,7 +1849,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies honor lexical sequencing when macro-injected alias, import, require, and use forms affect later expansion."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 146,
@@ -1860,7 +1860,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies expose expanded AST to tooling and REPL without requiring a second compilation strategy."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 147,
@@ -1871,7 +1871,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies validate that illegal nodes do not remain after macro expansion and before normalization begins."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 148,
@@ -1882,7 +1882,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies preserve persist attrs while stripping inline and compile attrs after expansion and validation."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 149,
@@ -1893,7 +1893,7 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies parse and register absolute and nested module names across one or many source files."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 150,
@@ -1904,7 +1904,7 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies compile a file containing multiple top-level modules in the same source-order lexical environment."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 151,

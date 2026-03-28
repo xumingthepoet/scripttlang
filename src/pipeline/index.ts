@@ -87,6 +87,108 @@ import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
 // ─────────────────────────────────────────────────────────────────────────────
 
+interface MacroExpansionFrame {
+  readonly macroName: string;
+  readonly line: number;
+  readonly col: number;
+  readonly offset: number;
+  readonly sourceFile?: string;
+}
+
+interface MacroExpansionState {
+  remainingMacroSteps: number;
+  readonly chain: MacroExpansionFrame[];
+}
+
+interface MacroExpansionErrorShape {
+  readonly message: string;
+  readonly span: {
+    readonly line: number;
+    readonly col: number;
+    readonly offset: number;
+  };
+  readonly sourceFile?: string;
+  readonly expansionChain: readonly MacroExpansionFrame[];
+}
+
+function isMacroExpansionError(err: unknown): err is MacroExpansionErrorShape {
+  return (
+    err !== null &&
+    typeof err === "object" &&
+    "expansionChain" in err &&
+    Array.isArray((err as { expansionChain?: unknown }).expansionChain) &&
+    "span" in err
+  );
+}
+
+function macroExpansionFrame(
+  macroName: string,
+  callNode: QAst,
+): MacroExpansionFrame {
+  return Object.freeze({
+    macroName,
+    line: callNode.meta.span.start.line,
+    col: callNode.meta.span.start.col,
+    offset: callNode.meta.span.offsets.start,
+    sourceFile: callNode.meta.sourceFile,
+  });
+}
+
+function makeMacroExpansionError(
+  message: string,
+  chain: readonly MacroExpansionFrame[],
+): MacroExpansionErrorShape {
+  const primary = chain[0];
+  return {
+    message,
+    span: primary
+      ? {
+          line: primary.line,
+          col: primary.col,
+          offset: primary.offset,
+        }
+      : { line: 1, col: 1, offset: 0 },
+    sourceFile: primary?.sourceFile,
+    expansionChain: Object.freeze([...chain]),
+  };
+}
+
+function wrapMacroExpansionError(
+  err: unknown,
+  chain: readonly MacroExpansionFrame[],
+): MacroExpansionErrorShape {
+  if (isMacroExpansionError(err)) {
+    return err;
+  }
+  if (err instanceof EvalCodeError) {
+    return makeMacroExpansionError(err.message, chain);
+  }
+  if (err !== null && typeof err === "object" && "message" in err) {
+    return makeMacroExpansionError(String(err.message), chain);
+  }
+  return makeMacroExpansionError(String(err), chain);
+}
+
+function makeRunawayExpansionError(
+  state: MacroExpansionState,
+): MacroExpansionErrorShape {
+  const chain =
+    state.chain.length > 0
+      ? state.chain
+      : [
+          Object.freeze({
+            macroName: "<expand>",
+            line: 1,
+            col: 1,
+            offset: 0,
+          }),
+        ];
+  return makeMacroExpansionError(
+    `macro expansion exceeded the deterministic step budget before reaching a fixpoint`,
+    chain,
+  );
+}
+
 /**
  * Expand quote/unquote nodes and macro calls in a QAST to fixpoint.
  *
@@ -104,6 +206,10 @@ import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   let current = root;
   let ctx = makeExpandCtx(compileEnv);
+  const state: MacroExpansionState = {
+    remainingMacroSteps: 100,
+    chain: [],
+  };
 
   let changed = true;
   let iterations = 0;
@@ -113,7 +219,7 @@ async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   while (changed && iterations < MAX_ITERATIONS) {
     iterations++;
     const prev = current;
-    const result = await expandNode(current, ctx);
+    const result = await expandNode(current, ctx, state);
     // expandNode returns {nodes, ctx}; the root FILE is always a single element.
     const expanded = result.nodes.length === 1 ? result.nodes[0]! : current;
     // Thread the context forward (macro invocations may accumulate env state).
@@ -121,6 +227,10 @@ async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
     // Check for fixpoint: did the AST change?
     changed = !astEqual(expanded, prev);
     current = expanded;
+  }
+
+  if (changed) {
+    throw makeRunawayExpansionError(state);
   }
 
   return current;
@@ -480,6 +590,74 @@ function tagMacroOrigin(
   }) as QAst;
 }
 
+async function invokeMacroBody(
+  macroNode: QAst,
+  macroName: string,
+  callNode: QAst,
+  macroCtx: EvalCtx,
+  state: MacroExpansionState,
+): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
+  if (state.remainingMacroSteps <= 0) {
+    throw makeRunawayExpansionError(state);
+  }
+  state.remainingMacroSteps--;
+  state.chain.push(macroExpansionFrame(macroName, callNode));
+
+  try {
+    const bodyChildren =
+      macroNode.children.length > 0 &&
+      macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+        ? (macroNode.children[0] as QAst).children
+        : macroNode.children;
+    const callSite = macroCallSite(callNode);
+
+    let currentCtx = macroCtx;
+    const allNodes: QAst[] = [];
+    let sawScalarOnlyResult = false;
+
+    for (const child of bodyChildren) {
+      const { value: childVal, ctx: childCtx } = await evaluate(
+        child,
+        currentCtx,
+      );
+      currentCtx = childCtx;
+      const childAst = asAstNode(childVal);
+      if (childAst !== undefined) {
+        const astNodesToExpand =
+          childAst.kind === QAST_KIND.GROUP ? childAst.children : [childAst];
+        const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
+          astNodesToExpand,
+          childCtx,
+          state,
+        );
+        allNodes.push(
+          ...childNodes.map((expandedNode) =>
+            tagMacroOrigin(expandedNode, macroName, callSite),
+          ),
+        );
+        currentCtx = childCtx2;
+        continue;
+      }
+      if (childVal !== null) {
+        sawScalarOnlyResult = true;
+      }
+    }
+
+    if (allNodes.length === 0 && sawScalarOnlyResult) {
+      throw new Error(
+        `Macro "${macroName}" produced values but no AST output. ` +
+          `Wrap emitted structure in <quote> or return Ast values from <unquote code="..."/>.`,
+      );
+    }
+
+    return { nodes: Object.freeze(allNodes), ctx: currentCtx };
+  } catch (error) {
+    throw wrapMacroExpansionError(error, state.chain);
+  } finally {
+    state.chain.pop();
+  }
+}
+
 function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
   const resolvedArgs = args.map((arg) => resolveAstOpArg(arg, env));
   switch (op) {
@@ -680,13 +858,14 @@ function makeExpandCtx(compileEnv: Env): EvalCtx {
 async function expandNode(
   node: QAst,
   ctx: EvalCtx,
+  state: MacroExpansionState,
 ): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
   // ── quote: evaluate unquote expressions, splice results ────────────────────
   if (node.kind === QAST_KIND.QUOTE) {
     // lowerQuote returns the GROUP node containing the quoted+unquoted children.
     const expanded = await lowerQuote(node.children, ctx, node.meta);
     // Expand the quoted children (may contain more quotes/macros → fixpoint loop).
-    return expandChildren(expanded.children, ctx);
+    return expandChildren(expanded.children, ctx, state);
   }
 
   // ── call: invoke macro if script is registered as a macro ─────────────────
@@ -755,68 +934,11 @@ async function expandNode(
         ...macroCtx,
         env: setCallerContext(macroCtx.env, ctx.env.currentModule),
       };
-
-      // Determine macro body: unwrap COMPILE_BLOCK if present.
-      const bodyChildren =
-        macroNode.children.length > 0 &&
-        macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-          ? (macroNode.children[0] as QAst).children
-          : macroNode.children;
       const macroName =
         (macroNode.attrs.get("name") as string | undefined) ??
         scriptName ??
         "<macro>";
-      const callSite = macroCallSite(node);
-      // Use current ctx.env (macros are registered in compileEnv during
-      // the compile evaluation phase that ran before expand).
-      // Evaluate all body children in sequence, threading the context.
-      // Each evaluate() call returns an updated ctx for the next child.
-      // We evaluate each child individually to capture all AST values
-      // (not just the last one from a sequence function).
-      // Task 113: Validate macro body before invocation.
-      // During macro registration (compile phase), non-quote children are evaluated.
-      // Macro invocation still requires quoted AST output, so reject bare helper
-      // blocks here until Task 144 broadens the allowed invocation model.
-      const nonQuoteChildren = bodyChildren.filter(
-        (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
-      );
-      if (nonQuoteChildren.length > 0) {
-        throw new Error(
-          `Macro "${macroName}" has non-<quote> body children (${nonQuoteChildren.length}). ` +
-            `Macro bodies must produce AST via <quote>. ` +
-            `Did you forget to wrap output in <quote>, or use <code> instead of <quote><code>…</quote>?`,
-        );
-      }
-
-      let currentCtx = macroCtx;
-      const allNodes: QAst[] = [];
-      for (const child of bodyChildren) {
-        const { value: childVal, ctx: childCtx } = await evaluate(
-          child,
-          currentCtx,
-        );
-        currentCtx = childCtx;
-        // VAst values (from quote) contribute their children to the output.
-        if (
-          typeof childVal === "object" &&
-          childVal !== null &&
-          "id" in childVal &&
-          "kind" in childVal
-        ) {
-          const childAst = childVal as unknown as QAst;
-          const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
-            childAst.children,
-            childCtx,
-          );
-          allNodes.push(
-            ...childNodes.map((expandedNode) =>
-              tagMacroOrigin(expandedNode, macroName, callSite),
-            ),
-          );
-          currentCtx = childCtx2;
-        }
-      }
-      return { nodes: Object.freeze(allNodes), ctx: currentCtx };
+      return invokeMacroBody(macroNode, macroName, node, macroCtx, state);
     }
     // Not a macro call (not bound, or bound but not a macro): return the
     // call node unchanged.  Script calls are runtime-only; function/script
@@ -840,6 +962,7 @@ async function expandNode(
         const { nodes: expanded, ctx: childCtx } = await expandNode(
           child,
           currentCtx,
+          state,
         );
         result.push(...expanded);
         currentCtx = childCtx;
@@ -866,7 +989,7 @@ async function expandNode(
   // quote/unquote so they are preserved for invoke-time evaluation.
   if (node.kind === QAST_KIND.MACRO) {
     const { nodes: expandedChildren, ctx: childCtx } =
-      await expandMacroChildren(node.children, ctx);
+      await expandMacroChildren(node.children, ctx, state);
     const newMacro = Object.freeze({
       ...node,
       children: Object.freeze(expandedChildren),
@@ -986,48 +1109,16 @@ async function expandNode(
 
     // Step 5: invoke the __using__ macro by evaluating its body.
     const macroNode = macroEntry.node;
-    const bodyChildren =
-      macroNode.children.length > 0 &&
-      macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-        ? (macroNode.children[0] as QAst).children
-        : macroNode.children;
-
-    const nonQuoteChildren = bodyChildren.filter(
-      (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
+    const { nodes: allNodes, ctx: currentCtx } = await invokeMacroBody(
+      macroNode,
+      `${moduleName}.__using__`,
+      node,
+      macroCtx,
+      state,
     );
-    if (nonQuoteChildren.length > 0) {
-      throw new Error(
-        `__using__ macro must only produce AST via <quote>; ` +
-          `found ${nonQuoteChildren.length} non-quote children`,
-      );
-    }
-
-    let currentCtx = macroCtx;
-    const allNodes: QAst[] = [];
-    for (const child of bodyChildren) {
-      const { value: childVal, ctx: childCtx } = await evaluate(
-        child,
-        currentCtx,
-      );
-      currentCtx = childCtx;
-      if (
-        typeof childVal === "object" &&
-        childVal !== null &&
-        "id" in childVal &&
-        "kind" in childVal
-      ) {
-        const childAst = childVal as unknown as QAst;
-        const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
-          childAst.children,
-          childCtx,
-        );
-        allNodes.push(...childNodes);
-        currentCtx = childCtx2;
-      }
-    }
 
     // Step 6: record the use and return the __using__ output at the use site.
-    const newEnv = recordUse(afterRequire, moduleName);
+    const newEnv = recordUse(currentCtx.env, moduleName);
     return { nodes: Object.freeze(allNodes), ctx: { ...ctx, env: newEnv } };
   }
 
@@ -1065,6 +1156,7 @@ async function expandNode(
       const { nodes: expanded, ctx: childCtx } = await expandNode(
         child,
         currentCtx,
+        state,
       );
 
       // Detect injected definitions from USE output.
@@ -1130,7 +1222,11 @@ async function expandNode(
   // ── FILE: expand compile block child ─────────────────────────────────────
   if (node.kind === QAST_KIND.FILE) {
     const [cb] = node.children as readonly [QAst];
-    const { nodes: expandedCbArr, ctx: cbCtx } = await expandNode(cb, ctx);
+    const { nodes: expandedCbArr, ctx: cbCtx } = await expandNode(
+      cb,
+      ctx,
+      state,
+    );
     const expandedCb = expandedCbArr[0]!;
     const newFile = Object.freeze({
       ...node,
@@ -1149,6 +1245,7 @@ async function expandNode(
     const { nodes: expandedChildren, ctx: childCtx } = await expandChildren(
       node.children,
       ctx,
+      state,
     );
     // If children are unchanged (same references), return the node as-is.
     if (
@@ -1167,6 +1264,7 @@ async function expandNode(
   const { nodes: expandedChildren, ctx: childCtx } = await expandChildren(
     node.children,
     ctx,
+    state,
   );
   const newNode = Object.freeze({
     ...node,
@@ -1181,11 +1279,12 @@ async function expandNode(
 async function expandChildren(
   children: readonly QAst[],
   ctx: EvalCtx,
+  state: MacroExpansionState,
 ): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
   const result: QAst[] = [];
   let currentCtx = ctx;
   for (const child of children) {
-    const { nodes, ctx: childCtx } = await expandNode(child, currentCtx);
+    const { nodes, ctx: childCtx } = await expandNode(child, currentCtx, state);
     result.push(...nodes);
     currentCtx = childCtx;
   }
@@ -1203,10 +1302,13 @@ async function expandChildren(
  * COMPILE_BLOCK as-is, the quote stays unprocessed until invoke time.
  *
  * Directive children (alias/import/require/use) are still processed via expandNode.
+ * Other helper nodes in the macro body must remain untouched until invoke time
+ * so macro-local compile helpers outside quote use the same evaluator model.
  */
 async function expandMacroChildren(
   children: readonly QAst[],
   ctx: EvalCtx,
+  state: MacroExpansionState,
 ): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
   const result: QAst[] = [];
   let currentCtx = ctx;
@@ -1222,10 +1324,19 @@ async function expandMacroChildren(
       result.push(child);
       continue;
     }
-    // For other children (alias/import/require/use), use expandNode.
-    const { nodes, ctx: childCtx } = await expandNode(child, currentCtx);
-    result.push(...nodes);
-    currentCtx = childCtx;
+    if (isAlias(child) || isImport(child) || isRequire(child) || isUse(child)) {
+      const { nodes, ctx: childCtx } = await expandNode(
+        child,
+        currentCtx,
+        state,
+      );
+      result.push(...nodes);
+      currentCtx = childCtx;
+      continue;
+    }
+
+    // Preserve all remaining macro body items for invoke-time evaluation.
+    result.push(child);
   }
   return { nodes: Object.freeze(result), ctx: currentCtx };
 }
@@ -1421,6 +1532,31 @@ export async function compileSource(
     };
   }
 
+  const expandedValidationErrors = validateQast(expandedAst);
+  for (const ve of expandedValidationErrors) {
+    diagnostics.push({
+      message: ve.message,
+      severity: ve.severity ?? "error",
+      line: ve.span.line,
+      col: ve.span.col,
+      offset: ve.span.offset,
+    });
+  }
+  if (
+    expandedValidationErrors.some((ve) => (ve.severity ?? "error") === "error")
+  ) {
+    return {
+      sourceFile: sourcePath,
+      parsedAst,
+      expandedAst,
+      compileEnv,
+      normalizedAst: null,
+      ir: [],
+      moduleMeta: Object.freeze([]),
+      diagnostics,
+    };
+  }
+
   // ── Stage 6: Normalize AST ──────────────────────────────────────────────
   let normalizedAst: QAst;
   try {
@@ -1520,6 +1656,17 @@ function diagFromError(
   err: unknown,
   severity: "error" | "warning" | "info",
 ): PipelineDiagnostic {
+  if (isMacroExpansionError(err)) {
+    return {
+      message: err.message,
+      severity,
+      line: err.span.line,
+      col: err.span.col,
+      offset: err.span.offset,
+      sourceFile: err.sourceFile,
+      expansionChain: err.expansionChain,
+    };
+  }
   // Handle EvalCodeError with full script/span/callStack context (Task 104).
   if (err instanceof EvalCodeError) {
     return {

@@ -312,4 +312,12 @@ export interface PipelineDiagnostic {
     readonly type: string;
     readonly name: string | undefined;
   }[];
+  /** Macro expansion frames from the outermost call site to the failing macro. */
+  readonly expansionChain?: readonly {
+    readonly macroName: string;
+    readonly line: number;
+    readonly col: number;
+    readonly offset: number;
+    readonly sourceFile?: string;
+  }[];
 }
