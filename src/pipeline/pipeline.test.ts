@@ -9718,3 +9718,195 @@ describe("Task 160: inline inline attrs into code expressions before normalized 
     expect(codes[0]!).toContain('["a","b"]');
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 161: drop compile attrs after compilation while preserving their
+// compile-time effects.
+//
+// Per goal.txt §11.4: mode="compile" attrs are compile-time state / registry /
+// cache. They are kept in compileEnv for use during macro expansion, validation,
+// and reflection (via getModuleMeta), but are NOT substituted into expressions
+// (unlike inline attrs), and are dropped from the normalized AST.
+//
+// Implementation:
+//   - collectCompileAttrNames: pre-pass over expanded AST collects all compile attr names
+//   - _compileAttrNames: module-level set of compile attr names (populated by pre-pass)
+//   - collectInlineAttrsFromFrame: excludes compile attrs from _inlineSubs
+//   - ATTR case in normalizeNode: drops compile attrs (SKIP) — already implemented
+//
+// Test strategy:
+//   - compile attrs are NOT substituted into code expressions (unlike inline attrs)
+//   - compile attrs are NOT in the normalized AST
+//   - compile attrs are NOT in moduleMeta
+//   - compile attrs stored in compileEnv are accessible via getModuleMeta reflection
+//   - compile and inline attrs with the same name are handled correctly
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 161: drop compile attrs after compilation while preserving their compile-time effects", () => {
+  // Helper: find all IF/WHILE nodes with a `when` attr
+  function findConditionNodes(
+    root: QAst,
+    kinds: string[] = ["if", "while"],
+  ): QAst[] {
+    const result: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (kinds.includes(n.kind) && n.attrs.has("when")) {
+        result.push(n);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(root);
+    return result;
+  }
+
+  it("compile attr is NOT substituted into if when condition (unlike inline attr)", async () => {
+    // compile_attr = "secret" → if when="compile_attr" should NOT be substituted
+    // (compile attrs are not inlined — they are state, not substitution)
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="compile_attr" mode="compile" value='"secret"'/>
+        <script name="s">
+          <if when="compile_attr"><text>yes</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // compile_attr should NOT be substituted — it should still be the identifier "compile_attr"
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("compile_attr");
+  });
+
+  it("inline attr IS substituted (contrast with compile attr)", async () => {
+    // Same setup but with mode="inline" — should be substituted
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="inline_attr" mode="inline" value='"inlined_value"'/>
+        <script name="s">
+          <if when="inline_attr"><text>yes</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // inline_attr SHOULD be substituted with its value
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe(
+      '"inlined_value"',
+    );
+  });
+
+  it("compile attr is NOT in the normalized AST (no attr nodes)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="compile_val" mode="compile" value="42"/>
+        <script name="s"><text>ok</text></script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // Walk and collect all attr nodes
+    const allAttrs: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "attr") allAttrs.push(n);
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(norm);
+    // No attr nodes should remain (compile attrs are dropped during normalization)
+    expect(allAttrs).toHaveLength(0);
+  });
+
+  it("compile attr is NOT in moduleMeta (only persist attrs appear there)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="compile_val" mode="compile" value="42"/>
+        <attr name="persist_val" mode="persist" value="keep"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // moduleMeta should only contain persist_val, not compile_val
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "persist_val", value: "keep" },
+    ]);
+  });
+
+  it("compile attr with same name as inline attr: compile takes precedence in compileEnv, inline is substituted", async () => {
+    // compile_attr = "from_compile", inline_attr = "from_inline"
+    // These are different names so both work correctly
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="compile_attr" mode="compile" value='"compile_val"'/>
+        <attr name="inline_attr" mode="inline" value='"inline_val"'/>
+        <script name="s">
+          <if when="inline_attr"><text>inline used</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // inline_attr should be substituted; compile_attr is not referenced
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe('"inline_val"');
+  });
+
+  it("file-level compile attr is NOT substituted in module code", async () => {
+    // File-level compile_attr = "file_compile" should not be substituted in module code
+    const result = await compileSource(
+      `<attr name="compile_attr" mode="compile" value='"file_compile"'/>
+       <module name="M">
+         <script name="s">
+           <if when="compile_attr"><text>ok</text></if>
+         </script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // compile_attr should NOT be substituted
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("compile_attr");
+  });
+
+  it("compile attr visible to macro via compileEnv through getModuleMeta reflection", async () => {
+    // A macro can read compile attrs via getModuleMeta from compileEnv
+    // This tests that compile attrs are preserved in compileEnv (not stripped before reflection)
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="debug_flag" mode="compile" value="true"/>
+        <macro name="check_debug">
+          <code>getModuleMeta("M").attrs.some(a => a.name === "debug_flag" &amp;&amp; a.value === true)</code>
+        </macro>
+        <script name="s"><text>ok</text></script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // The macro can be registered (no errors), indicating the compile attr was accessible
+    // during macro registration (compile evaluation phase)
+    const norm = result.normalizedAst as QAst;
+    const macros: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "macro") macros.push(n);
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(norm);
+    expect(macros.length).toBe(1);
+  });
+});

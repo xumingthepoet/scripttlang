@@ -67,11 +67,24 @@ let _normalizeEnv: Env | undefined = undefined;
  *   - _fileLevelAttrs: inline attrs from the FILE frame (always visible)
  *   - When entering MODULE node: push module's attrs, update _inlineSubs
  *   - When exiting MODULE node: pop from stack, restore _inlineSubs
+ *
+ * Task 161: Compile attrs (mode="compile") are stored in compileEnv for use
+ * during macro expansion, validation, and reflection (via getModuleMeta), but
+ * are EXCLUDED from inline substitution.  They are collected separately via
+ * a pre-pass over the expanded AST so that _inlineSubs excludes them by name.
  */
 let _inlineSubs: Map<string, string> | null = null;
 let _moduleScopeStack: { moduleName: string; attrs: Map<string, string> }[] =
   [];
 let _fileLevelAttrs: Map<string, string> = new Map();
+/** Names of all mode="compile" attrs in the expanded AST.
+ *
+ * Collected by a pre-pass before normalization.  Used to EXCLUDE compile attrs
+ * from _inlineSubs so they are not substituted into expressions (unlike inline
+ * attrs).  Compile attrs are kept in compileEnv for use by macros and the
+ * reflection API; they are dropped from the normalized AST by the ATTR case.
+ */
+let _compileAttrNames: Set<string> = new Set();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Inline attr substitution helpers
@@ -175,16 +188,23 @@ function substituteIdentifiers(
 }
 
 /**
- * Collect inline attr values from a specific frame's attrs map.
+ * Collect inline attr values from a specific frame's attrs map, EXCLUDING
+ * mode="compile" attrs (which are NOT substituted into expressions).
  *
  * Returns a map: attr name → code-string representation of the evaluated value.
  * Only includes attrs whose values can be represented as code literals.
+ * Compile attrs are excluded because they are not inlined — they are kept in
+ * compileEnv for use by macros and the reflection API, and are dropped from
+ * the normalized AST (per goal.txt §11.4: "compile attrs 清除").
  */
 function collectInlineAttrsFromFrame(frame: {
   attrs: ReadonlyMap<string, Value>;
 }): Map<string, string> {
   const result = new Map<string, string>();
   for (const [name, value] of frame.attrs) {
+    // Exclude compile attrs: they are not substituted into expressions.
+    // They are kept in compileEnv for use during compilation, then removed.
+    if (_compileAttrNames.has(name)) continue;
     const codeStr = valueToCodeString(value);
     if (codeStr !== "") {
       result.set(name, codeStr);
@@ -241,6 +261,41 @@ function mergeInlineAttrs(
     result.set(name, value);
   }
   return result;
+}
+
+/**
+ * Pre-pass: collect all mode="compile" attr names from the expanded AST.
+ *
+ * Walks the expanded AST to find every attr node with mode="compile" and
+ * records its name in `_compileAttrNames`.  This set is used to EXCLUDE
+ * compile attrs from `_inlineSubs` — compile attrs are NOT substituted
+ * into expressions (unlike inline attrs).  They are kept in compileEnv
+ * for use during macro expansion, validation, and reflection, and are
+ * dropped from the normalized AST by the ATTR case.
+ *
+ * The walk recurses into MODULE and COMPILE_BLOCK children but skips
+ * SCRIPT children (attrs inside scripts are invalid per §9.3).
+ */
+function collectCompileAttrNames(root: QAst): Set<string> {
+  const names = new Set<string>();
+  const walk = (node: QAst) => {
+    if (node.kind === QAST_KIND.ATTR) {
+      const mode = node.attrs.get("mode" as Symbol) as string | undefined;
+      if (mode === "compile") {
+        const name = node.attrs.get("name" as Symbol) as string | undefined;
+        if (name) names.add(name);
+      }
+    } else if (node.kind === QAST_KIND.SCRIPT) {
+      // Attrs inside scripts are invalid per §9.3 — skip recursion.
+      return;
+    } else {
+      for (const child of node.children as QAst[]) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return names;
 }
 
 /** Update _inlineSubs for the current module scope.
@@ -484,7 +539,11 @@ export function normalizeCodeSurface(code: string): string {
  */
 export function normalizeQast(root: QAst, compileEnv?: Env): QAst {
   _normalizeEnv = compileEnv;
+  // Task 161: pre-pass — collect all mode="compile" attr names so they can be
+  // excluded from _inlineSubs (compile attrs are not substituted into expressions).
+  _compileAttrNames = collectCompileAttrNames(root);
   // Collect file-level inline attrs once (always visible everywhere).
+  // compile attrs are excluded by collectInlineAttrsFromFrame checking _compileAttrNames.
   _fileLevelAttrs = collectFileLevelInlineAttrs(compileEnv);
   // Reset module scope stack.
   _moduleScopeStack = [];

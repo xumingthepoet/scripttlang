@@ -2061,7 +2061,7 @@
     ],
     "implementation_approach": "Keep compile attrs available only in compile env long enough for macros, validation, and reflection to consume them, then strip them before normalized AST, IR, and runtime artifacts are finalized.",
     "cautions": "Do not leak compile attrs into runtime metadata, and do not erase their already-applied compile-time effects when dropping the nodes.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 162,
