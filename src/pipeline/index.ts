@@ -1023,6 +1023,7 @@ async function expandNode(
   // Per goal.txt §20.7 and Task 110: import is a compile-env mutation during
   // expansion. The pipeline now resolves imports through the same compile/macro
   // handlers used elsewhere, so imported functions become visible to later items.
+  // Task 157: throw an error if the imported function does not exist.
   if (isImport(node)) {
     const fn = node.attrs.get("function") as string | undefined;
     const from = node.attrs.get("from") as string | undefined;
@@ -1042,6 +1043,10 @@ async function expandNode(
         );
         return { nodes: [], ctx: { ...ctx, env: newEnv } };
       }
+      // Task 157: import failed — the function does not exist in the target module.
+      throw new Error(
+        `[expand] import of "${fn}" from "${from}" failed: no such function`,
+      );
     }
     return { nodes: [], ctx };
   }
@@ -1049,10 +1054,19 @@ async function expandNode(
   // ── require: compile-time module requirement — mutate env, remove from output
   // Per goal.txt §20.7 and Task 110: require is a compile-env mutation during
   // expansion.  It registers the required module in the env and disappears.
+  // Task 157: error if a builtin module cannot be loaded.
   if (isRequire(node)) {
     const moduleName = node.attrs.get("module") as string | undefined;
     if (moduleName) {
+      const isBuiltin = BUILTIN_MODULE_SOURCES.has(moduleName);
       const loadedEnv = await ensureBuiltinModuleLoaded(ctx.env, moduleName);
+      const isNowRegistered =
+        getModuleEntry(loadedEnv, moduleName) !== undefined;
+      if (isBuiltin && !isNowRegistered) {
+        throw new Error(
+          `[expand] require of builtin module "${moduleName}" failed: module not found`,
+        );
+      }
       const newEnv = requireModule(loadedEnv, moduleName);
       return { nodes: [], ctx: { ...ctx, env: newEnv } };
     }

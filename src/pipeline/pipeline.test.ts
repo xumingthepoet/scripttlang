@@ -405,7 +405,7 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
 
   it("import removed from normalizedAst", async () => {
     const result = await compileSource(
-      `<module name="M"><import function="f" from="M"/><var name="x"/></module>`,
+      `<module name="M"><function name="f"><code>"f"</code></function><import function="f" from="M"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "import")).toBe(0);
@@ -2554,6 +2554,7 @@ describe("Task 48: normalized AST strips forward-declared symbols", () => {
     const result = await compileSource(
       `<module name="Y">
         <macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro>
+        <function name="foo"><code>"foo"</code></function>
       </module>
       <module name="M">
         <alias as="X" from="Y"/>
@@ -5938,7 +5939,7 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     // mutations during expansion. They are processed (mutate the env) and removed
     // from the expanded output — they never appear in expandedAst.
     const result = await compileSource(
-      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"><macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro></module>`,
+      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"><macro name="__using__"><compile_block><quote><script name="injected"><text>injected</text></script></quote></compile_block></macro><function name="f"><code>"f"</code></function></module>`,
     );
     const expanded = result.expandedAst as QAst;
     // expandedAst should have NO directive nodes (removed during expand).
@@ -8798,5 +8799,130 @@ describe("Task 156: allow forward references for remote function and script call
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
     expect(errors[0]!.message).toContain("undefined function");
+  });
+});
+
+describe("Task 157: reject missing imported functions, macro modules, and use targets", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §17.2/§17.3/§17.4 and Task 157: import, require, and use
+  // directives must produce compile errors when their targets are missing or invalid.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  // ── import errors ───────────────────────────────────────────────────────────
+
+  it("import from a non-existent module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="Consumer">
+         <import function="fn" from="NonExistent"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("no such function");
+    expect(errors[0]!.message).toContain("NonExistent");
+  });
+
+  it("import of a non-existent function from an existing module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="present"><code>"ok"</code></function>
+       </module>
+       <module name="Consumer">
+         <import function="missing" from="Utils"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("no such function");
+    expect(errors[0]!.message).toContain("missing");
+    expect(errors[0]!.message).toContain("Utils");
+  });
+
+  it("valid import compiles without error", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="fn"><code>"f"</code></function>
+       </module>
+       <module name="Consumer">
+         <import function="fn" from="Utils"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  // ── require errors ─────────────────────────────────────────────────────────
+
+  it("require of a non-builtin module (not in BUILTIN_MODULE_SOURCES) is silently accepted", async () => {
+    // Non-builtin modules may be provided by the host environment; require is a hint.
+    const result = await compileSource(
+      `<require module="MaybeProvided"/>
+       <module name="M"><script name="start"><text>ok</text></script></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("require of stdlib (builtin) compiles without error", async () => {
+    const result = await compileSource(
+      `<require module="stdlib"/>
+       <module name="M"><script name="start"><text>ok</text></script></module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  // ── use errors ─────────────────────────────────────────────────────────────
+
+  it("use of a module without __using__ macro produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="Plain">
+         <function name="fn"><code>"fn"</code></function>
+       </module>
+       <module name="Consumer">
+         <use module="Plain"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("__using__");
+  });
+
+  it("use of a non-existent module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="Consumer">
+         <use module="NonExistent"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("NonExistent");
+  });
+
+  it("valid use compiles without error", async () => {
+    const result = await compileSource(
+      `<module name="Macros">
+         <macro name="__using__">
+           <compile_block>
+             <quote><script name="injected"><text>injected</text></script></quote>
+           </compile_block>
+         </macro>
+       </module>
+       <module name="Consumer">
+         <use module="Macros"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
   });
 });

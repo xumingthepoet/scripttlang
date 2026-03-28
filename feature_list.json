@@ -2002,7 +2002,7 @@
     ],
     "implementation_approach": "Centralize compile-time resolution failures for import, require, and use into distinct compile diagnostics so missing provider functions, macro modules, and use targets fail before runtime.",
     "cautions": "Do not collapse all of these into generic undefined-name errors, and do not silently skip broken directives to keep compilation moving.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 158,

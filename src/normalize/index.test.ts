@@ -3060,6 +3060,9 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
           </compile_block>
         </macro>
       </module>
+      <module name="Lib">
+        <function name="foo"><code>"foo"</code></function>
+      </module>
       <module name="Game">
         <alias as="X" from="Other"/>
         <import function="foo" from="Lib"/>
