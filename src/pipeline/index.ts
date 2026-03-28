@@ -50,6 +50,7 @@ import {
   isOption,
   isOptions,
 } from "../qast/types.js";
+import { STDLIB_SOURCE } from "../stdlib.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
@@ -76,6 +77,7 @@ import {
   makeCompileCtx,
   makeMacroCtx,
   lowerQuote,
+  registerJsHelper,
   EvalCodeError,
 } from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
@@ -102,15 +104,30 @@ import { vAst, vNull, vString } from "../value/types.js";
  */
 async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   let current = root;
-  let ctx = makeExpandCtx(compileEnv);
-  ctx = {
-    ...ctx,
-    env: registerMacro(
-      ctx.env,
-      BUILTIN_CHOICE_MACRO_NAME,
-      BUILTIN_CHOICE_MACRO,
-    ),
-  };
+  // Task 136: Register kernel stdlib macros directly in compileEnv so they are
+  // found through normal getCallable() lookup during macro expansion.
+  let ctx = makeExpandCtx(registerStdlibMacros(compileEnv));
+
+  // Task 136: Register __expand_choice__ JavaScript helper so stdlib.choice macro
+  // can invoke expandChoiceMacroArg via <unquote code="__expand_choice__(__arg_0__)"/>
+  // without needing a working Rhai evalCode in the expand phase.
+  //
+  // vAst is the identity function (VAst = QAst): the macro argument QAst is passed
+  // through directly as the VAst value.
+  registerJsHelper("__expand_choice__", (args) => {
+    const choiceArg = args[0];
+    // choiceArg IS the choice node QAst (vAst is the identity function: VAst = QAst)
+    if (
+      typeof choiceArg === "object" &&
+      choiceArg !== null &&
+      "kind" in choiceArg
+    ) {
+      // It's a QAst node — invoke expandChoiceMacroArg and wrap result in vAst
+      return vAst(expandChoiceMacroArg(choiceArg as QAst));
+    }
+    return vNull();
+  });
+
   let changed = true;
   let iterations = 0;
   const MAX_ITERATIONS = 100; // Guard against runaway expansion
@@ -148,41 +165,8 @@ function _makeAttrs(
   return Object.freeze(Object.freeze(new Map<Symbol, AttrValue>(entries)));
 }
 
-const BUILTIN_MACRO_ATTR = "__builtin_macro__" as Symbol;
-const BUILTIN_CHOICE_MACRO_NAME = "stdlib.choice";
-const BUILTIN_CHOICE_MACRO_IMPL = "choice";
-const BUILTIN_MACRO_META = Object.freeze({
-  span: {
-    start: { line: 0, col: 0 },
-    end: { line: 0, col: 0 },
-    offsets: { start: 0, end: 0 },
-  },
-});
-
-function makeBuiltinMacroNode(name: string, impl: string): QAst {
-  return Object.freeze({
-    id: -1,
-    kind: QAST_KIND.MACRO,
-    head: QAST_KIND.MACRO,
-    attrs: _makeAttrs([
-      ["name" as Symbol, name],
-      [BUILTIN_MACRO_ATTR, impl],
-    ]),
-    children: Object.freeze([]) as readonly QAst[],
-    meta: BUILTIN_MACRO_META,
-  }) as QAst;
-}
-
-function getBuiltinMacroImpl(node: QAst): string | undefined {
-  if (!isMacro(node)) return undefined;
-  const impl = node.attrs.get(BUILTIN_MACRO_ATTR);
-  return typeof impl === "string" ? impl : undefined;
-}
-
-const BUILTIN_CHOICE_MACRO = makeBuiltinMacroNode(
-  BUILTIN_CHOICE_MACRO_NAME,
-  BUILTIN_CHOICE_MACRO_IMPL,
-);
+/** Name of the stdlib.choice macro (kernel stdlib). */
+const STDLIB_CHOICE_NAME = "stdlib.choice";
 
 /**
  * Check structural equality of two QAST nodes for fixpoint detection.
@@ -260,7 +244,7 @@ function makeChoiceMacroCall(choiceNode: QAst): QAst {
     id: _nextExpId(),
     kind: QAST_KIND.CALL,
     head: QAST_KIND.CALL,
-    attrs: _makeAttrs([["script" as Symbol, BUILTIN_CHOICE_MACRO_NAME]]),
+    attrs: _makeAttrs([["script" as Symbol, STDLIB_CHOICE_NAME]]),
     children: Object.freeze([choiceNode]) as readonly QAst[],
     meta: choiceNode.meta,
   }) as QAst;
@@ -556,21 +540,6 @@ async function expandNode(
     if (scriptName !== undefined && isCallableBound(ctx.env, scriptName)) {
       const entry = getCallable(ctx.env, scriptName);
       if (entry?.variant === "macro") {
-        const builtinMacroImpl = getBuiltinMacroImpl(entry.node);
-        if (builtinMacroImpl === BUILTIN_CHOICE_MACRO_IMPL) {
-          const choiceArg = node.children[0];
-          if (
-            node.children.length !== 1 ||
-            choiceArg === undefined ||
-            !isChoice(choiceArg)
-          ) {
-            throw new Error(
-              `Macro "${scriptName}" expects exactly one <choice> AST argument`,
-            );
-          }
-          return { nodes: [expandChoiceMacroArg(choiceArg)], ctx };
-        }
-
         // Task 108: macro invocation during expand phase.
         // Per goal.txt §20: macro = compile-phase AST transformer.
         // Task 111: macro receives AST inputs (call children) and Value inputs.
@@ -704,7 +673,8 @@ async function expandNode(
   // Script bodies contain runtime nodes (TEXT, INPUT, etc.) which are not
   // permitted in MACRO-phase evaluation.  We only expand:
   //   - CALL nodes bound as macros → replaced by macro output
-  //   - CHOICE nodes → rewritten to the injected stdlib.choice macro call
+  //   - CHOICE nodes → rewritten to stdlib.choice macro call (loaded via
+  //     kernel stdlib in Task 136, replacing the prior injected builtin)
   // Other runtime nodes are left as-is for runtime execution.
   if (node.kind === QAST_KIND.SCRIPT) {
     const result: QAst[] = [];
@@ -1390,6 +1360,47 @@ async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
   const ctx = makeCompileCtx(env, handlers);
   const { ctx: finalCtx } = await evaluate(parsedAst, ctx);
   return finalCtx.env;
+}
+
+/**
+ * Register kernel stdlib macros directly into the compile environment.
+ *
+ * Parses the stdlib source, extracts macro definitions (without evaluating the
+ * stdlib module itself as a top-level file item), and registers each macro
+ * in the env so it is found through normal getCallable() lookup.
+ *
+ * This keeps compileEnv clean of stdlib top-level entries (which would pollute
+ * the module namespace and break tests that verify specific compileEnv contents),
+ * while making stdlib macros available during macro expansion.
+ *
+ * Task 136.
+ */
+/**
+ * Recursively collect all macro nodes from a QAST subtree.
+ */
+function collectMacros(node: QAst): QAst[] {
+  const result: QAst[] = [];
+  if (isMacro(node)) {
+    result.push(node);
+  }
+  for (const child of node.children) {
+    result.push(...collectMacros(child));
+  }
+  return result;
+}
+
+function registerStdlibMacros(env: Env): Env {
+  const stdlibCst = parseXml(STDLIB_SOURCE);
+  const stdlibQast = lowerFile(stdlibCst);
+  const macros = collectMacros(stdlibQast);
+  let newEnv = env;
+  for (const macro of macros) {
+    const name = macro.attrs.get("name" as Symbol) as string | undefined;
+    if (name) {
+      newEnv = registerMacro(newEnv, name, macro);
+    }
+  }
+  return newEnv;
 }
 
 /** Convert a caught error into a PipelineDiagnostic.

@@ -92,7 +92,6 @@ import {
   vAst,
   vFunctionRef,
   vScriptRef,
-  isAst,
   getValueType,
 } from "../value/types.js";
 import {
@@ -120,6 +119,112 @@ import {
   MACRO_CAPABILITIES,
   RUNTIME_CAPABILITIES,
 } from "./types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 136: JavaScript helper registry for stdlib macros
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Registry of JavaScript functions callable from macro body quote/unquote.
+ *
+ * These helpers allow stdlib macros to perform complex QAST construction that
+ * cannot be expressed using only <quote>/<unquote> primitives.
+ *
+ * Helper names must start with `__` (double underscore) to avoid collisions
+ * with user-defined names.
+ *
+ * Each helper receives evaluated unquote argument Values and returns a QAst
+ * (the expanded macro result).  The QAst is returned as a VAst-compatible
+ * object so it flows through the normal quote/unquote machinery.
+ */
+const _jsHelpers: Map<string, (args: Value[], ctx: EvalCtx) => Value> =
+  new Map();
+
+/**
+ * Register a JavaScript helper function for use in stdlib macro bodies.
+ *
+ * The helper is available inside `<unquote code="__name__(...)">` expressions
+ * within quote bodies evaluated during macro invocation.
+ *
+ * @param name     Helper name (must start with `__`).  The <unquote code="...">
+ *                 expression should be exactly `__name__(arg1, arg2, ...)`.
+ * @param fn       The helper function.  Receives the evaluated arguments as
+ *                 Values and the current EvalCtx.  Should return a QAst
+ *                 (the macro body's expanded output).
+ */
+export function registerJsHelper(
+  name: string,
+  fn: (args: Value[], ctx: EvalCtx) => Value,
+): void {
+  _jsHelpers.set(name, fn);
+}
+
+/**
+ * Invoke a registered JavaScript helper, parsing arguments from a code string.
+ *
+ * Called from lowerQuoteNode when an unquote code string starts with `__`.
+ * Parses the argument list (handling one level of nested parens) and invokes
+ * the registered helper with the evaluated arguments.
+ */
+async function _invokeJsHelper(
+  code: string,
+  ctx: EvalCtx,
+  nodeMeta: QAst["meta"],
+): Promise<Value> {
+  const openParen = code.indexOf("(");
+  if (openParen < 0) return vNull();
+  const fnName = code.slice(0, openParen);
+  const helper = _jsHelpers.get(fnName);
+  if (!helper) {
+    // Unknown helper: fall through to normal evalCode (returns null in expand phase).
+    return vNull();
+  }
+
+  // Find matching close paren, handling one level of nesting.
+  let depth = 1;
+  let i = openParen + 1;
+  while (i < code.length && depth > 0) {
+    if (code[i] === "(") depth++;
+    else if (code[i] === ")") depth--;
+    i++;
+  }
+  const inner = code.slice(openParen + 1, i - 1).trim();
+  if (!inner) return helper([], ctx);
+
+  // Parse arguments (comma-separated, respecting one level of parens).
+  const args: Value[] = [];
+  let depth2 = 0;
+  let start = 0;
+  for (let j = 0; j <= inner.length; j++) {
+    const ch = inner[j];
+    if ((ch === "," || j === inner.length) && depth2 === 0) {
+      const argCode = inner.slice(start, j).trim();
+      start = j + 1;
+      if (argCode) {
+        // Try to evaluate as a direct __arg_N__ binding first (avoids evalCode).
+        const argMatch = argCode.match(/^__arg_(\d+)__$/);
+        if (argMatch !== null) {
+          const bound = getValue(ctx.env, argCode);
+          args.push(bound !== undefined ? bound : vNull());
+        } else {
+          // Fall through to evalCode for complex expressions.
+          try {
+            const result = await evalCodeWithSpan(argCode, ctx, {
+              meta: nodeMeta,
+            } as QAst);
+            args.push(result);
+          } catch {
+            args.push(vNull());
+          }
+        }
+      }
+    }
+    if (ch === "(") depth2++;
+    else if (ch === ")") depth2--;
+  }
+
+  return helper(args, ctx);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Capability checking
@@ -1557,9 +1662,10 @@ async function lowerQuoteNode(
       const moduleName = moduleRefName(ctx.env.currentModule);
       value = vString(moduleName ?? "null");
     } else {
-      const bound = getValue(ctx.env, code);
-      if (bound !== undefined && isAst(bound)) {
-        value = bound;
+      // Task 136: Check for registered JavaScript helpers before falling through
+      // to evalCode.  Helper names start with `__` to avoid collisions.
+      if (code.startsWith("__")) {
+        value = await _invokeJsHelper(code, ctx, node.meta);
       } else {
         value = await evalCodeWithSpan(code, ctx, node);
       }
@@ -1715,8 +1821,8 @@ export function escapeToAst(
   }
 
   // VAst (QAST node): return as-is.
-  // The VAst should already have correct origin from cloneWithFreshIds if it
-  // came from a macro body. This case handles raw source-level VAst values.
+  // vAst is the identity function (VAst = QAst), so this case handles both
+  // source-level VAst values and macro argument QAst nodes passed through vAst.
   if (
     typeof value === "object" &&
     value !== null &&
