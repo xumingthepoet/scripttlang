@@ -1377,7 +1377,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies implement escape so ordinary values can become AST literals that macro code can splice into quote output."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

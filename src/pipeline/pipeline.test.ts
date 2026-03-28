@@ -4063,6 +4063,169 @@ describe("Task 114: unquote inside quote for single-node and subtree insertion i
     expect(hasCode).toBe(true);
   });
 });
+
+describe("Task 116: escape so ordinary values become AST literals that macro code can splice into quote output", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Escape: null becomes a QCODE("null") literal in the quoted output ─────────
+
+  it("escape: unquote with no bound arg becomes QCODE('null') in quote output", async () => {
+    // When <unquote code="__arg_0__"/> is evaluated but no argument is passed,
+    // evalCodeWithSpan returns null (no-op handler).  Escape converts null to a
+    // QCODE node with text='null', which appears in the quoted output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "echo")).toBe(0);
+    // The unquote produced null, which was escaped as QCODE('null').
+    const codeNodes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codeNodes.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(codeNodes).toContain("null");
+  });
+
+  it("escape: integer argument becomes QCODE('42') literal in quote output", async () => {
+    // An integer value bound to __arg_0__ is escaped as QCODE('42').
+    // Note: the expand-phase evalCode is a no-op, so we pass the argument
+    // via __arg_N__ binding (which uses vAst, not evalCode).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><code>42</code></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "echo")).toBe(0);
+    // The CODE node (value=42) is escaped as QCODE('42').
+    const codeNodes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codeNodes.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(codeNodes).toContain("42");
+  });
+
+  it("escape: string argument becomes double-quoted QCODE('\"hello\"') literal in quote", async () => {
+    // A string value is escaped as a double-quoted Rhai string literal.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><code>"hello"</code></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "echo")).toBe(0);
+    // String is escaped as a double-quoted Rhai literal.
+    const codeNodes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codeNodes.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(codeNodes).toContain('"hello"');
+  });
+
+  it("escape: multiple unquote results each become separate escaped literal nodes", async () => {
+    // Multiple unquote nodes each produce their own escaped node.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="double">
+          <compile_block>
+            <quote>
+              <unquote code="__arg_0__"/>
+              <text>,</text>
+              <unquote code="__arg_1__"/>
+            </quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="double"><code>1</code><code>2</code></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "double")).toBe(0);
+    // Both arguments are escaped as separate QCODE nodes.
+    const codeNodes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codeNodes.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(codeNodes).toContain("1");
+    expect(codeNodes).toContain("2");
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
