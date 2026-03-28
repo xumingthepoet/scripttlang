@@ -4741,3 +4741,29 @@ Completion status: 117/203 tasks passing
 Verification:
 - npm run check: 1770 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 117 — maintain hygiene for temps, macro-local bindings, args
+Date: 2026-03-28
+
+Task 117: Maintain hygiene for temps, macro-local bindings, args, and dynamic
+option locals during expansion.
+
+Implementation:
+- Fixed makeMacroCtx in src/eval/index.ts to create a hygienic context.
+  Previously: macroCtx.env = ctx.env (same reference → shared compileTemps)
+  Now: creates a fresh compileTemps map seeded from outer compileTemps.
+  All macro-local temp writes go to the fresh map (shadowing outer bindings).
+  The outer env.compileTemps is not modified.
+
+- Added 3 Task 117 tests:
+  1. Sequential macros are isolated (each has own compileTemps)
+  2. Macro arg (__arg_0__) shadows outer binding
+  3. Macro with no args produces null escape without pollution
+
+Tests: 1773 passing (up from 1770)
+Completion status: 118/203 tasks passing
+
+Verification:
+- npm run check: 1773 tests, 0 lint errors, 0 format errors
+- npm run build: clean
