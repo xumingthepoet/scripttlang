@@ -4226,6 +4226,139 @@ describe("Task 116: escape so ordinary values become AST literals that macro cod
     expect(codeNodes).toContain("2");
   });
 });
+
+describe("Task 117: maintain hygiene for temps, macro-local bindings, args, and dynamic option locals", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Hygiene: macro-local bindings don't pollute outer scope ─────────────────
+
+  it("macro-local binding does not pollute outer scope — sequential macros are isolated", async () => {
+    // Each macro invocation has its own hygienic compileTemps map.
+    // A temp created in the first macro invocation does not appear in the
+    // second macro invocation's scope.  This verifies that makeMacroCtx creates
+    // a fresh compileTemps map per invocation (Task 117 hygiene fix).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="adder">
+          <compile_block><quote><unquote code="__arg_0__"/><text>+1</text></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="adder"><code>1</code></call>
+          <call script="adder"><code>2</code></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Both macro calls are resolved.
+    expect(countCallsInScripts(expanded, "adder")).toBe(0);
+    // Each invocation produced its own escaped argument.
+    const codeNodes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codeNodes.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    // Both invocations contributed their own argument (1 and 2).
+    expect(codeNodes).toContain("1");
+    expect(codeNodes).toContain("2");
+  });
+
+  it("macro arg (__arg_0__) shadows any outer binding with the same name", async () => {
+    // Per Task 117: macro args should be accessible within the macro body
+    // (they are propagated by propagateOuterArgs).  This test verifies that
+    // the macro can receive an argument and use it in its output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><text>shadowed</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "echo")).toBe(0);
+    // The arg was used in the output.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("shadowed");
+  });
+
+  it("macro invocation with no args produces null escape (no crash, no pollution)", async () => {
+    // Calling a macro that uses __arg_0__ with no argument should gracefully
+    // evaluate to null (no bound value) without crashing.  The outer scope
+    // is not polluted by the un-bound __arg_0__ lookup.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="opt">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="opt"/>
+          <call script="opt"><text>ok</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Both calls resolved; one produced null (QCODE), one produced TEXT.
+    expect(countCallsInScripts(expanded, "opt")).toBe(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("ok");
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST

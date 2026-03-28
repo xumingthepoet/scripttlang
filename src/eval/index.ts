@@ -1746,11 +1746,29 @@ export function makeCompileCtx(env: Env, handlers: EvalHandlers): EvalCtx {
  * the result as an AST fragment rather than a runtime value.
  */
 export function makeMacroCtx(env: Env, handlers: EvalHandlers): EvalCtx {
+  // Task 117: Create a hygienic macro context with a fresh compileTemps map.
+  // Macro bodies must not pollute the outer scope's compileTemps.
+  // Per goal.txt §8.4 hygiene: macro-local bindings are scoped to the macro invocation.
+  // Strategy: copy outer compileTemps into a new map (so macro can READ outer bindings)
+  // but all writes go to the fresh map (so macro-local bindings don't pollute outer).
+  // Also push outer compileTemps onto a fresh stack so the macro can access
+  // lexical compile block temps from the outer scope.
+  const outerCompileTemps = env.compileTemps;
+  const hygienicCompileTemps = new Map(outerCompileTemps);
+  const hygienicStack: readonly ReadonlyMap<string, Value>[] = [
+    outerCompileTemps, // Top of stack = the outer compileTemps (readable from macro)
+    ...env.compileTempsStack,
+  ];
+  const hygienicEnv: Env = Object.freeze({
+    ...env,
+    compileTemps: Object.freeze(hygienicCompileTemps),
+    compileTempsStack: Object.freeze(hygienicStack),
+  });
   return {
     phase: PHASE.MACRO,
     capabilities: MACRO_CAPABILITIES,
     handlers,
-    env,
+    env: hygienicEnv,
   };
 }
 
