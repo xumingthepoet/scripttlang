@@ -6864,3 +6864,178 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
     expect(origin!.macroName).toBe("choice");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+// Task 130: assign unified choice numbering across static option and dynamic
+// options branches in source order.
+// Per goal.txt §21: static <option> branches and dynamic <options> branches
+// share a single unified choice numbering sequence — the first option is always
+// choice 1, regardless of whether it is static or dynamic.
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+describe("Task 130: unified choice numbering across static and dynamic options", () => {
+  // Helper: collect all IF nodes with their `when` attrs.
+  function collectIfs(node: QAst, out: Array<{ when: string }>): void {
+    if (node.kind === "if") {
+      out.push({ when: node.attrs.get("when" as const) as string });
+    }
+    for (const c of node.children as QAst[]) collectIfs(c, out);
+  }
+
+  it("only dynamic options: choices start at 1 (no static offset)", async () => {
+    // When there are no static options, dynamic option 1 should be __choice__ == 1.
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="i" text="i"><goto script="@M.i"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    // Dynamic option 1 → __choice__ == 1 (staticCount = 0)
+    expect(ifs).toHaveLength(1);
+    expect(ifs[0]!.when).toBe("__choice__ == 1");
+  });
+
+  it("only static options: choices are 1..N (baseline)", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+        <option text="B"><goto script="@M.b"/></option>
+        <option text="C"><goto script="@M.c"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    expect(ifs).toHaveLength(3);
+    expect(ifs[0]!.when).toBe("__choice__ == 1");
+    expect(ifs[1]!.when).toBe("__choice__ == 2");
+    expect(ifs[2]!.when).toBe("__choice__ == 3");
+  });
+
+  it("mixed: static then dynamic — dynamic choices continue after last static", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="Static 1"><goto script="@M.s1"/></option>
+        <option text="Static 2"><goto script="@M.s2"/></option>
+        <options from="d" as="x" text="x"><goto script="@M.d"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    // Static: 1, 2. Dynamic: 3 (2 statics + 1)
+    expect(ifs).toHaveLength(3);
+    expect(ifs[0]!.when).toBe("__choice__ == 1");
+    expect(ifs[1]!.when).toBe("__choice__ == 2");
+    expect(ifs[2]!.when).toBe("__choice__ == 3");
+  });
+
+  it("mixed: dynamic then static — numbering follows source order", async () => {
+    // Source order: <options from="a">, <option>, <options from="b">
+    // → choice 1 (first dynamic), choice 2 (static), choice 3 (second dynamic)
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="a" as="x" text="x"><goto script="@M.x"/></options>
+        <option text="Static"><goto script="@M.s"/></option>
+        <options from="b" as="y" text="y"><goto script="@M.y"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    expect(ifs).toHaveLength(3);
+    expect(ifs[0]!.when).toBe("__choice__ == 1"); // first dynamic
+    expect(ifs[1]!.when).toBe("__choice__ == 2"); // static
+    expect(ifs[2]!.when).toBe("__choice__ == 3"); // second dynamic
+  });
+
+  it("two dynamic options with no static: choices are 1 and 2", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="first_dyn" as="f" text="f"><goto script="@M.f"/></options>
+        <options from="second_dyn" as="s" text="s"><goto script="@M.s"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    expect(ifs).toHaveLength(2);
+    expect(ifs[0]!.when).toBe("__choice__ == 1");
+    expect(ifs[1]!.when).toBe("__choice__ == 2");
+  });
+
+  it("total choice count = static count + dynamic count", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="S1"><goto script="@M.s1"/></option>
+        <option text="S2"><goto script="@M.s2"/></option>
+        <options from="d1" as="d1" text="d1"><goto script="@M.d1"/></options>
+        <options from="d2" as="d2" text="d2"><goto script="@M.d2"/></options>
+        <option text="S3"><goto script="@M.s3"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const ifs: Array<{ when: string }> = [];
+    collectIfs(result.expandedAst as QAst, ifs);
+    // Total: 3 static + 2 dynamic = 5 choices
+    expect(ifs).toHaveLength(5);
+    const whens = ifs.map((i) => i.when);
+    expect(whens).toContain("__choice__ == 1");
+    expect(whens).toContain("__choice__ == 2");
+    expect(whens).toContain("__choice__ == 3");
+    expect(whens).toContain("__choice__ == 4");
+    expect(whens).toContain("__choice__ == 5");
+  });
+
+  it("input bind __choice__ is consistent across all branches", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+        <options from="items" as="i" text="i"><goto script="@M.i"/></options>
+        <option text="B"><goto script="@M.b"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    function findInput(n: QAst): QAst | undefined {
+      if (n.kind === "input") return n;
+      for (const c of n.children as QAst[]) {
+        const r = findInput(c);
+        if (r) return r;
+      }
+      return undefined;
+    }
+    const input = findInput(result.expandedAst as QAst);
+    expect(input).not.toBeNull();
+    expect(input!.attrs.get("bind" as const)).toBe("__choice__");
+  });
+});
