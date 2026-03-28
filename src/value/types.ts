@@ -19,7 +19,7 @@
  *
  * Design decisions:
  *   - Scalar primitives (Null, Bool, Int, Float, String) are plain JS values
- *     — no wrapping overhead; identical to what Rhai would produce natively.
+ *     — no wrapping overhead; identical to what embedded JavaScript evaluation would produce natively.
  *   - Container and reference types are explicit tagged-object forms so that
  *     type guards (isList, isMap, isFunctionRef, …) can discriminate them from
  *     plain objects that happen to have the same shape.

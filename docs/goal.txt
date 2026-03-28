@@ -12,7 +12,7 @@
 源码表面语法使用 XML。
 嵌入计算层直接使用 JavaScript。
 编译器、VM、工具链使用 TypeScript 实现。
-不再单独设计一门 Rhai 方言，也不为嵌入计算层再实现一套私有 parser / compiler / interpreter。
+不再单独设计另一门嵌入方言，也不为嵌入计算层再实现一套私有 parser / compiler / interpreter。
 
 这门语言的目标不是做通用编程语言，也不是复刻 Lisp。
 它的目标是：
@@ -606,14 +606,15 @@ code 是 JavaScript 代码块。
 • 写进错误名字空间：报错
 • 声明了但未使用：可先作为 lint warning
 
-13.3 normalize 规则
+13.3 normalize 兼容规则
 
-代码层只做三个表面替换：
+代码层只保留三个历史表面兼容替换：
 • LT -> <
 • LTE -> <=
 • AND -> &&
 
-其余符号直接正常写。
+这些只是进入 JavaScript 求值前的兼容写法，不代表另一门嵌入语言。
+其余符号直接按 JavaScript 正常写。
 
 13.4 字符串书写规则
 

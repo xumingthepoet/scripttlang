@@ -216,11 +216,11 @@
   {
     "id": 16,
     "category": "core_model",
-    "description": "Normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation.",
+    "description": "Normalize legacy uppercase operator aliases so LT, LTE, and AND rewrite to the canonical JavaScript operator forms before evaluation.",
     "steps": [
-      "Step 1: Add or locate a focused fixture or program that exercises normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation.",
+      "Step 1: Add or locate a focused fixture or program that exercises normalize legacy uppercase operator aliases so LT, LTE, and AND rewrite to the canonical JavaScript operator forms before evaluation.",
       "Step 2: Execute the relevant parser, lowering, validation, and artifact pipeline and inspect the resulting intermediate artifact or structural result.",
-      "Step 3: Assert that the observed result verifies normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation."
+      "Step 3: Assert that the observed result verifies normalize legacy uppercase operator aliases so LT, LTE, and AND rewrite to the canonical JavaScript operator forms before evaluation."
     ],
     "passes": true
   },
@@ -2574,11 +2574,11 @@
   {
     "id": 207,
     "category": "tooling",
-    "description": "Keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions.",
+    "description": "Keep lint and formatter aligned on legacy LT, LTE, AND compatibility and explicit vars conventions.",
     "steps": [
-      "Step 1: Add or locate a focused fixture or program that exercises keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions.",
+      "Step 1: Add or locate a focused fixture or program that exercises keep lint and formatter aligned on legacy LT, LTE, AND compatibility and explicit vars conventions.",
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
-      "Step 3: Assert that the observed result verifies keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions."
+      "Step 3: Assert that the observed result verifies keep lint and formatter aligned on legacy LT, LTE, AND compatibility and explicit vars conventions."
     ],
     "passes": false
   },

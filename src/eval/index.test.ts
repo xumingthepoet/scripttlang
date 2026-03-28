@@ -1887,7 +1887,7 @@ describe("eval — attr declaration", () => {
     // Per goal.txt §7.4: file-top attr is visible to following modules.
     // The attr is stored in the FILE frame. The module body executes in a new
     // MODULE frame; getValue() searches attrs across MODULE → FILE so it finds the attr.
-    // The attr's value is the Rhai expression result; here we use a simple
+    // The attr's value is the embedded-code expression result; here we use a simple
     // string literal so evalCode returns "MyApp" for value='"MyApp"'.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
@@ -2925,7 +2925,7 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
   });
 
   // ── strings ──────────────────────────────────────────────────────────────
-  it("escapes a plain string as a double-quoted Rhai literal", async () => {
+  it("escapes a plain string as a canonical double-quoted JavaScript literal", async () => {
     const result = escapeToAst(vString("hello"), ESCAPE_META, 0);
     expect(result).toHaveLength(1);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
@@ -2970,7 +2970,7 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     expect(escapeText(result[0])).toBe("[]");
   });
 
-  it("escapes a list of integers to QCODE with Rhai list syntax", async () => {
+  it("escapes a list of integers to QCODE with JavaScript array syntax", async () => {
     const result = escapeToAst(
       vList([vInt(1), vInt(2), vInt(3)]),
       ESCAPE_META,
@@ -3004,14 +3004,14 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
   });
 
   // ── maps ─────────────────────────────────────────────────────────────────
-  it("escapes an empty map to QCODE with '#{}'", async () => {
+  it("escapes an empty map to QCODE with JavaScript Map construction syntax", async () => {
     const result = escapeToAst(vMap([]), ESCAPE_META, 0);
     expect(result).toHaveLength(1);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    expect(escapeText(result[0])).toBe("#{}");
+    expect(escapeText(result[0])).toBe("new Map([])");
   });
 
-  it("escapes a single-entry map to QCODE with Rhai map syntax", async () => {
+  it("escapes a single-entry map to QCODE with JavaScript Map construction syntax", async () => {
     const result = escapeToAst(
       vMap([[vString("name"), vString("Alice")]]),
       ESCAPE_META,
@@ -3019,7 +3019,7 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     );
     expect(result).toHaveLength(1);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    expect(escapeText(result[0])).toBe('#{"name": "Alice"}');
+    expect(escapeText(result[0])).toBe('new Map([["name", "Alice"]])');
   });
 
   it("escapes a multi-entry map", async () => {
@@ -3033,7 +3033,7 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     );
     expect(result).toHaveLength(1);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    expect(escapeText(result[0])).toBe('#{"a": 1, "b": 2}');
+    expect(escapeText(result[0])).toBe('new Map([["a", 1], ["b", 2]])');
   });
 
   // ── function_ref ──────────────────────────────────────────────────────────
@@ -3411,16 +3411,16 @@ describe("Task 41: preserve original source metadata on quoted nodes", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Task 31: Keep Rhai-derived code fragments opaque as CodeChunk leaves
+ * Task 31: Keep embedded-code fragments opaque as CodeChunk leaves
  * instead of lowering them into a second internal AST.
  *
- * Per goal.txt §19.6: CodeChunk is the canonical opaque form for Rhai code
+ * Per goal.txt §19.6: CodeChunk is the canonical opaque form for embedded code
  * fragments. A QCode node with a `text` attribute IS the CodeChunk — it is
- * NOT lowered into a second internal AST (e.g., Rhai's own parsed AST form).
+ * NOT lowered into a second internal AST (e.g., a host-engine parsed AST form).
  *
  * The evaluator calls ctx.handlers.evalCode(codeString) to execute the code
  * string at evaluation time. The code string is opaque data throughout the
- * pipeline; no QAST-to-Rhai-AST lowering occurs at the QAST layer.
+ * pipeline; no QAST-to-host-AST lowering occurs at the QAST layer.
  *
  * Coverage:
  *   Positive:
@@ -3429,11 +3429,11 @@ describe("Task 41: preserve original source metadata on quoted nodes", () => {
  *     - QCode children inside text nodes are NOT executed during parsing/lowering
  *     - QCode nodes in quotes are cloned as-is by lowerQuote (cloneWithFreshIds)
  *     - evalCode receives the code string directly (not a pre-parsed AST)
- *     - escapeToAst creates QCode nodes for scalar values (not Rhai-parsed AST)
+ *     - escapeToAst creates QCode nodes for scalar values (not host-parsed AST)
  *     - Normalize preserves QCode kind (code stays as leaf, not lowered further)
- *     - No Rhai internal AST node kind ever appears in the QAST layer
+ *     - No host-internal AST node kind ever appears in the QAST layer
  *   Negative:
- *     - QCode node kind is never "rhai_ast" or similar (would indicate second AST)
+ *     - QCode node kind is never "embedded_expr_ast" or similar (would indicate second AST)
  *     - QCode `text` attr is never an object/array (would indicate parsed form)
  */
 describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", () => {
@@ -3449,11 +3449,11 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     expect(codeNode.children).toHaveLength(0); // QCode is a leaf
   });
 
-  it("QCode node has no second internal AST — kind is 'code', not 'rhai_ast'", async () => {
+  it("QCode node has no second internal AST — kind is 'code', not 'embedded_expr_ast'", async () => {
     const codeNode = node(QAST_KIND.CODE, { text: "42" });
     expect(codeNode.kind).toBe("code");
-    // The kind must be the QAST CODE kind, not a hypothetical Rhai internal AST
-    expect(codeNode.kind).not.toBe("rhai_ast");
+    // The kind must be the QAST CODE kind, not a hypothetical embedded-engine AST
+    expect(codeNode.kind).not.toBe("embedded_expr_ast");
     expect(codeNode.kind).not.toBe("expr");
     expect(codeNode.kind).not.toBe("stmt");
   });
@@ -3599,19 +3599,19 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     expect(evalCount).toBe(1);
   });
 
-  // ── 6. escapeToAst creates QCode nodes for scalar values (not Rhai-parsed AST) ──
+  // ── 6. escapeToAst creates QCode nodes for scalar values (not host-parsed AST) ──
 
   it("escapeToAst for scalar value produces QCode with `text` attr (not parsed AST)", async () => {
     const result = escapeToAst(vInt(99), ESCAPE_META, 0);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
-    // The result is a QCode node, not a Rhai-parsed AST object
+    // The result is a QCode node, not a host-parsed AST object
     expect(typeof result[0]!.attrs.get("text")).toBe("string");
     expect(result[0]!.attrs.get("text")).toBe("99");
     // Children are empty (QCode is a leaf)
     expect(result[0]!.children).toHaveLength(0);
   });
 
-  it("escapeToAst for list produces QCode with Rhai literal syntax (not parsed AST)", async () => {
+  it("escapeToAst for list produces QCode with JavaScript literal syntax (not parsed AST)", async () => {
     const result = escapeToAst(vList([vInt(1), vInt(2)]), ESCAPE_META, 0);
     expect(result[0]!.kind).toBe(QAST_KIND.CODE);
     expect(typeof result[0]!.attrs.get("text")).toBe("string");
@@ -3619,7 +3619,7 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     expect(result[0]!.children).toHaveLength(0); // leaf — no second AST
   });
 
-  it("escapeToAst never produces a node with kind 'rhai_ast' or similar", async () => {
+  it("escapeToAst never produces a node with kind 'embedded_expr_ast' or similar", async () => {
     const testCases = [
       vNull(),
       vBool(true),
@@ -3631,7 +3631,7 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     ];
     for (const val of testCases) {
       const result = escapeToAst(val, ESCAPE_META, 0);
-      expect(result[0]!.kind).not.toMatch(/rhai|parsed_ast|expr|stmt|ast/);
+      expect(result[0]!.kind).not.toMatch(/parsed_ast|expr|stmt|ast/);
     }
   });
 
@@ -3669,20 +3669,20 @@ describe("Task 31: QCode (CodeChunk) opacity — code fragments stay opaque", ()
     expect(typeof normalizeCodeSurface("a LT b")).toBe("string");
   });
 
-  // ── 9. No Rhai internal AST kind ever appears in the QAST layer ──────────────
+  // ── 9. No host-internal AST kind ever appears in the QAST layer ──────────────
 
-  it("QAST layer only knows QCode (kind='code'), never a Rhai internal AST kind", async () => {
-    // Verify that the QAST_KIND enum does not contain Rhai-internal AST kinds
-    const rhaiInternalKinds = [
-      "rhai_ast",
-      "rhai_expr",
-      "rhai_stmt",
+  it("QAST layer only knows QCode (kind='code'), never a host-internal AST kind", async () => {
+    // Verify that the QAST_KIND enum does not contain host-engine AST kinds
+    const hostInternalKinds = [
+      "embedded_expr_ast",
+      "embedded_expr",
+      "embedded_stmt",
       "expr",
       "stmt",
       "ast",
       "script_expr",
     ];
-    for (const kind of rhaiInternalKinds) {
+    for (const kind of hostInternalKinds) {
       expect(QAST_KIND).not.toHaveProperty(kind);
     }
     // And QCode is the only code-representation kind in the QAST layer
@@ -4027,7 +4027,7 @@ describe("Task 60 — hygienic identities in eval", () => {
 describe("Task 61 — __MODULE__ exposure in module definition and macro expansion contexts", () => {
   // ── Helpers ────────────────────────────────────────────────────────────────
   // A mock evalCode handler that injects __MODULE__ from the current Env.
-  // This simulates what a real Rhai evalCode handler would do:
+  // This simulates what a real JavaScript-backed evalCode handler would do:
   // the handler receives env, looks up env.currentModule, and returns the name.
 
   function makeModuleAwareHandlers() {
@@ -4217,7 +4217,7 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
 describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
   // ── Helpers ───────────────────────────────────────────────────────────────
   // A mock evalCode handler that injects __CALLER__ from the current Env.
-  // This simulates what a real Rhai evalCode handler would do:
+  // This simulates what a real JavaScript-backed evalCode handler would do:
   // the handler receives env, looks up env.caller, and returns the name.
 
   function makeCallerAwareHandlers() {
@@ -4775,13 +4775,13 @@ describe("Task 63 — namespace separation: script names vs value namespace", ()
 // The Env already tracks these namespaces separately (frame.args, frame.vars,
 // frame.temps, frame.attrs vs frame.locals, frame.imports).  The harness
 // demonstrates that an evalCode handler must respect the namespace boundary:
-//   - Value names (args/vars/temps/attrs) are injected as values for Rhai reads
-//   - Callable names (functions/macros) are injected as callable for Rhai calls
+//   - Value names (args/vars/temps/attrs) are injected as values for bare reads
+//   - Callable names (functions/macros) are injected as callable for function calls
 //   - Cross-namespace use throws a descriptive error
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Extract bare (unquoted) identifiers from a Rhai code string.
+ * Extract bare (unquoted) identifiers from an embedded JavaScript expression string.
  *
  * Handles:
  *   - Simple identifiers: `foo` → ["foo"]
@@ -4971,7 +4971,7 @@ function validateCodeIdentifiers(
         );
       }
     }
-    // inValue && inCallable: ambiguous — callable wins (consistent with Rhai scoping)
+    // inValue && inCallable: ambiguous — callable wins (consistent with the current lookup policy)
     // No throw needed; the callable will be invoked.
   }
 }
@@ -4986,7 +4986,7 @@ function validateCodeIdentifiers(
  *   - Undeclared names throw descriptive errors
  *
  * This is the correct way to implement evalCode for the narrative language's
- * Rhai integration: the handler must validate namespace usage before evaluating.
+ * embedded-code integration: the handler must validate namespace usage before evaluating.
  *
  * @param env  The Env to use for namespace validation.
  *             The harness validates bare identifiers against this env.
@@ -5123,7 +5123,7 @@ describe("Task 64 — harness: validateCodeIdentifiers", () => {
 
   it("accepts both value reference and function call when name is in both namespaces (ambiguous — treated as callable)", async () => {
     // A name registered as both callable and value (possible in different frames).
-    // In practice, the callable wins (consistent with Rhai scoping).
+    // In practice, the callable wins (consistent with the current lookup policy).
     // We test that this does NOT throw — harness resolves to callable.
     const base = setTemp(emptyEnv(), "helper", vInt(99));
     const env = registerFunction(
@@ -5526,8 +5526,7 @@ describe("Task 65 — file-top attrs visible, file-top temps withheld from modul
 //   - QScriptRef nodes: evaluated at compile time → return vScriptRef(module, name)
 //   - No target resolution is performed; the name is simply parsed and wrapped.
 //
-// This allows quoted code like:
-//   `#{ #Game.init() }` — the #Game.init function reference is a forward ref.
+// This allows quoted or escaped references like `#Game.init` to remain forward refs.
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Task 67 — forward references for remote function/script symbols", () => {
@@ -6189,7 +6188,7 @@ describe("Task 131: for_each from= must be a list", () => {
   });
 
   it("map → EvalCodeError", async () => {
-    const foreachNode = makeForeach("#{}");
+    const foreachNode = makeForeach("new Map([])");
     await expect(evaluate(foreachNode, makeCtx(vMap()))).rejects.toThrow(
       "must be a list",
     );
@@ -6754,7 +6753,7 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
 
     // String(listValue) coerces the list to string. Since vList is a frozen object
     // (not a native Array), String() returns "[object Object]" in pure JS.
-    // The host/Rhai layer provides proper toString for lists; evaluator uses String().
+    // The host/evalCode layer provides proper toString for lists; evaluator uses String().
     expect(value).toBe("Items: [object Object]");
   });
 
@@ -10412,7 +10411,7 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
         evalCalls.push(code);
-        // Rhai evaluates "my_template" → looks up the temp → returns the VAst.
+        // evalCode evaluates "my_template" → looks up the temp → returns the VAst.
         // We simulate this by returning the Ast value directly.
         if (code === "my_template") {
           return vAst(
@@ -10461,7 +10460,7 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
       evalCode: () => {
         evalCount++;
         // Always return a VAst — simulating the "worst case" of evalCode
-        // somehow producing an Ast (e.g., via Rhai engine internals).
+        // somehow producing an Ast (e.g., via host-evaluator internals).
         return vAst(node(QAST_KIND.TEXT, { text: "static text" }));
       },
       lookupCallable: () => undefined,
@@ -10490,7 +10489,7 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
         if (code === "list_of_asts") {
-          // Simulate Rhai returning a list of VAst values
+          // Simulate evalCode returning a list of VAst values
           return vList([
             vAst(node(QAST_KIND.TEXT, { text: "a" })),
             vAst(node(QAST_KIND.TEXT, { text: "b" })),
@@ -10528,7 +10527,7 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
     const lookupCalls: Array<{ name: string; type: string }> = [];
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => {
-        // evalCode could return a VAst (e.g., Rhai engine produced an Ast object)
+        // evalCode could return a VAst (e.g., host evaluation produced an Ast object)
         return vAst(node(QAST_KIND.GROUP, {}, []));
       },
       lookupCallable: (name: string, _env, variant) => {
@@ -10591,7 +10590,7 @@ describe("Task 106: Ast values are data, never auto-executed as scripts/macros",
 //
 // Per goal.txt §19.5: the runtime must be able to hold, read, construct,
 // transform, and return AST values.  This task adds the `astOp` dispatch in
-// evalCode so that Rhai code can invoke AST primitives via `__ast_op__` calls.
+// evalCode so that embedded JavaScript can invoke AST primitives via `__ast_op__` calls.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 describe("Task 107: AST read/construct/transform as evaluator-visible primitives", () => {
@@ -10600,7 +10599,7 @@ describe("Task 107: AST read/construct/transform as evaluator-visible primitives
   it('__ast_op__("kind", ...) call is dispatched to handlers.astOp', async () => {
     // Verify that when evalCode receives a __ast_op__ call, it is parsed and
     // routed to handlers.astOp — making AST operations available as primitives
-    // callable from Rhai code.
+    // callable from embedded code.
     const astOpCalls: Array<{ op: string; args: unknown[] }> = [];
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
@@ -10849,11 +10848,11 @@ describe("Task 107: AST read/construct/transform as evaluator-visible primitives
       sourceFile: "test.narrate",
     } as QAst["meta"];
 
-    // Escape a string value → QCODE node (wrapped as Rhai string literal)
+    // Escape a string value → QCODE node (wrapped as canonical JS string literal)
     const escapedStr = escapeToAst(vString("hello"), parentMeta, 0);
     expect(escapedStr).toHaveLength(1);
     expect(escapedStr[0]!.kind).toBe(QAST_KIND.CODE);
-    // Strings are escaped as double-quoted Rhai literals
+    // Strings are escaped as canonical double-quoted JS literals
     expect(escapedStr[0]!.attrs.get("text")).toBe('"hello"');
 
     // Escape a VFunctionRef → QFRef node (dedicated form, not QCODE)

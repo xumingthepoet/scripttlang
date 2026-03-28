@@ -274,7 +274,7 @@ export const QAST_KIND = {
   OPTION: "option",
   OPTIONS: "options",
 
-  // Code (raw Rhai text)
+  // Code (raw embedded JavaScript text)
   CODE: "code",
 
   // Quote / unquote (macro system)
@@ -550,7 +550,7 @@ export interface QOptions extends QAstBase {
   readonly children: readonly QCompileBlock[];
 }
 
-/** Raw Rhai code block. */
+/** Raw embedded JavaScript code block. */
 export interface QCode extends QAstBase {
   readonly kind: "code";
   readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
@@ -592,7 +592,7 @@ export interface QUnquote extends QAstBase {
   readonly kind: "unquote";
   /**
    * The code expression to evaluate.  Stored in the `code` attribute
-   * (matching how QCode stores Rhai text).
+   * (matching how QCode stores embedded JavaScript text).
    */
   readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
     get(k: "code"): string | undefined;
@@ -609,7 +609,7 @@ export interface QUnquote extends QAstBase {
  *
  * A QFRef node carries the module-qualified name as a `name` attribute.
  * It is NOT executable code — it is a literal reference that the evaluator
- * treats as data (unlike QCode which is Rhai code text evaluated by evalCode).
+ * treats as data (unlike QCode which is embedded code text evaluated by evalCode).
  */
 export interface QFRef extends QAstBase {
   readonly kind: "fref";
@@ -629,7 +629,7 @@ export interface QFRef extends QAstBase {
  *
  * A QScriptRef node carries the module-qualified name as a `name` attribute.
  * It is NOT executable code — it is a literal reference that the evaluator
- * treats as data (unlike QCode which is Rhai code text evaluated by evalCode).
+ * treats as data (unlike QCode which is embedded code text evaluated by evalCode).
  */
 export interface QScriptRef extends QAstBase {
   readonly kind: "script_ref";

@@ -816,7 +816,7 @@ describe("normalize: nested structures", () => {
 // Task 36: Keep return code as a CodeChunk leaf until the relevant evaluation
 // or normalization stage consumes it.
 //
-// Per goal.txt §19.6, <return code="..."/> stores Rhai code as a string in the
+// Per goal.txt §19.6, <return code="..."/> stores embedded JavaScript code as a string in the
 // `code` attribute.  The string is kept as a leaf (no children, no evaluation)
 // through:
 //   1. QAST lowering   — stored as raw string in attrs

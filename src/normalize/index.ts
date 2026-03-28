@@ -47,10 +47,10 @@ import {
 
 /**
  * Normalize single-quoted string literals to double-quoted form and reject
- * Rhai char literals.
+ * char-like single-quoted literals.
  *
  * Per goal.txt §13 string rules:
- *   - "永远不用 Rhai char"  — char literals like 'a' are rejected.
+ *   - JavaScript 没有独立 char 类型；char-like literals such as 'a' are rejected.
  *   - "进入代码求值器前统一转成双引号字符串" — single-quoted strings are
  *     normalized to double-quoted form before entering the code evaluator.
  *
@@ -62,7 +62,7 @@ import {
  *   - 'a'         → Error: char literal (banned by §13)
  *   - 'hello'     → "hello"
  *   - 'it\'s'     → "it's"    (unescape \')
- *   - 'x' + 'y'   → "x" + "y"  (Rhai string concatenation)
+ *   - 'x' + 'y'   → "x" + "y"  (string concatenation)
  *   - 'say "hi"'  → rejected   (embedded " would break double-quote form)
  *   - "'"         → rejected   (incomplete / unterminated)
  *
@@ -108,7 +108,7 @@ export function normalizeStringLiterals(code: string): string {
       // innerLen >= 2   → multi-char string → valid, normalize to "..."
       const innerLen = j - 1 - (i + 1); // = j - i - 1
       if (innerLen === 1) {
-        // Single-quoted single character = Rhai char literal.
+        // Single-quoted single character = banned char-like literal.
         throw new Error(
           `[normalize] char literal is not allowed in this language: '${code[i + 1]}' — use "x" for a string, not 'x' for a char`,
         );
@@ -142,10 +142,10 @@ export function normalizeStringLiterals(code: string): string {
 }
 
 /**
- * Normalize code-surface symbols to their canonical Rhai forms.
+ * Normalize legacy code-surface aliases to canonical JavaScript forms.
  *
- * Per goal.txt §13.3, the code layer performs three surface-level rewrites
- * before evaluation so that authors can write in a dialect-friendly style:
+ * Per goal.txt §13.3, the code layer preserves three legacy uppercase aliases
+ * before evaluation:
  *   - LT  -> <
  *   - LTE -> <=
  *   - AND -> &&

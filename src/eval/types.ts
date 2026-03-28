@@ -182,7 +182,7 @@ export const RUNTIME_CAPABILITIES: EvalCapabilities = Object.freeze(
  * The side-effect operations that eval() delegates to the surrounding context.
  *
  * By providing different handler implementations, the same eval() core can serve:
- *   - Compile phase: evaluate Rhai expressions against the compile Env
+ *   - Compile phase: evaluate embedded JavaScript expressions against the compile Env
  *   - Macro phase: same, but macro bodies return AST fragments
  *   - Runtime phase: emit text/input events, manage call stack, interact with the VM
  *
@@ -191,12 +191,12 @@ export const RUNTIME_CAPABILITIES: EvalCapabilities = Object.freeze(
  */
 export interface EvalHandlers {
   /**
-   * Evaluate a Rhai code snippet and return its result as a Value.
+   * Evaluate an embedded JavaScript code snippet and return its result as a Value.
    *
-   * Compile/runtime: this is the Rhai interpreter call.
+   * Compile/runtime: this is the host JavaScript evaluation call.
    * Macro phase: used to evaluate `when=` conditions and unquote expressions.
    *
-   * @param code    The Rhai source text (e.g. the content of a <code> node).
+   * @param code    The embedded JavaScript source text (e.g. the content of a <code> node).
    * @param env     The current lexical environment.
    * @returns The Value produced by evaluating the code.
    */
@@ -250,7 +250,7 @@ export interface EvalHandlers {
    * the host provides input (Tasks 88, 89).
    *
    * @param prompt    The prompt string to show the user (from `prompt` attr).
-   * @param transform Optional Rhai expression applied to the raw input text
+   * @param transform Optional JavaScript expression applied to the raw input text
    *                  (from `transform` attr). If absent, raw input is used.
    * @param env       The current lexical environment (for transform evaluation).
    * @returns A Promise resolving to the transformed input text.
@@ -262,7 +262,7 @@ export interface EvalHandlers {
   ) => Promise<string>;
 
   /**
-   * AST operation primitive dispatched from evalCode when Rhai code calls
+   * AST operation primitive dispatched from evalCode when embedded code calls
    * `__ast_op__("op", args...)`.
    *
    * Per goal.txt §19.5: the runtime must be able to read, construct, transform,

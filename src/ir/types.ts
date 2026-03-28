@@ -100,7 +100,7 @@ export interface IrText {
   readonly span: IrSpan;
   /** The literal text string to emit. */
   readonly text: string;
-  /** Interpolation expressions (as Rhai code strings) evaluated before output. */
+  /** Interpolation expressions (as embedded JavaScript code strings) evaluated before output. */
   readonly interpolations: readonly string[];
   /** Optional tag (e.g. "autosave") interpreted by the host. */
   readonly tag: string | null;
@@ -115,7 +115,7 @@ export interface IrInput {
   readonly bind: string;
   /** Prompt string shown to the user. */
   readonly prompt: string;
-  /** Optional result transformation (Rhai code, evaluated after input). */
+  /** Optional result transformation (embedded JavaScript, evaluated after input). */
   readonly transform: string | null;
 }
 
@@ -142,7 +142,7 @@ export interface IrReturn {
   readonly kind: "return";
   readonly id: IrId;
   readonly span: IrSpan;
-  /** Optional return expression (Rhai code). */
+  /** Optional return expression (embedded JavaScript). */
   readonly code: string | null;
 }
 
@@ -169,16 +169,16 @@ export interface IrSetTemp {
   readonly span: IrSpan;
   /** Target variable name. */
   readonly name: string;
-  /** Rhai expression producing the assigned value. */
+  /** Embedded JavaScript expression producing the assigned value. */
   readonly code: string;
 }
 
-/** Evaluate a Rhai code snippet (for side effects or value capture). */
+/** Evaluate an embedded JavaScript code snippet (for side effects or value capture). */
 export interface IrCode {
   readonly kind: "code";
   readonly id: IrId;
   readonly span: IrSpan;
-  /** The Rhai source text. */
+  /** The embedded JavaScript source text. */
   readonly code: string;
 }
 
@@ -187,7 +187,7 @@ export interface IrIf {
   readonly kind: "if";
   readonly id: IrId;
   readonly span: IrSpan;
-  /** Rhai condition expression. */
+  /** Embedded JavaScript condition expression. */
   readonly when: string;
   /** Jump target when condition is falsy (label of the next instruction after if body). */
   readonly falseLabel: IrId;
@@ -198,7 +198,7 @@ export interface IrWhile {
   readonly kind: "while";
   readonly id: IrId;
   readonly span: IrSpan;
-  /** Rhai loop condition expression. */
+  /** Embedded JavaScript loop condition expression. */
   readonly when: string;
   /** Jump target when condition is falsy (loop exit). */
   readonly exitLabel: IrId;
@@ -211,7 +211,7 @@ export interface IrForEach {
   readonly span: IrSpan;
   /** Temp name bound to each element. */
   readonly as: string;
-  /** Rhai expression producing the collection. */
+  /** Embedded JavaScript expression producing the collection. */
   readonly from: string;
   /** Jump target when collection is exhausted. */
   readonly exitLabel: IrId;

@@ -410,9 +410,9 @@ function nodeSpan(node: QAst): { line: number; col: number; offset: number } {
  * so that runtime errors carry full execution context.
  *
  * Task 107: detect `__ast_op__("op", ...)` calls and dispatch to handlers.astOp
- * so that Rhai code can invoke AST read/construct/transform primitives.
+ * so that embedded JavaScript code can invoke AST read/construct/transform primitives.
  *
- * @param code       The Rhai code string to evaluate.
+ * @param code       The embedded JavaScript source string to evaluate.
  * @param ctx        The current evaluation context.
  * @param node       The QAST node whose span to use for diagnostics.
  */
@@ -462,10 +462,10 @@ function shouldUseAstOpFastPath(code: string): boolean {
 }
 
 /**
- * Parse a `__ast_op__("op", arg1, arg2, ...)` call from a Rhai code string
+ * Parse a simple `__ast_op__("op", arg1, arg2, ...)` call from an embedded code string
  * and dispatch it to the astOp handler.
  *
- * This enables Rhai code to invoke AST read/construct/transform primitives
+ * This enables embedded JavaScript code to invoke AST read/construct/transform primitives
  * through the evalCode interface (Task 107).
  *
  * Supported ops:
@@ -475,7 +475,7 @@ function shouldUseAstOpFastPath(code: string): boolean {
  *   "escape":      __ast_op__("escape", value)       → escaped QCODE/QFRef/QScriptRef node
  *   "is_ast":      __ast_op__("is_ast", value)       → boolean
  *
- * @param code   The full Rhai code string (must start with __ast_op__).
+ * @param code   The full embedded code string (must start with __ast_op__).
  * @param env    The current Env.
  * @param astOp  The astOp handler from EvalHandlers.
  */
@@ -499,7 +499,7 @@ function parseAndDispatchAstOp(
   const op = inner.slice(idx, opEnd);
   idx = opEnd + 1; // skip closing "
 
-  // Collect remaining arguments by reading comma-separated Rhai expressions.
+  // Collect remaining arguments by reading comma-separated simple expressions.
   const args: unknown[] = [];
   while (idx < inner.length) {
     // Skip whitespace and commas
@@ -1692,7 +1692,7 @@ async function lowerQuoteNode(
     // Per goal.txt §20.4 and Task 111: macro inputs arrive as VAst bindings
     // in the env (bound to __arg_N__ during macro invocation).  We look them
     // up directly here so that <unquote code="__arg_0__"> splices the AST
-    // argument without needing a working Rhai evalCode (which is a no-op in
+    // argument without needing a working evalCode (which is a no-op in
     // the expand phase).
     const code = (node.attrs.get("code") as string | undefined) ?? "null";
     let value: Value;
@@ -1710,7 +1710,7 @@ async function lowerQuoteNode(
       }
     } else if (code === "__CALLER__") {
       // Task 119: __CALLER__ is the caller's module name, readable inside
-      // macro bodies without needing a working Rhai evalCode (which is a no-op
+      // macro bodies without needing a working evalCode (which is a no-op
       // in the expand phase).  We look it up directly from env.caller.
       const caller = getCallerContext(ctx.env);
       const callerName = callerRefName(caller);
@@ -1772,8 +1772,8 @@ async function lowerQuoteNode(
  *   - VAst values are returned as-is (they are already QAST nodes).
  *   - Scalar values (null, bool, number, string) become synthetic QCode nodes
  *     that evaluate to the same value.
- *   - List values become synthetic QCODE nodes with Rhai list literal syntax.
- *   - Map values become synthetic QCODE nodes with Rhai map literal syntax.
+ *   - List values become synthetic QCODE nodes with JavaScript array literal syntax.
+ *   - Map values become synthetic QCODE nodes with JavaScript Map construction syntax.
  *
  * Task 41: The optional `callSite` (extracted from the enclosing <quote> node)
  * is embedded in all produced nodes' origin so diagnostics can trace back to
@@ -1807,7 +1807,7 @@ export function escapeToAst(
     return [_makeEscapeNode(startId, `"${escaped}"`, meta, callSite)];
   }
 
-  // Container/reference types: encode as Rhai literal syntax in a code node.
+  // Container/reference types: encode as JavaScript literals in a code node.
   if (typeof value === "object" && "type" in value) {
     const obj = value as { type: string };
     if (obj.type === "list") {
@@ -1831,10 +1831,15 @@ export function escapeToAst(
           (keyNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
         const valText =
           (valNodes[0]!.attrs.get("text" as Symbol) as string) ?? "null";
-        entries.push(`${keyText}: ${valText}`);
+        entries.push(`[${keyText}, ${valText}]`);
       }
       return [
-        _makeEscapeNode(startId, `#{${entries.join(", ")}}`, meta, callSite),
+        _makeEscapeNode(
+          startId,
+          `new Map([${entries.join(", ")}])`,
+          meta,
+          callSite,
+        ),
       ];
     }
     if (obj.type === "function_ref") {

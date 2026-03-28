@@ -1408,7 +1408,7 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Task 31: Keep Rhai-derived code fragments opaque as CodeChunk leaves
+ * Task 31: Keep embedded-code fragments opaque as CodeChunk leaves
  * instead of lowering them into a second internal AST.
  *
  * Integration tests verifying that <code> elements and ${...} interpolations
@@ -1418,7 +1418,7 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
  * The code string is NEVER parsed into a second internal AST at the QAST layer.
  * The evaluator's evalCode handler receives the code string directly.
  *
- * Per goal.txt §19.6: CodeChunk is the canonical opaque form for Rhai code
+ * Per goal.txt §19.6: CodeChunk is the canonical opaque form for embedded code
  * fragments. QCode node with `text` attr = CodeChunk.
  */
 describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
@@ -1446,14 +1446,14 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.attrs.get("text")).toBe("42");
   });
 
-  it("parsedAst: QCode node has kind='code', never 'rhai_ast' or similar", async () => {
+  it("parsedAst: QCode node has kind='code', never 'embedded_expr_ast' or similar", async () => {
     const result = await compileSource(
       `<module name="M"><code>x + 1</code></module>`,
     );
     const parsed = result.parsedAst as QAst;
     const codeNodes = collectCodeNodes(parsed);
     expect(codeNodes[0]!.kind).toBe("code");
-    expect(codeNodes[0]!.kind).not.toBe("rhai_ast");
+    expect(codeNodes[0]!.kind).not.toBe("embedded_expr_ast");
     expect(codeNodes[0]!.kind).not.toBe("expr");
     expect(codeNodes[0]!.kind).not.toBe("stmt");
   });
@@ -1493,9 +1493,9 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeNodes[0]!.attrs.get("text")).toBe("42");
   });
 
-  it("expandedAst: quote/unquote — QCode after unquote is escaped QCode (not Rhai AST)", async () => {
+  it("expandedAst: quote/unquote — QCode after unquote is escaped QCode (not a host AST)", async () => {
     // <quote><unquote>x</unquote></quote> → the unquote result (x evaluated) is
-    // escaped as a QCode node with `text` attr, NOT as a Rhai-parsed AST.
+    // escaped as a QCode node with `text` attr, NOT as a host-parsed AST.
     const result = await compileSource(`<quote><unquote>x</unquote></quote>`);
     const expanded = result.expandedAst as QAst;
     const codeNodes = collectCodeNodes(expanded);
@@ -1615,19 +1615,25 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   // ── Negative: no second internal AST ──────────────────────────────────────
 
-  it("normalizedAst: no node has a 'rhai_ast' or similar internal AST kind", async () => {
+  it("normalizedAst: no node has an 'embedded_expr_ast' or similar internal AST kind", async () => {
     const result = await compileSource(
       `<module name="M"><code>1</code><if when="true"><code>2</code></if></module>`,
     );
     const normalized = result.normalizedAst as QAst;
-    const rhaiKinds = ["rhai_ast", "rhai_expr", "rhai_stmt", "expr", "stmt"];
-    let foundRhaiKind = false;
+    const hostKinds = [
+      "embedded_expr_ast",
+      "embedded_expr",
+      "embedded_stmt",
+      "expr",
+      "stmt",
+    ];
+    let foundHostKind = false;
     const walk = (n: QAst) => {
-      if (rhaiKinds.includes(n.kind)) foundRhaiKind = true;
+      if (hostKinds.includes(n.kind)) foundHostKind = true;
       (n.children as QAst[]).forEach(walk);
     };
     walk(normalized);
-    expect(foundRhaiKind).toBe(false);
+    expect(foundHostKind).toBe(false);
   });
 
   it("IR: IrCode instruction code field is always a string, never an object/array", async () => {
@@ -4198,7 +4204,7 @@ describe("Task 116: escape so ordinary values become AST literals that macro cod
   });
 
   it("escape: string argument becomes double-quoted QCODE('\"hello\"') literal in quote", async () => {
-    // A string value is escaped as a double-quoted Rhai string literal.
+    // A string value is escaped as a canonical double-quoted JS string literal.
     const result = await compileSource(
       `<module name="M">
         <macro name="echo">
@@ -4213,7 +4219,7 @@ describe("Task 116: escape so ordinary values become AST literals that macro cod
     expect(errors).toHaveLength(0);
     const expanded = result.expandedAst as QAst;
     expect(countCallsInScripts(expanded, "echo")).toBe(0);
-    // String is escaped as a double-quoted Rhai literal.
+    // String is escaped as a canonical double-quoted JS literal.
     const codeNodes: string[] = [];
     const walk = (n: QAst) => {
       if (n.kind === "code") {
