@@ -5371,3 +5371,22 @@ Verification:
 Next task: Task 139 (first unfinished task after 138)
 
 Completion status: 138/208 tasks passing
+
+Session 5: Task list maintenance
+Date: 2026-03-29
+
+What I accomplished:
+- Inserted Task 140_1 after Task 140 to capture the remaining route correction:
+  replace the choice-specific `__expand_choice__` helper with ordinary stdlib
+  macro code built from generic Ast evaluator primitives.
+- Recorded the stable task-id insertion rule for future curation: when a task is
+  inserted between `n` and `n+1`, use ids like `n_1`, `n_2`, and do not renumber
+  the existing list.
+
+Verification:
+- Task ordering review: confirmed the new task sits immediately after Task 140,
+  so it remains gated on generic Ast macro primitives before the IR-bypass guard.
+
+Next task: Task 139 (first unfinished task remains unchanged)
+
+Completion status: 138/209 tasks passing

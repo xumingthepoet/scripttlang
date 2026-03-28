@@ -46,6 +46,8 @@ jq '[.[] | select(.passes == false)] | length' feature_list.json
 Understanding `docs/goal.txt` is critical. It defines what must be built.
 Understanding the `feature_list.json` format, the current highest-priority unfinished task, and the few tasks immediately above it is critical. That is the default context.
 
+Treat task `id` values as stable identifiers, not sortable sequence numbers. If a human later inserts a task between `n` and `n+1`, it may use ids like `n_1`, `n_2`, and so on. Do not renumber tasks.
+
 ## FILE SIZE GUARDRAIL
 
 Do not dump the full contents of `claude-progress.txt` or `feature_list.json`.

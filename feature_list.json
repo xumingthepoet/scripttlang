@@ -1779,6 +1779,17 @@
     "passes": false
   },
   {
+    "id": "140_1",
+    "category": "macro",
+    "description": "Replace the choice-specific `__expand_choice__` JavaScript helper with ordinary stdlib macro code built from generic Ast evaluator primitives.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or macro test that exercises `stdlib.choice` through generic Ast construction primitives after the Ast-value macro support from Task 140 exists.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST plus the helper registration path used during expansion.",
+      "Step 3: Assert that `choice` reaches the same expanded core-node behavior without relying on `__expand_choice__` or any other choice-specific JavaScript helper."
+    ],
+    "passes": false
+  },
+  {
     "id": 141,
     "category": "macro",
     "description": "Forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop.",

@@ -51,6 +51,7 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
 ```json
 [
   {
+    "id": 1,
     "category": "core_model",
     "description": "Brief description of the behavior or capability this test verifies",
     "steps": [
@@ -61,6 +62,7 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
     "passes": false
   },
   {
+    "id": 2,
     "category": "tooling",
     "description": "Brief description of a tooling or diagnostics requirement",
     "steps": [
@@ -76,6 +78,9 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
 **Requirements for `feature_list.json`:**
 
 - Minimum 200 tasks total
+- Every task must have a stable `id`
+- Initial ids should be simple ascending numbers
+- If tasks are later inserted between existing ids, preserve old ids and use suffixed ids such as `140_1`, `140_2` instead of renumbering the file
 - Every task must be phrased as something that can be verified by tests, fixtures, assertions, or deterministic command output
 - Use project-appropriate categories such as:
   - `core_model`
