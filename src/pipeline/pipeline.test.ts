@@ -8194,3 +8194,158 @@ describe("Task 152: support import directives that expose selected functions to 
     expect(m2Frame!.imports.has("fn")).toBe(false);
   });
 });
+
+describe("Task 153: support require directives that enable macro resolution without importing runtime callables", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §17.3: require enables compile-time module activation for macro
+  // resolution without exposing runtime callables. require is compile-time only
+  // (removed from output), registers the module in __required, and does NOT
+  // populate the imports namespace like import does.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node, kind) {
+    const out = [];
+    const walk = (n) => {
+      if (n.kind === kind) out.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(node);
+    return out;
+  }
+
+  it("registers the module name in __required and removes require from output", async () => {
+    const result = await compileSource(
+      `<require module="stdlib"/>
+       <module name="M">
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // require node must not survive into normalized AST
+    expect(findAll(result.normalizedAst as QAst, "require")).toHaveLength(0);
+
+    // stdlib must be in __required in the FILE frame
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    const fileFrame = env.frames[0]!;
+    const required = fileFrame.modules.get("__required") as
+      | ReadonlySet<string>
+      | undefined;
+    expect(required).toBeDefined();
+    expect(required!.has("stdlib")).toBe(true);
+  });
+
+  it("require enables macro resolution from the required module (stdlib.choice)", async () => {
+    // Per Task 136 (already passing): <require module="stdlib"/> enables choice
+    // macro expansion. This test confirms the same behavior in the context of
+    // the require directive task.
+    const result = await compileSource(
+      `<module name="M">
+         <require module="stdlib"/>
+         <script name="main">
+           <choice prompt="Choose:">
+             <option text="Stay"><goto script="@M.stay"/></option>
+             <option text="Leave"><goto script="@M.leave"/></option>
+           </choice>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // CHOICE surface form must be absent from expanded AST (replaced by macro output)
+    const expanded = result.expandedAst as QAst;
+    expect(
+      findAll(expanded, "choice").length +
+        findAll(expanded, "option").length +
+        findAll(expanded, "options").length,
+    ).toBe(0);
+
+    // expanded AST must contain autosave TEXT node from stdlib.choice expansion
+    expect(
+      findAll(expanded, "text").some((n) => n.attrs.get("tag") === "autosave"),
+    ).toBe(true);
+  });
+
+  it("require does NOT add functions to the callable namespace as IMPORTED_FUNCTION (unlike import)", async () => {
+    // require loads the module for macro resolution but must NOT populate
+    // the imports namespace.  Contrast with import which DOES add functions
+    // to the imports map.
+    const result = await compileSource(
+      `<require module="stdlib"/>
+       <module name="M">
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+
+    // After require, the imports map of every frame should be empty
+    // (require does not register any IMPORTED_FUNCTION entries)
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; imports: Map<string, unknown> }[];
+    };
+    for (const frame of env.frames) {
+      expect(frame.imports.size).toBe(0);
+    }
+  });
+
+  it("require inside a module is scoped to that module's frame", async () => {
+    // require in M1 should add stdlib to M1's __required, not M2's
+    const result = await compileSource(
+      `<module name="M1">
+         <require module="stdlib"/>
+         <script name="main"><text>ok</text></script>
+       </module>
+       <module name="M2">
+         <script name="main"><text>ok</text></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; modules: Map<string, unknown> }[];
+    };
+    const m1Frame = env.frames.find((f) => f.name === "M1");
+    const m2Frame = env.frames.find((f) => f.name === "M2");
+    const m1Required = m1Frame!.modules.get("__required") as
+      | ReadonlySet<string>
+      | undefined;
+    const m2Required = m2Frame!.modules.get("__required") as
+      | ReadonlySet<string>
+      | undefined;
+    // M1 required stdlib; M2 did not
+    expect(m1Required!.has("stdlib")).toBe(true);
+    expect(m2Required?.has("stdlib") ?? false).toBe(false);
+  });
+
+  it("require is idempotent (same module required twice only appears once in __required)", async () => {
+    const result = await compileSource(
+      `<require module="stdlib"/>
+       <require module="stdlib"/>
+       <module name="M"><script name="start"><text>ok</text></script></module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    const fileFrame = env.frames[0]!;
+    const required = fileFrame.modules.get("__required") as
+      | ReadonlySet<string>
+      | undefined;
+    // stdlib should appear exactly once despite two require directives
+    expect(required?.size ?? 0).toBe(1);
+  });
+});

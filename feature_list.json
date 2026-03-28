@@ -1950,7 +1950,7 @@
     ],
     "implementation_approach": "Keep require as compile-time module activation only: it should make macro modules resolvable through the compile env and builtin-module registry without exposing bare runtime callables.",
     "cautions": "Do not turn require into an implicit import, do not attach runtime semantics to it, and do not special-case stdlib differently from other builtin modules once the registry path is in place.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 154,
