@@ -1528,7 +1528,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies expand dynamic options branches from runtime list expressions with hygienic as-bindings."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

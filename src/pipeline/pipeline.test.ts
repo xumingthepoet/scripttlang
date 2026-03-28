@@ -6617,3 +6617,250 @@ describe("Task 128: expand static option branches with visible option text", () 
     expect(optionTextCount).toBe(2);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 129: expand dynamic options branches from runtime list expressions with
+// hygienic as-bindings.
+// Per goal.txt §21 and Task 127: <options> children expand to <for_each> nodes.
+// The `as` binding is scoped to the for_each loop body (hygienic — the binding
+// does not leak into or conflict with the outer script scope).
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 129: expand dynamic options branches with hygienic as-bindings", () => {
+  // Helper: collect all FOR_EACH nodes.
+  function collectForEach(node: QAst, out: QAst[]): void {
+    if (node.kind === "for_each") out.push(node);
+    for (const c of node.children as QAst[]) collectForEach(c, out);
+  }
+
+  // Helper: collect all IF nodes.
+  function collectIfs(node: QAst, out: QAst[]): void {
+    if (node.kind === "if") out.push(node);
+    for (const c of node.children as QAst[]) collectIfs(c, out);
+  }
+
+  it("dynamic option with as='item' expands to for_each with as=item", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="item" text="item.name">
+          <goto script="@M.handle"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("item");
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("items");
+  });
+
+  it("multiple dynamic options each get their own for_each with the correct as and from", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="list_a" as="a" text="a.name"><goto script="@M.a"/></options>
+        <options from="list_b" as="b" text="b.name"><goto script="@M.b"/></options>
+        <options from="list_c" as="c" text="c.name"><goto script="@M.c"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+
+    expect(forEaches).toHaveLength(3);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("a");
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("list_a");
+    expect(forEaches[1]!.attrs.get("as" as const)).toBe("b");
+    expect(forEaches[1]!.attrs.get("from" as const)).toBe("list_b");
+    expect(forEaches[2]!.attrs.get("as" as const)).toBe("c");
+    expect(forEaches[2]!.attrs.get("from" as const)).toBe("list_c");
+  });
+
+  it("dynamic options after static options get correct IF condition numbers", async () => {
+    // Static options: choices 1..N
+    // Dynamic options: choices N+1, N+2, ...
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="Leave"><goto script="@M.leave"/></option>
+        <options from="dyn" as="d" text="d"><goto script="@M.dyn"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    const ifs: QAst[] = [];
+    collectIfs(expanded, ifs);
+
+    expect(forEaches).toHaveLength(1);
+    // The dynamic option is choice 2 (after 1 static option)
+    const dynamicIf = ifs.find(
+      (n) => n.attrs.get("when" as const) === "__choice__ == 2",
+    );
+    expect(dynamicIf).not.toBeUndefined();
+  });
+
+  it("two dynamic options after two static options get choices 3 and 4", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+        <option text="B"><goto script="@M.b"/></option>
+        <options from="c" as="c" text="c"><goto script="@M.c"/></options>
+        <options from="d" as="d" text="d"><goto script="@M.d"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const ifs: QAst[] = [];
+    collectIfs(expanded, ifs);
+
+    const whenAttrs = ifs.map((n) => n.attrs.get("when" as const) as string);
+    // 2 static → choices 1,2; 2 dynamic → choices 3,4
+    expect(whenAttrs).toContain("__choice__ == 1");
+    expect(whenAttrs).toContain("__choice__ == 2");
+    expect(whenAttrs).toContain("__choice__ == 3");
+    expect(whenAttrs).toContain("__choice__ == 4");
+  });
+
+  it("dynamic options body children appear inside the for_each IF branch", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="it" text="it.name">
+          <code>log(it);</code>
+          <goto script="@M.handle"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    expect(forEaches).toHaveLength(1);
+
+    // The for_each body (compile_block) should contain the IF, and IF contains code+goto
+    const forEachBody = forEaches[0]!.children as QAst[];
+    expect(forEachBody.length).toBeGreaterThan(0);
+    const block = forEachBody[0]!;
+    expect(block.kind).toBe("compile_block");
+    const blockChildren = block.children as QAst[];
+    const kinds = blockChildren.map((c) => c.kind);
+    expect(kinds).toContain("if");
+
+    // The IF branch should contain the code and goto from the option body
+    const ifNode = blockChildren.find((c) => c.kind === "if")!;
+    const ifBody = ifNode.children as QAst[];
+    const ifBlock = ifBody[0]!;
+    expect(ifBlock.kind).toBe("compile_block");
+    const ifBlockChildren = ifBlock.children as QAst[];
+    const ifKinds = ifBlockChildren.map((c) => c.kind);
+    expect(ifKinds).toContain("code");
+    expect(ifKinds).toContain("goto");
+  });
+
+  it("dynamic option as='_': for_each uses underscore variable name", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="_" text="_">
+          <goto script="@M.item"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("_");
+  });
+
+  it("dynamic option without as attr defaults to 'item'", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items">
+          <goto script="@M.item"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("item");
+  });
+
+  it("dynamic option without from attr uses empty list (from='[]')", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options as="x">
+          <goto script="@M.x"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("[]");
+  });
+
+  it("expanded dynamic option nodes carry macro origin metadata", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="i" text="i"><goto script="@M.i"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const forEaches: QAst[] = [];
+    collectForEach(expanded, forEaches);
+    expect(forEaches).toHaveLength(1);
+
+    const origin = forEaches[0]!.meta.origin as
+      | { _tag: string; macroName: string }
+      | undefined;
+    expect(origin).toBeDefined();
+    expect(origin!._tag).toBe("macro");
+    expect(origin!.macroName).toBe("choice");
+  });
+});
