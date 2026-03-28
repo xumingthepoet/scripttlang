@@ -4564,3 +4564,33 @@ Completion status: 111/203 tasks passing
 Verification:
 - npm run check: 1745 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 112 — requeue macro output into expansion loop to fixpoint
+Date: 2026-03-28
+
+Task 112: Requeue macro output into the same expansion loop until no
+expandable forms remain.
+
+Implementation was already in place (expandAst fixpoint loop at src/pipeline/index.ts
+lines 91-113). The while(changed) loop calls expandNode on the entire tree each
+iteration, so macro output IS requeued automatically.
+
+Added 3 new tests in Task 112 describe block:
+1. "macro output containing another macro call is requeued and expanded"
+   Tests: outer expands to text + inner call → both resolved to text
+2. "deeply nested macro calls expand via requeue across multiple iterations"
+   Tests: 3-level nesting (outer→middle→inner) all resolve
+3. "macro with unquote that expands to a call is requeued and fully expanded"
+   Tests: __arg_0__ containing a macro call is also expanded
+
+Bug fixed during addition:
+- Removed unused `countCallNodes` helper from Task 112 describe block (lint error)
+- Ran prettier to fix formatting issues
+
+Tests: 1748 passing (up from 1745)
+Completion status: 112/203 tasks passing
+
+Verification:
+- npm run check: 1748 tests, 0 lint errors, 0 format errors
+- npm run build: clean
