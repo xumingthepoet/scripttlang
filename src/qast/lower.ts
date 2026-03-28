@@ -215,6 +215,9 @@ const TAG_TO_QAST: ReadonlyMap<string, QAstKind> = new Map([
   ["import", QAST_KIND.IMPORT],
   ["require", QAST_KIND.REQUIRE],
   ["use", QAST_KIND.USE],
+  ["choice", QAST_KIND.CHOICE],
+  ["option", QAST_KIND.OPTION],
+  ["options", QAST_KIND.OPTIONS],
   ["code", QAST_KIND.CODE],
   ["compile_block", QAST_KIND.COMPILE_BLOCK],
   ["compile-block", QAST_KIND.COMPILE_BLOCK], // also allow hyphenated form
@@ -277,7 +280,7 @@ function lowerElement(
     // Unknown element tag — emit an error node or throw
     throw errAt(
       el.span,
-      `unknown element <${el.tag}>; expected one of: module, script, function, macro, attr, var, temp, code, if, while, for_each, break, continue, group, text, input, call, goto, return, end, alias, import, require, use, compile_block, quote, unquote`,
+      `unknown element <${el.tag}>; expected one of: module, script, function, macro, attr, var, temp, code, if, while, for_each, break, continue, group, text, input, call, goto, return, end, alias, import, require, use, compile_block, quote, unquote, choice, option, options`,
     );
   }
 
@@ -355,6 +358,21 @@ function lowerElement(
     case QAST_KIND.USE: {
       // Leaf-level declarations: no children
       return makeNode(qkind, qkind, attrs, [], span, sourceFile);
+    }
+    case QAST_KIND.CHOICE: {
+      // High-level choice node: children are option/options/other nodes
+      const items = lowerBody(el.children, sourceFile, insideQuote);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+    }
+    case QAST_KIND.OPTION: {
+      // Option: body is compile block items (the action to run)
+      const items = lowerBody(el.children, sourceFile, insideQuote);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+    }
+    case QAST_KIND.OPTIONS: {
+      // Dynamic options: body is compile block items (the action to run)
+      const items = lowerBody(el.children, sourceFile, insideQuote);
+      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
     }
     case QAST_KIND.IF:
     case QAST_KIND.WHILE: {

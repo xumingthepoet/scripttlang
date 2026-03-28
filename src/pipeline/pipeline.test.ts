@@ -5972,3 +5972,450 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     expect(result.normalizedAst).not.toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 127: expand the high-level choice form into autosave text, menu text,
+// input, branching, and core control nodes only.
+// Per goal.txt §21: <choice> is not a core node; it must be a standard-library
+// macro that expands to: <text tag="autosave">, <text prompt>, <input bind="__choice__">,
+// and <if when="__choice__ == N"> for static options, <for_each> for dynamic options.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 127: expand choice/option/options into core nodes", () => {
+  // Helper: collect all TEXT, INPUT, IF, FOR_EACH, GOTO nodes from a QAST tree.
+  function collectByKind(node: QAst, out: Map<string, QAst[]>): void {
+    const arr = out.get(node.kind) ?? [];
+    arr.push(node);
+    out.set(node.kind, arr);
+    for (const c of node.children as QAst[]) collectByKind(c, out);
+  }
+
+  // Helper: count CHOICE, OPTION, OPTIONS nodes in a QAST tree.
+  function countHighLevel(node: QAst): number {
+    let n = 0;
+    if (
+      node.kind === "choice" ||
+      node.kind === "option" ||
+      node.kind === "options"
+    )
+      n++;
+    for (const c of node.children as QAst[]) n += countHighLevel(c);
+    return n;
+  }
+
+  // Helper: find the group wrapping choice expansion output.
+  function findGroup(node: QAst): QAst | undefined {
+    if (node.kind === "group") return node;
+    for (const c of node.children as QAst[]) {
+      const g = findGroup(c);
+      if (g) return g;
+    }
+    return undefined;
+  }
+
+  // Helper: find the autosave TEXT node inside a group.
+  function findAutosaveText(node: QAst): QAst | undefined {
+    if (node.kind === "text" && node.attrs.get("tag" as const) === "autosave")
+      return node;
+    for (const c of node.children as QAst[]) {
+      const r = findAutosaveText(c);
+      if (r) return r;
+    }
+    return undefined;
+  }
+
+  // Helper: find INPUT nodes.
+  function findInput(node: QAst): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === "input") out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findInput(c));
+    return out;
+  }
+
+  // Helper: find IF nodes.
+  function findIfs(node: QAst): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === "if") out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findIfs(c));
+    return out;
+  }
+
+  // Helper: find FOR_EACH nodes.
+  function findForEach(node: QAst): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === "for_each") out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findForEach(c));
+    return out;
+  }
+
+  it("choice with two static options expands to autosave, prompt, input, and two if nodes", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Choose:">
+        <option text="Go left"><goto script="@M.left"/></option>
+        <option text="Go right"><goto script="@M.right"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // parsedAst: CHOICE node present
+    expect(countHighLevel(result.parsedAst as QAst)).toBeGreaterThan(0);
+
+    // expandedAst: CHOICE node replaced by core nodes (no CHOICE/OPTION/OPTIONS remain)
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+
+    // expandedAst contains autosave TEXT node
+    const group = findGroup(result.expandedAst as QAst);
+    expect(group).not.toBeNull();
+
+    const autosave = findAutosaveText(group!);
+    expect(autosave).not.toBeNull();
+    expect(autosave!.kind).toBe("text");
+    expect(autosave!.attrs.get("tag" as const)).toBe("autosave");
+
+    // expandedAst contains exactly one INPUT node with bind="__choice__"
+    const inputs = findInput(result.expandedAst as QAst);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.attrs.get("bind" as const)).toBe("__choice__");
+
+    // expandedAst contains two IF nodes (one per static option)
+    const ifs = findIfs(result.expandedAst as QAst);
+    expect(ifs).toHaveLength(2);
+    expect(ifs[0]!.attrs.get("when" as const)).toBe("__choice__ == 1");
+    expect(ifs[1]!.attrs.get("when" as const)).toBe("__choice__ == 2");
+
+    // normalizedAst: CHOICE/OPTION/OPTIONS not present
+    expect(countHighLevel(result.normalizedAst as QAst)).toBe(0);
+  });
+
+  it("option with goto attribute expands to goto node in if branch", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Where?">
+        <option text="Tavern" goto="@M.tavern"/>
+        <option text="Shop" goto="@M.shop"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const ifs = findIfs(expanded);
+    expect(ifs).toHaveLength(2);
+
+    // Each option has goto attribute but no body children → goto is synthesized.
+    // IF children are compile_block; compile_block children contain the goto.
+    const firstIfBody = ifs[0]!.children as QAst[];
+    expect(firstIfBody.length).toBe(1);
+    const firstBlock = firstIfBody[0]!;
+    expect(firstBlock.kind).toBe("compile_block");
+    const firstBlockChildren = firstBlock.children as QAst[];
+    expect(firstBlockChildren.length).toBeGreaterThanOrEqual(1);
+    const firstGoto = firstBlockChildren.find((c) => c.kind === "goto")!;
+    expect(firstGoto).not.toBeUndefined();
+    expect(firstGoto!.attrs.get("script" as const)).toBe("@M.tavern");
+
+    // Second option's if branch
+    const secondIfBody = ifs[1]!.children as QAst[];
+    const secondBlock = secondIfBody[0]!;
+    expect(secondBlock.kind).toBe("compile_block");
+    const secondBlockChildren = secondBlock.children as QAst[];
+    const secondGoto = secondBlockChildren.find((c) => c.kind === "goto")!;
+    expect(secondGoto!.attrs.get("script" as const)).toBe("@M.shop");
+  });
+
+  it("choice with one option expands to one if node", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Ok?">
+        <option text="Continue"><goto script="@M.next"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const ifs = findIfs(expanded);
+    expect(ifs).toHaveLength(1);
+    expect(ifs[0]!.attrs.get("when" as const)).toBe("__choice__ == 1");
+  });
+
+  it("choice with zero options expands to autosave, prompt, and input (no if nodes)", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="No options here"/>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    // Should have autosave TEXT and INPUT, but no IF
+    const autosave = findAutosaveText(expanded);
+    expect(autosave).not.toBeNull();
+    const inputs = findInput(expanded);
+    expect(inputs).toHaveLength(1);
+    const ifs = findIfs(expanded);
+    expect(ifs).toHaveLength(0);
+  });
+
+  it("choice with dynamic options expands to for_each node", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Select item:">
+        <options from="items" as="item" text="item.name">
+          <code vars="selected_item,item">selected_item = item;</code>
+          <goto script="@M.buy"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+
+    // No CHOICE/OPTION/OPTIONS in expanded output
+    expect(countHighLevel(expanded)).toBe(0);
+
+    // Contains autosave and input
+    expect(findAutosaveText(expanded)).not.toBeNull();
+    expect(findInput(expanded)).toHaveLength(1);
+
+    // Contains one FOR_EACH node
+    const forEaches = findForEach(expanded);
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("item");
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("items");
+
+    // FOR_EACH body contains an IF node for the dynamic option
+    const forEachBody = forEaches[0]!.children as QAst[];
+    expect(forEachBody.length).toBeGreaterThan(0);
+    const forEachBlock = forEachBody[0]!;
+    const innerIfs = findIfs(forEachBlock);
+    expect(innerIfs).toHaveLength(1);
+    // Dynamic option 1 has index 1 (0-based offset 0 + staticCount 0 + 1)
+    expect(innerIfs[0]!.attrs.get("when" as const)).toBe("__choice__ == 1");
+  });
+
+  it("choice with mixed static and dynamic options: correct if and for_each counts", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="What?">
+        <option text="Leave"><goto script="@M.leave"/></option>
+        <option text="Stay"><goto script="@M.stay"/></option>
+        <options from="dyn_items" as="it" text="it.name">
+          <goto script="@M.dyn"/>
+        </options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    expect(countHighLevel(expanded)).toBe(0);
+
+    // Two static options → two top-level IF nodes (direct children of group)
+    // Plus one dynamic option → one FOR_EACH containing an IF (nested).
+    // findIfs recursively finds ALL IF nodes: 2 static + 1 dynamic = 3 total.
+    const ifs = findIfs(expanded);
+    expect(ifs).toHaveLength(3);
+    // Top-level IFs (not inside for_each) have conditions __choice__ == 1 and == 2
+    const topLevelIfs = ifs.filter((n) => {
+      // An IF is top-level if its parent is a group, not another IF or for_each.
+      // We check by seeing if the IF's condition is for a static option (1 or 2).
+      const when = n.attrs.get("when" as const) as string;
+      return when === "__choice__ == 1" || when === "__choice__ == 2";
+    });
+    expect(topLevelIfs).toHaveLength(2);
+    expect(topLevelIfs[0]!.attrs.get("when" as const)).toBe("__choice__ == 1");
+    expect(topLevelIfs[1]!.attrs.get("when" as const)).toBe("__choice__ == 2");
+
+    // One dynamic options → one FOR_EACH node
+    const forEaches = findForEach(expanded);
+    expect(forEaches).toHaveLength(1);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("it");
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("dyn_items");
+
+    // The dynamic option's IF is inside the for_each
+    const forEachBlock = (forEaches[0]!.children as QAst[])[0]!;
+    const innerIfs = findIfs(forEachBlock);
+    expect(innerIfs).toHaveLength(1);
+    // Dynamic option 1: offset 0 + staticCount 2 + 1 = 3
+    expect(innerIfs[0]!.attrs.get("when" as const)).toBe("__choice__ == 3");
+  });
+
+  it("normalized AST has no choice/option/options nodes after expansion", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+        <option text="B"><goto script="@M.b"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const normalized = result.normalizedAst as QAst;
+    expect(countHighLevel(normalized)).toBe(0);
+
+    // But it still has TEXT, INPUT, IF, GOTO (the expanded core nodes)
+    const byKind = new Map<string, QAst[]>();
+    collectByKind(normalized, byKind);
+    expect((byKind.get("text") ?? []).length).toBeGreaterThan(0);
+    expect((byKind.get("input") ?? []).length).toBeGreaterThan(0);
+    expect((byKind.get("if") ?? []).length).toBe(2);
+    expect((byKind.get("goto") ?? []).length).toBe(2);
+  });
+
+  it("choice inside module body (compile block) also expands correctly", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Pick one:">
+        <option text="Yes"><goto script="@M.yes"/></option>
+        <option text="No"><goto script="@M.no"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // No high-level nodes in expanded output
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+    // Two if nodes
+    expect(findIfs(result.expandedAst as QAst)).toHaveLength(2);
+  });
+
+  it("choice with prompt attribute is preserved in menu text", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Your choice:">
+        <option text="A"><goto script="@M.a"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    // Find the prompt TEXT node (has text attr)
+    let promptText: QAst | undefined;
+    const walk = (n: QAst) => {
+      if (n.kind === "text" && n.attrs.get("text" as const) === "Your choice:")
+        promptText = n;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(promptText).not.toBeNull();
+    expect(promptText!.kind).toBe("text");
+    expect(promptText!.attrs.get("text" as const)).toBe("Your choice:");
+  });
+
+  it("choice prompt defaults to '> ' when not specified", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice>
+        <option text="A"><goto script="@M.a"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    let defaultPromptText: QAst | undefined;
+    const walk = (n: QAst) => {
+      if (n.kind === "text" && n.attrs.get("text" as const) === "> ")
+        defaultPromptText = n;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(defaultPromptText).not.toBeNull();
+  });
+
+  it("choice with code body in option — code nodes pass through if branch", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="Set flag">
+          <code vars="flag">flag = true;</code>
+          <goto script="@M.done"/>
+        </option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const ifs = findIfs(expanded);
+    expect(ifs).toHaveLength(1);
+    const ifBody = ifs[0]!.children as QAst[];
+    // IF children are compile_block nodes
+    expect(ifBody.length).toBeGreaterThanOrEqual(1);
+    const compileBlock = ifBody[0]!;
+    expect(compileBlock.kind).toBe("compile_block");
+    const blockChildren = compileBlock.children as QAst[];
+    const kinds = blockChildren.map((c) => c.kind);
+    // Should have CODE node and GOTO node
+    expect(kinds).toContain("code");
+    expect(kinds).toContain("goto");
+    // CODE node has the correct text
+    const codeNode = blockChildren.find((c) => c.kind === "code")!;
+    expect(codeNode!.attrs.get("text" as const)).toBe("flag = true;");
+  });
+
+  it("choice with multiple dynamic options — each gets its own for_each node", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="Leave"><goto script="@M.leave"/></option>
+        <options from="a" as="x" text="x.n"><goto script="@M.a"/></options>
+        <options from="b" as="y" text="y.n"><goto script="@M.b"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    // 1 static option → 1 IF; 2 dynamic options → 2 FOR_EACH
+    // findIfs recursively finds: 1 static IF + 1 IF inside first for_each + 1 IF inside second for_each = 3 total
+    expect(findIfs(expanded)).toHaveLength(3);
+    expect(findForEach(expanded)).toHaveLength(2);
+
+    const forEaches = findForEach(expanded);
+    expect(forEaches[0]!.attrs.get("as" as const)).toBe("x");
+    expect(forEaches[0]!.attrs.get("from" as const)).toBe("a");
+    expect(forEaches[1]!.attrs.get("as" as const)).toBe("y");
+    expect(forEaches[1]!.attrs.get("from" as const)).toBe("b");
+  });
+
+  it("expanded choice nodes carry macro origin metadata", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    // The expanded nodes should have origin metadata
+    const autosave = findAutosaveText(expanded);
+    expect(autosave).not.toBeNull();
+    const origin = autosave!.meta.origin as
+      | { _tag: string; macroName: string }
+      | undefined;
+    expect(origin).toBeDefined();
+    expect(origin!._tag).toBe("macro");
+    expect(origin!.macroName).toBe("choice");
+  });
+});

@@ -36,6 +36,7 @@ import {
   QAST_KIND,
   type QAst,
   type Symbol,
+  type AttrValue,
   isModule,
   isAlias,
   isImport,
@@ -45,6 +46,9 @@ import {
   isFunction,
   isMacro,
   isScript,
+  isChoice,
+  isOption,
+  isOptions,
 } from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
@@ -117,6 +121,22 @@ async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   }
 
   return current;
+}
+
+let _expNextId = 100000; // IDs for synthesized nodes in the expand phase
+
+/** Generate a unique ID for a synthesized QAST node in the expand phase. */
+function _nextExpId(): number {
+  return _expNextId++;
+}
+
+/**
+ * Create a frozen ReadonlyMap for QAST node attrs with correct Symbol/AttrValue types.
+ */
+function _makeAttrs(
+  entries: [Symbol, AttrValue][],
+): ReadonlyMap<Symbol, AttrValue> {
+  return Object.freeze(Object.freeze(new Map<Symbol, AttrValue>(entries)));
 }
 
 /**
@@ -363,11 +383,265 @@ async function expandNode(
     return { nodes: [node], ctx };
   }
 
-  // ── SCRIPT: expand macro calls in script body (but not runtime nodes) ──────
+  // ── CHOICE: expand high-level choice/option/options into core nodes ───────────
+  // Per goal.txt §21 and Task 127: <choice> is a standard-library macro.
+  // Expands to:
+  //   <text tag="autosave"/>
+  //   <text>prompt</text>
+  //   <input bind="__choice__" prompt="> "/>
+  //   [static options → <if when="__choice__ == N">...]
+  //   [dynamic options → <if when="__choice__ > staticCount"> <while> <if when="idx == offset">... ]
+  if (isChoice(node)) {
+    const prompt = (node.attrs.get("prompt") as string | undefined) ?? "> ";
+    const choiceSpan = node.meta.span;
+    const callSite = {
+      line: choiceSpan.start.line,
+      col: choiceSpan.start.col,
+      offset: choiceSpan.offsets.start,
+    };
+
+    const expanded: QAst[] = [];
+
+    // 1. Autosave trigger
+    expanded.push({
+      id: _nextExpId(),
+      kind: QAST_KIND.TEXT,
+      head: QAST_KIND.TEXT,
+      attrs: _makeAttrs([["tag" as Symbol, "autosave"]]),
+      children: Object.freeze([]) as readonly QAst[],
+      meta: Object.freeze({
+        span: choiceSpan,
+        origin: {
+          _tag: "macro" as const,
+          macroName: "choice",
+          callSite,
+        },
+      }),
+    } as QAst);
+
+    // 2. Menu prompt text
+    expanded.push({
+      id: _nextExpId(),
+      kind: QAST_KIND.TEXT,
+      head: QAST_KIND.TEXT,
+      attrs: _makeAttrs([["text" as Symbol, prompt]]),
+      children: Object.freeze([]) as readonly QAst[],
+      meta: Object.freeze({
+        span: choiceSpan,
+        origin: {
+          _tag: "macro" as const,
+          macroName: "choice",
+          callSite,
+        },
+      }),
+    } as QAst);
+
+    // 3. Input to get the user's choice number
+    expanded.push({
+      id: _nextExpId(),
+      kind: QAST_KIND.INPUT,
+      head: QAST_KIND.INPUT,
+      attrs: _makeAttrs([
+        ["bind" as Symbol, "__choice__"],
+        ["prompt" as Symbol, "> "],
+      ]),
+      children: Object.freeze([]) as readonly QAst[],
+      meta: Object.freeze({
+        span: choiceSpan,
+        origin: {
+          _tag: "macro" as const,
+          macroName: "choice",
+          callSite,
+        },
+      }),
+    } as QAst);
+
+    // Separate static options from dynamic options
+    const staticOptions: QAst[] = [];
+    const dynamicOptions: QAst[] = [];
+    for (const child of node.children) {
+      if (isOption(child)) {
+        staticOptions.push(child);
+      } else if (isOptions(child)) {
+        dynamicOptions.push(child);
+      }
+      // Other children are passed through as-is (e.g. code nodes for setup)
+    }
+
+    const staticCount = staticOptions.length;
+
+    // 4a. Static options: <if when="__choice__ == N+1"> option_body
+    for (let i = 0; i < staticOptions.length; i++) {
+      const opt = staticOptions[i]!;
+      const optGoto = opt.attrs.get("goto") as string | undefined;
+
+      const ifChildren: QAst[] = [];
+
+      // Build goto/script node for this option body
+      for (const optChild of opt.children) {
+        if (optChild.kind === QAST_KIND.GOTO && optGoto) {
+          // Rewrite goto with the explicit script attribute
+          ifChildren.push({
+            id: _nextExpId(),
+            kind: QAST_KIND.GOTO,
+            head: QAST_KIND.GOTO,
+            attrs: _makeAttrs([["script" as Symbol, optGoto]]),
+            children: Object.freeze([]) as readonly QAst[],
+            meta: Object.freeze({
+              span: choiceSpan,
+              origin: {
+                _tag: "macro" as const,
+                macroName: "choice",
+                callSite,
+              },
+            }),
+          } as QAst);
+        } else {
+          ifChildren.push(optChild);
+        }
+      }
+
+      // If option has goto attribute but no body children, synthesize the goto node.
+      if (optGoto && ifChildren.length === 0) {
+        ifChildren.push({
+          id: _nextExpId(),
+          kind: QAST_KIND.GOTO,
+          head: QAST_KIND.GOTO,
+          attrs: _makeAttrs([["script" as Symbol, optGoto]]),
+          children: Object.freeze([]) as readonly QAst[],
+          meta: Object.freeze({
+            span: choiceSpan,
+            origin: {
+              _tag: "macro" as const,
+              macroName: "choice",
+              callSite,
+            },
+          }),
+        } as QAst);
+      }
+
+      expanded.push({
+        id: _nextExpId(),
+        kind: QAST_KIND.IF,
+        head: QAST_KIND.IF,
+        attrs: _makeAttrs([["when" as Symbol, `__choice__ == ${i + 1}`]]),
+        children: Object.freeze([
+          {
+            id: _nextExpId(),
+            kind: QAST_KIND.COMPILE_BLOCK,
+            head: QAST_KIND.COMPILE_BLOCK,
+            attrs: _makeAttrs([]),
+            children: Object.freeze(ifChildren),
+            meta: Object.freeze({ span: choiceSpan }),
+          },
+        ]) as readonly QAst[],
+        meta: Object.freeze({
+          span: choiceSpan,
+          origin: {
+            _tag: "macro" as const,
+            macroName: "choice",
+            callSite,
+          },
+        }),
+      } as QAst);
+    }
+
+    // 4b. Dynamic options: build for_each per options element
+    // Each <options from="..." as="item" text="..."> expands to a for_each
+    // that iterates the list and checks __choice__ against the correct option number.
+    for (let di = 0; di < dynamicOptions.length; di++) {
+      const dOpt = dynamicOptions[di]!;
+      const fromExpr = (dOpt.attrs.get("from") as string | undefined) ?? "[]";
+      const asName = (dOpt.attrs.get("as") as string | undefined) ?? "item";
+      const dynStart = staticCount + 1; // first dynamic option number
+      const offset = di; // 0-based offset
+
+      const itemIfChildren = [...dOpt.children];
+      const ifNode: QAst = {
+        id: _nextExpId(),
+        kind: QAST_KIND.IF,
+        head: QAST_KIND.IF,
+        attrs: _makeAttrs([
+          ["when" as Symbol, `__choice__ == ${dynStart + offset}`],
+        ]) as ReadonlyMap<Symbol, AttrValue>,
+        children: Object.freeze([
+          {
+            id: _nextExpId(),
+            kind: QAST_KIND.COMPILE_BLOCK,
+            head: QAST_KIND.COMPILE_BLOCK,
+            attrs: _makeAttrs([]) as ReadonlyMap<Symbol, AttrValue>,
+            children: Object.freeze(itemIfChildren),
+            meta: Object.freeze({ span: choiceSpan }),
+          },
+        ]) as readonly QAst[],
+        meta: Object.freeze({
+          span: choiceSpan,
+          origin: {
+            _tag: "macro" as const,
+            macroName: "choice",
+            callSite,
+          },
+        }),
+      } as unknown as QAst;
+
+      const forEachBodyBlock: QAst = {
+        id: _nextExpId(),
+        kind: QAST_KIND.COMPILE_BLOCK,
+        head: QAST_KIND.COMPILE_BLOCK,
+        attrs: _makeAttrs([]) as ReadonlyMap<Symbol, AttrValue>,
+        children: Object.freeze([ifNode]),
+        meta: Object.freeze({ span: choiceSpan }),
+      } as unknown as QAst;
+
+      const forEachNode: QAst = {
+        id: _nextExpId(),
+        kind: QAST_KIND.FOR_EACH,
+        head: QAST_KIND.FOR_EACH,
+        attrs: _makeAttrs([
+          ["as" as Symbol, asName],
+          ["from" as Symbol, fromExpr],
+        ]) as ReadonlyMap<Symbol, AttrValue>,
+        children: Object.freeze([forEachBodyBlock]),
+        meta: Object.freeze({
+          span: choiceSpan,
+          origin: {
+            _tag: "macro" as const,
+            macroName: "choice",
+            callSite,
+          },
+        }),
+      } as unknown as QAst;
+
+      expanded.push(forEachNode);
+    }
+
+    // Wrap all expanded nodes in a GROUP to preserve sequence
+    const groupNode: QAst = {
+      id: _nextExpId(),
+      kind: QAST_KIND.GROUP,
+      head: QAST_KIND.GROUP,
+      attrs: _makeAttrs([]),
+      children: Object.freeze(expanded),
+      meta: Object.freeze({
+        span: choiceSpan,
+        origin: {
+          _tag: "macro" as const,
+          macroName: "choice",
+          callSite,
+        },
+      }),
+    };
+
+    return { nodes: [groupNode], ctx };
+  }
+
+  // ── SCRIPT: expand macro calls and choice nodes in script body ─────────────
   // Per goal.txt §22.2: expansion runs to fixpoint before normalize/IR.
   // Script bodies contain runtime nodes (TEXT, INPUT, etc.) which are not
-  // permitted in MACRO-phase evaluation.  We only expand macro CALL nodes;
-  // runtime nodes are left as-is for runtime execution.
+  // permitted in MACRO-phase evaluation.  We only expand:
+  //   - CALL nodes bound as macros → replaced by macro output
+  //   - CHOICE nodes → replaced by autosave/prompt/input/if/for_each expansion
+  // Other runtime nodes are left as-is for runtime execution.
   if (node.kind === QAST_KIND.SCRIPT) {
     const result: QAst[] = [];
     let currentCtx = ctx;
@@ -380,8 +654,16 @@ async function expandNode(
         );
         result.push(...expanded);
         currentCtx = childCtx;
+      } else if (isChoice(child)) {
+        // Task 127: expand high-level choice/option/options to core nodes.
+        const { nodes: expanded, ctx: childCtx } = await expandNode(
+          child,
+          currentCtx,
+        );
+        result.push(...expanded);
+        currentCtx = childCtx;
       } else {
-        // Runtime nodes (TEXT, INPUT, etc.) and other non-call children
+        // Runtime nodes (TEXT, INPUT, etc.) and other non-call/choice children
         // are left as-is for runtime execution.
         result.push(child);
       }

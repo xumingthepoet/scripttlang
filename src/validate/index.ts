@@ -70,6 +70,11 @@ const SCRIPT_ITEMS = new Set<string>([
   QAST_KIND.RETURN,
   QAST_KIND.END,
   QAST_KIND.GROUP,
+  // Task 127: choice/option/options are high-level narrative constructs
+  // that expand to core script nodes.  They are permitted in script bodies.
+  QAST_KIND.CHOICE,
+  QAST_KIND.OPTION,
+  QAST_KIND.OPTIONS,
 ]);
 
 /** Node kinds allowed as direct children of a module (goal.txt §9.2).

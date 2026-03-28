@@ -269,6 +269,11 @@ export const QAST_KIND = {
   REQUIRE: "require",
   USE: "use",
 
+  // High-level narrative constructs (expanded to core nodes by macro)
+  CHOICE: "choice",
+  OPTION: "option",
+  OPTIONS: "options",
+
   // Code (raw Rhai text)
   CODE: "code",
 
@@ -497,6 +502,53 @@ export interface QUse extends QAstBase {
   };
 }
 
+/**
+ * A high-level choice node — expanded to autosave text, menu prompt, input,
+ * and branching by the standard library `choice` macro (Task 127).
+ *
+ * Per goal.txt §21: choice is not a core node; it is a standard-library macro.
+ * `<option>` children become numbered branches; `<options>` children become
+ * runtime-dynamic branches.
+ */
+export interface QChoice extends QAstBase {
+  readonly kind: "choice";
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "prompt"): string | undefined;
+  };
+  readonly children: readonly QAst[];
+}
+
+/**
+ * A single static option inside a `<choice>` block.
+ * The `text` attr is the option display text; the `goto` attr is the target script.
+ * Children are the body to execute when this option is selected.
+ */
+export interface QOption extends QAstBase {
+  readonly kind: "option";
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "text"): string | undefined;
+    get(k: "goto"): string | undefined;
+  };
+  readonly children: readonly QCompileBlock[];
+}
+
+/**
+ * A dynamic-options node inside a `<choice>` block.
+ * The `from` attr is a code expression returning a list.
+ * The `as` attr names the loop variable.
+ * The `text` attr is a code expression for the display text of each option.
+ * Children are the body to execute when a dynamic option is selected.
+ */
+export interface QOptions extends QAstBase {
+  readonly kind: "options";
+  readonly attrs: ReadonlyMap<Symbol, AttrValue> & {
+    get(k: "from"): string | undefined;
+    get(k: "as"): string | undefined;
+    get(k: "text"): string | undefined;
+  };
+  readonly children: readonly QCompileBlock[];
+}
+
 /** Raw Rhai code block. */
 export interface QCode extends QAstBase {
   readonly kind: "code";
@@ -616,6 +668,9 @@ export type QAst =
   | QImport
   | QRequire
   | QUse
+  | QChoice
+  | QOption
+  | QOptions
   | QCode
   | QQuote
   | QUnquote
@@ -700,6 +755,15 @@ export function isRequire(n: QAst): n is QRequire {
 }
 export function isUse(n: QAst): n is QUse {
   return n.kind === QAST_KIND.USE;
+}
+export function isChoice(n: QAst): n is QChoice {
+  return n.kind === QAST_KIND.CHOICE;
+}
+export function isOption(n: QAst): n is QOption {
+  return n.kind === QAST_KIND.OPTION;
+}
+export function isOptions(n: QAst): n is QOptions {
+  return n.kind === QAST_KIND.OPTIONS;
 }
 export function isCode(n: QAst): n is QCode {
   return n.kind === QAST_KIND.CODE;
