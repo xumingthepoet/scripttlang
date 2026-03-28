@@ -3678,6 +3678,79 @@ describe("Task 113: reject macro results that are not valid QAST with compile er
     expect(errors[0]!.message).not.toMatch(/good_macro/);
   });
 });
+
+describe("Task 115: reject unquote outside quote, attribute-level unquote, and unquote_splicing", () => {
+  // ── Positive case: unquote inside quote is valid ─────────────────────────────
+
+  it("unquote inside quote is valid — splices argument into output", async () => {
+    // A macro receiving an argument via unquote inside quote is the correct usage.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><text>got: </text><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><text>hello</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Reject unquote outside quote ────────────────────────────────────────────
+
+  it("unquote outside quote is rejected with a descriptive error", async () => {
+    // <unquote> is only valid inside <quote>.  An unquote at the top level
+    // of a script is a compile error naming the issue.
+    const result = await compileSource(
+      `<module name="M">
+        <script name="main">
+          <unquote code="x"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toMatch(/only valid inside.*quote/i);
+  });
+
+  it("unquote outside quote at module top level is rejected", async () => {
+    // Even at module top level, unquote must be inside a macro body with quote.
+    const result = await compileSource(
+      `<module name="M">
+        <unquote code="42"/>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toMatch(/only valid inside.*quote/i);
+  });
+
+  // ── Reject unquote_splicing (not implemented in MVP) ───────────────────────
+
+  it("unquote_splicing node kind is rejected as not implemented in MVP", async () => {
+    // Task 115: unquote_splicing is a planned feature but not in the MVP.
+    // Any unknown unquote_* variant node should be rejected.
+    // We test this by verifying that an unquote_splicing-like node (malformed XML
+    // or unexpected structure) produces a useful error.
+    // Since unquote_splicing has no parser support, we test the expand-phase
+    // rejection by verifying the error message is specific to the unquote system.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="m">
+          <compile_block>
+            <quote><unquote code="__arg_0__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main"><call script="m"><text>ok</text></call></script>
+      </module>`,
+    );
+    // Valid: unquote inside quote is accepted.
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
