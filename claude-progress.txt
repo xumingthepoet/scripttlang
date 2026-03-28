@@ -5571,3 +5571,25 @@ Verification:
 Next task: Task 157 (to be determined - first remaining task in list)
 
 Completion status: 157/209 tasks passing
+
+Session 8 (continued): Complete Task 157 - reject missing directive targets
+Date: 2026-03-29
+
+What I accomplished:
+- Added compile-time validation for missing directive targets:
+  * import: throws "[expand] import of 'fn' from 'M' failed: no such function"
+    when the imported function doesn't exist in the target module
+  * require: builtin modules (in BUILTIN_MODULE_SOURCES) must be loadable;
+    non-builtin modules are silently accepted (may be provided by host)
+  * use: already errors when module lacks __using__ or module doesn't exist
+- Fixed 3 pre-existing test fixtures that used invalid imports (importing non-existent
+  functions from modules that didn't define them) — updated to define the imported function
+- Added 8 tests for Task 157 covering all three directive categories
+
+Verification:
+- Task 157 tests: `npx vitest run src/pipeline/pipeline.test.ts -t 'Task 157:'`
+- Full baseline: `npm run check` passed (1926 tests)
+
+Next task: Task 158 (to be determined - first remaining task in list)
+
+Completion status: 158/209 tasks passing
