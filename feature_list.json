@@ -2048,7 +2048,7 @@
     ],
     "implementation_approach": "Resolve mode=inline attrs before normalized snapshots are frozen so later compile/runtime expressions see substituted values while normalized AST and moduleMeta only contain the post-inline result.",
     "cautions": "Do not leave mode=inline attrs in normalized AST, and do not accidentally inline persist or compile attrs which have different lifetime rules.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 161,

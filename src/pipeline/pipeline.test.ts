@@ -9371,3 +9371,350 @@ describe("Task 159: compile persist attrs into module metadata that reflection A
     expect(b!.attrs[0]!.value).toBe("b_val");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 160: inline inline attrs into later compile or runtime expressions
+// before normalized AST snapshots are taken.
+//
+// Per goal.txt §11.4: mode="inline" attrs are compile-time constants whose
+// values are inlined into later expressions before the normalized snapshot is
+// frozen. The normalized AST must not contain mode="inline" attr nodes.
+//
+// Implementation: after macro expansion (Stage 5) and before normalization
+// (Stage 6), collect inline attr values from compileEnv. Apply substitution
+// to code expressions (text interpolations, when/from/code/transform attrs)
+// scoped to the current module (module attrs shadow file-level attrs; sibling
+// modules do not see each other's attrs).
+//
+// Test strategy:
+//   - compileSource produces a normalizedAst with substituted expressions
+//   - String/number/bool/list inline attr values are substituted as code literals
+//   - File-level inline attrs are visible in all modules
+//   - Module-level inline attrs shadow file-level attrs with the same name
+//   - Nested module attrs shadow parent module attrs
+//   - Sibling modules do NOT see each other's inline attrs
+//   - Multiple inline attrs are all substituted in the same expression
+//   - Complex expression attrs (e.g., value="1+2") are evaluated and inlined
+//   - Inline attrs are NOT in normalizedAst (removed during normalization)
+//   - Inline attrs are NOT in moduleMeta (only persist attrs appear there)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("Task 160: inline inline attrs into code expressions before normalized AST snapshot", () => {
+  // Helper: find all IF/WHILE nodes in a QAST tree with a `when` attr
+  function findConditionNodes(
+    root: QAst,
+    kinds: string[] = ["if", "while"],
+  ): QAst[] {
+    const result: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (kinds.includes(n.kind) && n.attrs.has("when")) {
+        result.push(n);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(root);
+    return result;
+  }
+
+  // Helper: find all TEXT nodes in a QAST tree that have code (interpolation) children
+  function findTextWithInterpolations(root: QAst): QAst[] {
+    const result: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text" && n.children.length > 0) {
+        const hasCode = (n.children as QAst[]).some((c) => c.kind === "code");
+        if (hasCode) result.push(n);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(root);
+    return result;
+  }
+
+  // Helper: extract interpolation code strings from a normalized TEXT node's QCODE children
+  function getInterpolationCodes(node: QAst): string[] {
+    return (node.children as QAst[])
+      .filter((c) => c.kind === "code")
+      .map((c) => (c.attrs.get("text" as const) as string) ?? "");
+  }
+
+  it("string inline attr is substituted in text interpolation", async () => {
+    // version = "1.0" (a string) → ${version} → ${"1.0"} in normalized AST
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="version" mode="inline" value='"1.0"'/>
+        <script name="s">
+          <text>Version: \${version}</text>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // Find the text node with interpolations
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    // The interpolation should be the substituted string literal "1.0"
+    const codes = getInterpolationCodes(texts[0]!);
+    expect(codes).toContain('"1.0"');
+  });
+
+  it("number inline attr is substituted in if when condition", async () => {
+    // count = 42 → if when="count > 0" → if when="42 > 0" in normalized AST
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="count" mode="inline" value="42"/>
+        <script name="s">
+          <if when="count > 0"><text>yes</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // The when attr should have 42 substituted
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("42 > 0");
+  });
+
+  it("file-level inline attr is visible in module code", async () => {
+    // File-level version = "2.0" should be visible inside module M's code
+    const result = await compileSource(
+      `<attr name="version" mode="inline" value='"2.0"'/>
+       <module name="M">
+         <script name="s"><text>Ver: \${version}</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    expect(codes).toContain('"2.0"');
+  });
+
+  it("module-level inline attr shadows file-level attr with same name", async () => {
+    // File-level version = "1.0", module-level version = "3.0"
+    // Module M should use "3.0", not "1.0"
+    const result = await compileSource(
+      `<attr name="version" mode="inline" value='"1.0"'/>
+       <module name="M">
+         <attr name="version" mode="inline" value='"3.0"'/>
+         <script name="s"><text>Ver: \${version}</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    // Module-level "3.0" shadows file-level "1.0"
+    expect(codes).toContain('"3.0"');
+    expect(codes).not.toContain('"1.0"');
+  });
+
+  it("nested module inline attr shadows parent module attr", async () => {
+    // Outer.version = "outer_val", Inner.version = "inner_val"
+    // Inner's script should see "inner_val"
+    const result = await compileSource(
+      `<module name="Outer">
+         <attr name="version" mode="inline" value='"outer_val"'/>
+         <module name="Inner">
+           <attr name="version" mode="inline" value='"inner_val"'/>
+           <script name="s"><text>Ver: \${version}</text></script>
+         </module>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    // Inner's inline attr shadows Outer's
+    expect(codes).toContain('"inner_val"');
+    expect(codes).not.toContain('"outer_val"');
+  });
+
+  it("sibling modules do NOT see each other's inline attrs", async () => {
+    // Module.A defines version = "a_val"
+    // Module.B defines version = "b_val"
+    // Module.B's script should see "b_val", NOT "a_val"
+    const result = await compileSource(
+      `<module name="A">
+         <attr name="version" mode="inline" value='"a_val"'/>
+       </module>
+       <module name="B">
+         <attr name="version" mode="inline" value='"b_val"'/>
+         <script name="s"><text>Ver: \${version}</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // Find Module.B's script's text interpolation
+    const findModuleB = (n: QAst): QAst | null => {
+      if (n.kind === "module" && n.attrs.get("name" as const) === "B") return n;
+      for (const c of n.children as QAst[]) {
+        const found = findModuleB(c);
+        if (found) return found;
+      }
+      return null;
+    };
+    const moduleB = findModuleB(norm);
+    expect(moduleB).not.toBeNull();
+    const texts = findTextWithInterpolations(moduleB!);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    // B sees its own "b_val", not A's "a_val"
+    expect(codes).toContain('"b_val"');
+    expect(codes).not.toContain('"a_val"');
+  });
+
+  it("multiple inline attrs are all substituted in the same expression", async () => {
+    // prefix = "Version:", num = 42
+    // ${prefix} ${num} → ${"Version:"} ${42} in normalized AST
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="prefix" mode="inline" value='"Version:"'/>
+        <attr name="num" mode="inline" value="42"/>
+        <script name="s"><text>\${prefix} \${num}</text></script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    expect(codes).toContain('"Version:"');
+    expect(codes).toContain("42");
+  });
+
+  it("inline attr expression value is evaluated and inlined (1+2 → 3)", async () => {
+    // count = 1+2 (evaluated to 3) → if when="count === 3" → if when="3 === 3"
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="count" mode="inline" value="1+2"/>
+        <script name="s">
+          <if when="count === 3"><text>ok</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    // 1+2 evaluates to 3, so count === 3 becomes 3 === 3
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("3 === 3");
+  });
+
+  it("inline attr is removed from normalized AST (no mode=inline nodes)", async () => {
+    // Per goal.txt §24: no mode="inline" attr nodes in normalized AST
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <script name="s"><text>ok</text></script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    // Walk and collect all attr nodes
+    const allAttrs: QAst[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "attr") allAttrs.push(n);
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(norm);
+    // No attr nodes should remain (inline attr was removed during normalization)
+    expect(allAttrs).toHaveLength(0);
+  });
+
+  it("inline attr is NOT in moduleMeta (only persist attrs appear there)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="inline_val" mode="inline" value="42"/>
+        <attr name="persist_val" mode="persist" value="keep"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    // moduleMeta should only contain persist_val, not inline_val
+    expect(result.moduleMeta).toHaveLength(1);
+    expect(result.moduleMeta[0]!.attrs).toEqual([
+      { name: "persist_val", value: "keep" },
+    ]);
+  });
+
+  it("boolean inline attr is substituted correctly (true → true)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="debug" mode="inline" value="true"/>
+        <script name="s">
+          <if when="debug"><text>debug on</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("true");
+  });
+
+  it("null inline attr is substituted correctly (value=null → null)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="empty" mode="inline" value="null"/>
+        <script name="s">
+          <if when="empty === null"><text>empty</text></if>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const ifs = findConditionNodes(norm, ["if"]);
+    expect(ifs.length).toBeGreaterThan(0);
+    expect(ifs[0]!.attrs.get("when" as const) as string).toBe("null === null");
+  });
+
+  it("list inline attr is substituted correctly", async () => {
+    // items = ["a", "b"] → items[0] becomes ["a", "b"][0]
+    const result = await compileSource(
+      `<module name="M">
+        <attr name="items" mode="inline" value='["a","b"]'/>
+        <script name="s">
+          <text>\${items[0]}</text>
+        </script>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const norm = result.normalizedAst as QAst;
+    const texts = findTextWithInterpolations(norm);
+    expect(texts.length).toBeGreaterThan(0);
+    const codes = getInterpolationCodes(texts[0]!);
+    // items should be substituted with the JSON array ["a","b"]
+    expect(codes[0]!).toContain('["a","b"]');
+    expect(codes[0]!).toContain('["a","b"]');
+  });
+});

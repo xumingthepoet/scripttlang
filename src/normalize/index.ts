@@ -42,12 +42,228 @@ import {
   type QMeta,
   makeQMeta,
 } from "../qast/types.js";
+import type { Value } from "../value/types.js";
+import { isList, isMap, isNull, isString } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Compile-env for FREF/SCRIPT_REF validation (threaded via module-level state)
 // ─────────────────────────────────────────────────────────────────────────────
 
 let _normalizeEnv: Env | undefined = undefined;
+
+/**
+ * Inline attr substitutions for the current module scope.
+ *
+ * Per goal.txt §11.4: mode="inline" attrs are compile-time constants whose
+ * values are inlined into later expressions before normalization.
+ *
+ * This map is scoped to the current module being normalized.  When a MODULE
+ * node is entered during the tree walk, this map is updated to contain only
+ * the inline attrs visible from that module's scope (the module's own attrs
+ * shadowing file-level attrs).  Sibling modules never see each other's attrs.
+ *
+ * Module scope tracking:
+ *   - _moduleScopeStack: stack of {moduleName, attrs} for nested modules
+ *   - _fileLevelAttrs: inline attrs from the FILE frame (always visible)
+ *   - When entering MODULE node: push module's attrs, update _inlineSubs
+ *   - When exiting MODULE node: pop from stack, restore _inlineSubs
+ */
+let _inlineSubs: Map<string, string> | null = null;
+let _moduleScopeStack: { moduleName: string; attrs: Map<string, string> }[] =
+  [];
+let _fileLevelAttrs: Map<string, string> = new Map();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Inline attr substitution helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Convert a Value to a JSON-compatible plain object (no Value wrappers). */
+function valueToPlain(v: Value): unknown {
+  if (isNull(v)) return null;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v;
+  if (isString(v)) return v;
+  if (isList(v)) return v.elements.map((e) => valueToPlain(e));
+  if (isMap(v)) {
+    const obj: Record<string, unknown> = {};
+    v.keys.forEach((k, i) => {
+      obj[String(valueToPlain(k))] = valueToPlain(v.values[i]!);
+    });
+    return obj;
+  }
+  // function_ref, script_ref, ast — represent as null in JSON (can't be code literals)
+  return null;
+}
+
+/**
+ * Convert a Value to a JavaScript code string that evaluates to the same value.
+ *
+ * Used when inlining mode="inline" attr values into code expressions: the
+ * evaluated Value is converted back to a code string so it can be substituted
+ * into the AST before normalization.
+ *
+ * Rules:
+ *   - string  → '"..."'  (double-quoted, escape specials)
+ *   - number  → String(number)  (int or float literal)
+ *   - boolean → 'true' | 'false'
+ *   - null    → 'null'
+ *   - list    → JSON array string (with Value elements properly serialized)
+ *   - map     → JSON object string (with Value keys/values properly serialized)
+ *   - other   → skipped (function_ref, script_ref, ast — can't represent in code)
+ */
+function valueToCodeString(v: Value): string {
+  if (isNull(v)) return "null";
+  if (typeof v === "boolean") return String(v);
+  if (typeof v === "number") return String(v);
+  if (isString(v)) {
+    return JSON.stringify(v);
+  }
+  if (isList(v)) {
+    try {
+      return JSON.stringify(valueToPlain(v) as unknown);
+    } catch {
+      return "[]";
+    }
+  }
+  if (isMap(v)) {
+    try {
+      return JSON.stringify(valueToPlain(v) as unknown);
+    } catch {
+      return "{}";
+    }
+  }
+  // function_ref, script_ref, ast — can't represent as a simple code literal.
+  // Skip substitution for these types.
+  return "";
+}
+
+/**
+ * Substitute identifier references in a code string using a substitution map.
+ *
+ * Replaces each identifier that appears as a key in `subs` with its value.
+ * Uses a token-scanning approach to ensure only whole identifiers are matched
+ * (avoids partial-word replacements in e.g. `version2` when substituting `version`).
+ *
+ * Identifier boundaries: a word char (\w = [A-Za-z0-9_]) is part of an identifier.
+ * Non-word chars (whitespace, operators, punctuation) are not part of identifiers.
+ */
+function substituteIdentifiers(
+  code: string,
+  subs: Map<string, string>,
+): string {
+  if (subs.size === 0) return code;
+
+  let result = "";
+  let i = 0;
+  while (i < code.length) {
+    // Check if we are at the start of an identifier
+    if (/[A-Za-z_$]/.test(code[i]!)) {
+      let j = i;
+      while (j < code.length && /\w/.test(code[j]!)) j++;
+      const name = code.slice(i, j);
+      const replacement = subs.get(name);
+      if (replacement !== undefined && replacement !== "") {
+        result += replacement;
+        i = j;
+        continue;
+      }
+    }
+    result += code[i]!;
+    i++;
+  }
+  return result;
+}
+
+/**
+ * Collect inline attr values from a specific frame's attrs map.
+ *
+ * Returns a map: attr name → code-string representation of the evaluated value.
+ * Only includes attrs whose values can be represented as code literals.
+ */
+function collectInlineAttrsFromFrame(frame: {
+  attrs: ReadonlyMap<string, Value>;
+}): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const [name, value] of frame.attrs) {
+    const codeStr = valueToCodeString(value);
+    if (codeStr !== "") {
+      result.set(name, codeStr);
+    }
+  }
+  return result;
+}
+
+/**
+ * Collect all mode="inline" attr values from the FILE frame of compileEnv.
+ *
+ * File-level inline attrs are always visible in all modules and compile blocks.
+ */
+function collectFileLevelInlineAttrs(
+  env: Env | undefined,
+): Map<string, string> {
+  if (env === undefined || env.frames.length === 0) return new Map();
+  const fileFrame = env.frames[0]!;
+  return collectInlineAttrsFromFrame(fileFrame);
+}
+
+/**
+ * Collect inline attr values from the current MODULE frame (innermost module scope).
+ *
+ * Module-level inline attrs shadow file-level attrs with the same name.
+ * Returns a merged map: module attrs override file-level attrs.
+ */
+function collectModuleLevelInlineAttrs(
+  env: Env | undefined,
+): Map<string, string> {
+  if (env === undefined) return new Map();
+
+  // Find the innermost MODULE frame
+  for (let fi = env.frames.length - 1; fi >= 0; fi--) {
+    const frame = env.frames[fi]!;
+    if (frame.frameType === "module") {
+      return collectInlineAttrsFromFrame(frame);
+    }
+    // Stop at FILE frame (don't look further)
+    if (frame.frameType === "file") {
+      break;
+    }
+  }
+  return new Map();
+}
+
+/** Merge file-level attrs with module-level attrs (module wins on conflict). */
+function mergeInlineAttrs(
+  fileAttrs: Map<string, string>,
+  moduleAttrs: Map<string, string>,
+): Map<string, string> {
+  const result = new Map(fileAttrs);
+  for (const [name, value] of moduleAttrs) {
+    result.set(name, value);
+  }
+  return result;
+}
+
+/** Update _inlineSubs for the current module scope.
+ *
+ * Called when entering/exiting MODULE nodes during the tree walk.
+ * - On enter: push module scope, update _inlineSubs
+ * - On exit: pop module scope, restore _inlineSubs
+ */
+function pushModuleScope(moduleName: string, env: Env | undefined): void {
+  const moduleAttrs = collectModuleLevelInlineAttrs(env);
+  _moduleScopeStack.push({ moduleName, attrs: moduleAttrs });
+  _inlineSubs = mergeInlineAttrs(_fileLevelAttrs, moduleAttrs);
+}
+
+function popModuleScope(): void {
+  _moduleScopeStack.pop();
+  if (_moduleScopeStack.length === 0) {
+    _inlineSubs = _fileLevelAttrs;
+  } else {
+    const top = _moduleScopeStack[_moduleScopeStack.length - 1]!;
+    _inlineSubs = mergeInlineAttrs(_fileLevelAttrs, top.attrs);
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Code-surface normalization
@@ -268,6 +484,12 @@ export function normalizeCodeSurface(code: string): string {
  */
 export function normalizeQast(root: QAst, compileEnv?: Env): QAst {
   _normalizeEnv = compileEnv;
+  // Collect file-level inline attrs once (always visible everywhere).
+  _fileLevelAttrs = collectFileLevelInlineAttrs(compileEnv);
+  // Reset module scope stack.
+  _moduleScopeStack = [];
+  // Start with file-level attrs visible (no module active yet).
+  _inlineSubs = _fileLevelAttrs;
   resetNormIds();
   return normalizeNode(root);
 }
@@ -310,6 +532,12 @@ function normalizeNode(node: QAst): QAst {
 
     // ── Module ─────────────────────────────────────────────────────────────
     case QAST_KIND.MODULE: {
+      // Task 160: push module scope so that inline attrs defined in this module
+      // (and that shadow file-level attrs) are visible during normalization of
+      // this module's children.  This prevents sibling modules from seeing each
+      // other's inline attrs.
+      const moduleName = (node.attrs.get("name" as Symbol) as string) ?? "";
+      pushModuleScope(moduleName, _normalizeEnv);
       // Normalize children first so that collectPersistAttrs can recursively
       // traverse the fully-normalized tree (including nested modules and
       // compile blocks) to find all persist attrs at any depth.
@@ -321,6 +549,7 @@ function normalizeNode(node: QAst): QAst {
         meta["__meta" as Symbol] = persistAttrs;
       }
       const mergedAttrs = mergeAttrs(node.attrs, meta);
+      popModuleScope();
       return makeNode(
         node.id,
         node.kind,
@@ -362,8 +591,14 @@ function normalizeNode(node: QAst): QAst {
     case QAST_KIND.CODE: {
       const rawText = node.attrs.get("text" as Symbol) as string | undefined;
       if (rawText !== undefined) {
-        const normText = normalizeCodeSurface(rawText);
-        if (normText !== rawText) {
+        // Step 1: inline attr substitution (before normalization snapshot)
+        const subbedText =
+          _inlineSubs !== null
+            ? substituteIdentifiers(rawText, _inlineSubs)
+            : rawText;
+        // Step 2: code-surface normalization (LT→<, LTE→<=, AND→&&)
+        const normText = normalizeCodeSurface(subbedText);
+        if (normText !== rawText || subbedText !== rawText) {
           // Only create a new attrs map if the text actually changed.
           const newAttrs = freezeAttrs(
             new Map(node.attrs).set("text" as Symbol, normText),
@@ -388,7 +623,13 @@ function normalizeNode(node: QAst): QAst {
       const rawWhen = node.attrs.get("when" as Symbol) as string | undefined;
       const normChildren = normalizeChildren(node.children);
       if (rawWhen !== undefined) {
-        const normWhen = normalizeCodeSurface(rawWhen);
+        // Step 1: inline attr substitution
+        const subbedWhen =
+          _inlineSubs !== null
+            ? substituteIdentifiers(rawWhen, _inlineSubs)
+            : rawWhen;
+        // Step 2: code-surface normalization
+        const normWhen = normalizeCodeSurface(subbedWhen);
         if (normWhen !== rawWhen) {
           const newAttrs = freezeAttrs(
             new Map(node.attrs).set("when" as Symbol, normWhen),
@@ -418,7 +659,13 @@ function normalizeNode(node: QAst): QAst {
       const rawFrom = node.attrs.get("from" as Symbol) as string | undefined;
       const normChildren = normalizeChildren(node.children);
       if (rawFrom !== undefined) {
-        const normFrom = normalizeCodeSurface(rawFrom);
+        // Step 1: inline attr substitution
+        const subbedFrom =
+          _inlineSubs !== null
+            ? substituteIdentifiers(rawFrom, _inlineSubs)
+            : rawFrom;
+        // Step 2: code-surface normalization
+        const normFrom = normalizeCodeSurface(subbedFrom);
         if (normFrom !== rawFrom) {
           const newAttrs = freezeAttrs(
             new Map(node.attrs).set("from" as Symbol, normFrom),
@@ -447,7 +694,13 @@ function normalizeNode(node: QAst): QAst {
     case QAST_KIND.RETURN: {
       const rawCode = node.attrs.get("code" as Symbol) as string | undefined;
       if (rawCode !== undefined) {
-        const normCode = normalizeCodeSurface(rawCode);
+        // Step 1: inline attr substitution
+        const subbedCode =
+          _inlineSubs !== null
+            ? substituteIdentifiers(rawCode, _inlineSubs)
+            : rawCode;
+        // Step 2: code-surface normalization
+        const normCode = normalizeCodeSurface(subbedCode);
         if (normCode !== rawCode) {
           const newAttrs = freezeAttrs(
             new Map(node.attrs).set("code" as Symbol, normCode),
@@ -471,7 +724,13 @@ function normalizeNode(node: QAst): QAst {
         | string
         | undefined;
       if (rawTransform !== undefined) {
-        const normTransform = normalizeCodeSurface(rawTransform);
+        // Step 1: inline attr substitution
+        const subbedTransform =
+          _inlineSubs !== null
+            ? substituteIdentifiers(rawTransform, _inlineSubs)
+            : rawTransform;
+        // Step 2: code-surface normalization
+        const normTransform = normalizeCodeSurface(subbedTransform);
         if (normTransform !== rawTransform) {
           const newAttrs = freezeAttrs(
             new Map(node.attrs).set("transform" as Symbol, normTransform),
@@ -496,7 +755,29 @@ function normalizeNode(node: QAst): QAst {
       // segments and interpolation chunks during normalization (not during lowering).
       // The `text` attr on the parent QText holds the raw content; we parse it
       // here to produce precise spans for each segment.
-      const rawText = node.attrs.get("text" as Symbol) as string | undefined;
+      //
+      // Step 1 (Task 160): apply inline attr substitution to rawText BEFORE
+      // parsing segments.  This ensures ${version} → ${"1.0"} and the code
+      // evaluator sees the literal string rather than a name lookup.
+      let rawText = node.attrs.get("text" as Symbol) as string | undefined;
+      if (rawText !== undefined && _inlineSubs !== null) {
+        const subbed = substituteIdentifiers(rawText, _inlineSubs);
+        if (subbed !== rawText) {
+          rawText = subbed;
+          // Create a modified attrs map for segment parsing
+          const newAttrsMap = new Map(node.attrs);
+          newAttrsMap.set("text" as Symbol, rawText);
+          node = makeNode(
+            node.id,
+            node.kind,
+            node.kind,
+            freezeAttrs(newAttrsMap),
+            node.children,
+            node.meta,
+          ) as typeof node;
+        }
+      }
+
       const segments =
         rawText !== undefined
           ? parseTextSegmentsWithSpans(rawText, node.meta.span)
@@ -519,10 +800,10 @@ function normalizeNode(node: QAst): QAst {
       // Has interpolations — replace children with precisely-spaned QTEXT + QCODE
       // nodes.  Clear the `text` attr on the parent (it's now represented by
       // literal child nodes) and pass through the `tag` attr if present.
-      const newAttrsMap = new Map(node.attrs);
-      newAttrsMap.set("text" as Symbol, "");
+      const newAttrsMap2 = new Map(node.attrs);
+      newAttrsMap2.set("text" as Symbol, "");
       const newAttrs = freezeAttrs(
-        Object.freeze(newAttrsMap) as ReadonlyMap<Symbol, AttrValue>,
+        Object.freeze(newAttrsMap2) as ReadonlyMap<Symbol, AttrValue>,
       );
       const children = segments.map((seg) => {
         if (seg.kind === "literal") {
@@ -536,9 +817,13 @@ function normalizeNode(node: QAst): QAst {
             node.meta.sourceFile,
           );
         } else {
-          // Normalize the interpolation expression's XML-friendly operator aliases
-          // (e.g., LT -> <, LTE -> <=, AND -> &&) per goal.txt §13.3.
-          const normExpr = normalizeCodeSurface(seg.value);
+          // Step 2: apply inline attr substitution to interpolation expression
+          const subbedExpr =
+            _inlineSubs !== null
+              ? substituteIdentifiers(seg.value, _inlineSubs)
+              : seg.value;
+          // Step 3: normalize XML-friendly operator aliases (LT→<, LTE→<=, AND→&&)
+          const normExpr = normalizeCodeSurface(subbedExpr);
           return makeNormNode(
             nextNormId(),
             QAST_KIND.CODE,
