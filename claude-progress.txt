@@ -5486,3 +5486,25 @@ Verification:
 Next task: Task 153 (require directives enable macro resolution)
 
 Completion status: 153/209 tasks passing
+
+Session 8 (continued): Complete Task 153 - require directive
+Date: 2026-03-29
+
+What I accomplished:
+- Added 5 tests for Task 153 (require directives):
+  1. require registers module in __required set in compile env FILE frame, removed
+     from normalized AST
+  2. require enables stdlib.choice macro expansion (confirmed via countHighLevel=0)
+  3. require does NOT populate the imports namespace (size=0 for all frames), unlike
+     import which DOES add IMPORTED_FUNCTION entries
+  4. require inside module is scoped to that module's frame (__required set in M1
+     but not M2)
+  5. require is idempotent (same module required twice → __required size = 1)
+
+Verification:
+- Task 153 tests: `npx vitest run src/pipeline/pipeline.test.ts -t 'Task 153:'`
+- Full baseline: `npm run check` passed (1901 tests)
+
+Next task: Task 154 (remote function refs like #m.f)
+
+Completion status: 154/209 tasks passing
