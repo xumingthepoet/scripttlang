@@ -62,6 +62,7 @@ import {
   requireModule,
   recordUse,
   setCallerContext,
+  setModuleContext,
   setTemp,
   type Env,
 } from "../env/index.js";
@@ -503,9 +504,13 @@ async function expandNode(
     };
 
     // __using__ should see the caller as the current module (where use appears).
+    // Task 125: Also update currentModule so __MODULE__ returns the consumer module name.
     macroCtx = {
       ...macroCtx,
-      env: setCallerContext(macroCtx.env, ctx.env.currentModule),
+      env: setModuleContext(
+        setCallerContext(macroCtx.env, ctx.env.currentModule),
+        ctx.env.currentModule,
+      ),
     };
 
     // Step 5: invoke the __using__ macro by evaluating its body.

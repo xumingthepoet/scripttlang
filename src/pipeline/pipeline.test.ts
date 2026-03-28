@@ -5315,6 +5315,150 @@ describe("Task 124: keep local definitions higher priority than use-injected def
   });
 });
 
+describe("Task 125: support compile-time reflection over module metadata and definitions for macro and use implementations", () => {
+  // Per Task 125: macros need to introspect the compile environment to access module
+  // information. The __MODULE__ binding exposes the current module name (where the
+  // macro/use appears) during compile-time evaluation.
+
+  // Helper: collect all text/code values from expanded AST
+  function collectTextAndCode(root: QAst): {
+    texts: string[];
+    codes: string[];
+  } {
+    const texts: string[] = [];
+    const codes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string" && t.length > 0) texts.push(t);
+        for (const c of n.children as QAst[]) walk(c);
+      } else if (n.kind === "code") {
+        const c = n.attrs.get("text" as unknown as symbol);
+        if (typeof c === "string") codes.push(c);
+      } else {
+        for (const c of n.children as QAst[]) walk(c);
+      }
+    };
+    walk(root);
+    return { texts, codes };
+  }
+
+  it("__MODULE__ inside __using__ returns the consumer module name", async () => {
+    // __MODULE__ should return the module where use M appears (Consumer), not
+    // the module where __using__ is defined (M).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>in=<unquote code="__MODULE__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    // __MODULE__ should evaluate to "Consumer" (the module where use appears).
+    expect(codes.some((c) => c.includes("Consumer"))).toBe(true);
+  });
+
+  it("__MODULE__ in a macro call returns the caller's module name", async () => {
+    // __MODULE__ inside a macro invoked via <call> returns the module where the call appears.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inspect">
+          <compile_block>
+            <quote>
+              <text>here=<unquote code="__MODULE__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <script name="main">
+          <call script="inspect"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    // __MODULE__ should return "Main" (the calling module).
+    expect(codes.some((c) => c.includes("Main"))).toBe(true);
+  });
+
+  it("__MODULE__ and __CALLER__ both work in the same __using__ macro", async () => {
+    // Both __MODULE__ and __CALLER__ should be accessible and return the consumer module.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>caller=<unquote code="__CALLER__"/> module=<unquote code="__MODULE__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    // Both __CALLER__ and __MODULE__ should evaluate to "Consumer".
+    const consumerCount = codes.filter((c) => c.includes("Consumer")).length;
+    expect(consumerCount).toBe(2);
+  });
+
+  it("nested macro call preserves __MODULE__ as outermost caller's module", async () => {
+    // In nested macro calls, __MODULE__ reflects the outermost caller's module
+    // (the module where the outermost macro was called).
+    const result = await compileSource(
+      `<module name="Outer">
+        <macro name="outer">
+          <compile_block>
+            <quote>
+              <call script="inner"/>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Inner">
+        <macro name="inner">
+          <compile_block>
+            <quote>
+              <text>mod=<unquote code="__MODULE__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <script name="main">
+          <call script="outer"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    // inner macro is called from outer macro which is called from Main.
+    // __MODULE__ inside inner reflects the outermost caller's module (Main).
+    expect(codes.some((c) => c.includes("Main"))).toBe(true);
+  });
+});
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST

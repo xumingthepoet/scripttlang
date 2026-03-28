@@ -79,6 +79,7 @@ import {
   getValue,
   getCallerContext,
   callerRefName,
+  moduleRefName,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -1542,6 +1543,11 @@ async function lowerQuoteNode(
       const caller = getCallerContext(ctx.env);
       const callerName = callerRefName(caller);
       value = vString(callerName ?? "null");
+    } else if (code === "__MODULE__") {
+      // Task 125: compile-time reflection — __MODULE__ returns the current module
+      // name as a string, enabling macros to introspect their enclosing module.
+      const moduleName = moduleRefName(ctx.env.currentModule);
+      value = vString(moduleName ?? "null");
     } else {
       const bound = getValue(ctx.env, code);
       if (bound !== undefined && isAst(bound)) {

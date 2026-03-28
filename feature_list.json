@@ -1481,7 +1481,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies support compile-time reflection over module metadata and definitions for macro and use implementations."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",
