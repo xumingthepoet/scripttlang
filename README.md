@@ -1,6 +1,7 @@
 # scriptlang-ts
 
 TypeScript implementation of the ScriptLang compiler frontend, normalization pipeline, IR lowering, environment model, and evaluator.
+The XML surface embeds JavaScript code chunks; the project should reuse existing JavaScript execution infrastructure instead of inventing a second bespoke embedded-language interpreter.
 
 Keep this document current. When the project structure, pipeline entrypoints, or layering guidance changes, update `README.md` in the same change.
 

@@ -10,8 +10,9 @@
 • 运行时 VM 与工具链
 
 源码表面语法使用 XML。
-嵌入计算层使用 Rhai 方言。
+嵌入计算层直接使用 JavaScript。
 编译器、VM、工具链使用 TypeScript 实现。
+不再单独设计一门 Rhai 方言，也不为嵌入计算层再实现一套私有 parser / compiler / interpreter。
 
 这门语言的目标不是做通用编程语言，也不是复刻 Lisp。
 它的目标是：
@@ -178,6 +179,7 @@ runtime 只负责：
 不能有两套语义。
 不能有 compile 版 if 和 runtime 版 if。
 不能有 compile 版解释器和 runtime 版解释器各自演化。
+不能为了嵌入代码再额外发明一套 scriptlang 私有小语言执行器。
 
 必须只有：
 
@@ -563,7 +565,11 @@ script 字面量
 
 13.1 code
 
-code 是 Rhai 方言代码块。
+code 是 JavaScript 代码块。
+
+嵌入计算层直接复用现成 JavaScript 编译/解释能力，
+通过统一的 evalCode 接口接入 compile / macro / runtime 三个 phase。
+不再为 code 单独实现第二套语言前端。
 
 用于：
 • 变量读写
@@ -615,8 +621,8 @@ code 是 Rhai 方言代码块。
 • 外层 XML 属性永远双引号
 • 属性里的代码字符串优先单引号
 • 进入代码求值器前统一转成双引号字符串
-• 永远不用 Rhai char
-• 语言层禁用 char
+• JavaScript 不存在独立 char 类型
+• 单字符字面量仍然是 string
 
 标签体内容如果本身表达字符串字面量
 默认最外层使用双引号。
@@ -819,7 +825,8 @@ AST 是一等值。
 
 19.6 CodeChunk
 
-当前版本不做 Rhai 内部 AST。
+当前版本不做 JavaScript 内部 AST。
+也不为嵌入代码维护 scriptlang 私有的第二套 code AST / parser / interpreter。
 
 以下都视为 CodeChunk 叶子：
 • <code>...</code>
@@ -987,6 +994,7 @@ choice 由标准库宏实现。
 • ctx.phase
 • ctx.capabilities
 • ctx.handlers
+• ctx.handlers.evalCode 背后可直接接现成 JavaScript 引擎，但 compile/runtime 必须共用同一套接入边界
 
 22.3 compile block 返回值
 
