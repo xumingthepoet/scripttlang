@@ -5249,3 +5249,49 @@ Verification:
 - Final verification: `npm run build` passed; `npm run check` passed
 
 Completion status: 136/208 tasks passing
+
+Session 2: Task 136 completion
+Date: 2026-03-28
+
+What I accomplished:
+- Implemented Task 136: replaced injected BUILTIN_CHOICE_MACRO with a genuine
+  kernel stdlib macro module loaded through normal macro resolution
+- Created src/stdlib.ts: defines <macro name="stdlib.choice"> using
+  <quote><unquote code="__expand_choice__(__arg_0__)"/></quote>
+- Added _jsHelpers registry and registerJsHelper/_invokeJsHelper to eval/index.ts:
+  enables JavaScript helper functions to be called from <unquote code="...">
+  in stdlib macros without requiring a working Rhai evalCode handler in the
+  expand phase (evalCode is normally a no-op in compileSource)
+- The key insight: vAst is the identity function (VAst = QAst), so the helper
+  receives the raw QAst choice node directly and passes it to
+  expandChoiceMacroArg, wrapping the result in vAst for the quote/unquote
+  machinery to process
+- Removed BUILTIN_CHOICE_MACRO injection from expandAst (was registering a fake
+  builtin macro node directly in ctx.env)
+- Removed special-case handling in expandNode (was intercepting
+  builtinMacroImpl === "choice" and calling expandChoiceMacroArg directly)
+- Added registerStdlibMacros(): parses the stdlib QAST, collects macro definitions
+  recursively, and registers them via registerMacro() so they are found
+  through normal getCallable() lookup during expansion — this keeps
+  compileEnv clean of stdlib top-level entries (preserving test assertions
+  about compileEnv module/function counts)
+- expandAst calls registerStdlibMacros(compileEnv) so stdlib macros are
+  available for macro invocation through normal resolution
+
+Key files changed:
+- src/stdlib.ts (NEW): defines the stdlib.choice macro
+- src/eval/index.ts: added _jsHelpers registry, registerJsHelper,
+  _invokeJsHelper; these enable JS helpers to be called from quote/unquote
+  without a working Rhai evalCode
+- src/pipeline/index.ts: removed BUILTIN_CHOICE_MACRO, added
+  registerStdlibMacros, updated expandAst and expandNode, updated comments
+
+Verification:
+- Baseline before edits: npm run check passed (1862 tests)
+- After changes: npm run check passed (1862 tests, 0 lint, 0 format)
+- Choice expansion tests: all 24 choice-related tests pass
+- No regressions: 1862 tests total (same as baseline)
+
+Next task: Task 137 (first unfinished task after 136)
+
+Completion status: 137/208 tasks passing
