@@ -224,6 +224,24 @@ function currentScriptId(env: Env): string | undefined {
 }
 
 /**
+ * Extract the source span from a QAst node for use in error context.
+ *
+ * Per goal.txt §29.3 and Task 105: compile-phase errors must carry the source
+ * span of the node where the error originated, so that diagnostics can point
+ * to the exact line/column of the problem.
+ *
+ * Task 104: also capture the enclosing script id, source file, and call stack
+ * for full runtime context.
+ */
+function nodeSpan(node: QAst): { line: number; col: number; offset: number } {
+  const line = node.meta.span.start.line;
+  const col = node.meta.span.start.col;
+  const offset =
+    (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
+  return { line, col, offset };
+}
+
+/**
  * Call ctx.handlers.evalCode and annotate any thrown error with the given span.
  *
  * This is the primary mechanism for Task 71: every evalCode call site in the
@@ -626,10 +644,16 @@ export async function evaluate(
 
     // Namespace separation (goal.txt §12.1, Task 63): function names must not
     // collide with value names in the same scope to avoid author confusion.
+    // Task 105: wrap as EvalCodeError with span and compile-phase context.
     if (isValueBound(ctx.env, name)) {
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot define function "${name}"; a value with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -646,9 +670,14 @@ export async function evaluate(
         }
         return "function";
       })();
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot define function "${name}"; a ${existing} with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -666,10 +695,16 @@ export async function evaluate(
 
     // Namespace separation (goal.txt §12.1, Task 63): macro names must not
     // collide with value names in the same scope to avoid author confusion.
+    // Task 105: wrap as EvalCodeError with span and compile-phase context.
     if (isValueBound(ctx.env, name)) {
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot define macro "${name}"; a value with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -686,9 +721,14 @@ export async function evaluate(
         }
         return "macro";
       })();
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot define macro "${name}"; a ${existing} with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -842,7 +882,15 @@ export async function evaluate(
   if (isBreak(node)) {
     requireCapability(ctx, node.kind);
     if (!isInsideLoop(ctx.env)) {
-      throw new Error(`[${ctx.phase}] break outside of loop`);
+      // Task 105: wrap as EvalCodeError with span and compile-phase context.
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
+        `[${ctx.phase}] break outside of loop`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
+      );
     }
     const label = node.attrs.get("label") as string | undefined;
     return { value: { type: "break", label }, ctx };
@@ -852,7 +900,15 @@ export async function evaluate(
   if (isContinue(node)) {
     requireCapability(ctx, node.kind);
     if (!isInsideLoop(ctx.env)) {
-      throw new Error(`[${ctx.phase}] continue outside of loop`);
+      // Task 105: wrap as EvalCodeError with span and compile-phase context.
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
+        `[${ctx.phase}] continue outside of loop`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
+      );
     }
     const label = node.attrs.get("label") as string | undefined;
     return { value: { type: "continue", label }, ctx };
@@ -1038,6 +1094,7 @@ export async function evaluate(
     // Per goal.txt and Task 71: report duplicate alias definitions with
     // namespace-aware errors. Check if a module or alias with this name
     // already exists in the module namespace.
+    // Task 105: wrap as EvalCodeError with span and compile-phase context.
     if (isModuleBound(ctx.env, as)) {
       const existing = (() => {
         for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
@@ -1049,9 +1106,14 @@ export async function evaluate(
         }
         return "alias";
       })();
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot register alias "${as}"; a ${existing} with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 

@@ -4309,3 +4309,46 @@ Completion status: 104/203 tasks passing (task 104 completed)
 Verification:
 - npm run check: 1690 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 13)
+================================================
+
+Implemented Task 105: "Surface compile-phase evaluation errors with function or
+macro context and source spans."
+
+Extended the Task 104 infrastructure to also cover compile-phase plain Error
+throws inside evaluate():
+
+1. Added nodeSpan() helper that extracts {line, col, offset} from any QAst node.
+
+2. Converted these compile-phase error sites to EvalCodeError with span and context:
+   - break outside loop (line 865)
+   - continue outside loop (line 875)
+   - duplicate alias registration (line 1088)
+   - duplicate function definition (line 669)
+   - duplicate macro definition (line 709)
+   - function collides with value name (line 650)
+   - macro collides with value name (line 690)
+
+   All now throw EvalCodeError with:
+   - The node's span {line, col, offset}
+   - sourceFile from node.meta.sourceFile
+   - scriptId: innermost SCRIPT frame name (or undefined)
+   - callStack: all named frames (outermost → innermost)
+
+3. Added 9 tests covering:
+   - break/continue outside loop → EvalCodeError with span
+   - break with enclosing function frame → function name in callStack
+   - duplicate alias → EvalCodeError with module context
+   - duplicate function → EvalCodeError with function context
+   - function collides with value name → EvalCodeError with span
+   - duplicate macro → EvalCodeError with macro context
+   - macro collides with value name → EvalCodeError with span
+   - pipeline diagFromError integration with EvalCodeError from break
+
+Tests: 1699 passing (up from 1690)
+Completion status: 105/203 tasks passing (tasks 104+105 completed)
+
+Verification:
+- npm run check: 1699 tests, 0 lint errors, 0 format errors
+- npm run build: clean

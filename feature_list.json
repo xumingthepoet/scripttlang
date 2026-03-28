@@ -1260,7 +1260,7 @@
       "Step 2: Execute the relevant shared evaluator and execution pipeline and inspect the resulting value, event, or execution result.",
       "Step 3: Assert that the observed result verifies surface compile-phase evaluation errors with function or macro context and source spans."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",

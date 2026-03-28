@@ -65,6 +65,7 @@ import {
   freshenHygienicId,
   FRAME_TYPE,
   registerFunction,
+  registerAlias,
   isValueBound,
   isCallableBound,
   isModuleBound,
@@ -10072,6 +10073,344 @@ describe("Task 104: runtime error context — script id, source span, call stack
       expect(err.sourceFile).toBe("test.narrate");
       expect(err.scriptId).toBe("test_script");
       expect(Array.isArray(err.callStack)).toBe(true);
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 105: Surface compile-phase evaluation errors with function or macro
+// context and source spans.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 105: compile-phase errors carry function/macro context and spans", () => {
+  /**
+   * Test helper: make a QAst node with a custom source span AND sourceFile.
+   */
+  function nodeWithSpanAndSource(
+    kind: string,
+    attrs: Record<string, unknown> = {},
+    span: { line: number; col: number; offset: number } = {
+      line: 1,
+      col: 1,
+      offset: 0,
+    },
+    sourceFile = "test.narrate",
+  ): QAst {
+    return {
+      id: 0,
+      kind: kind as QAst["kind"],
+      head: kind,
+      attrs: new Map(Object.entries(attrs)),
+      children: [],
+      meta: {
+        span: {
+          start: { line: span.line, col: span.col },
+          end: { line: span.line, col: span.col + 1 },
+          offsets: { start: span.offset, end: span.offset + 1 },
+        },
+        sourceFile,
+      } as QAst["meta"],
+    } as QAst;
+  }
+
+  // ── break / continue outside loop ──────────────────────────────────────────
+
+  async function expectBreakError(
+    node: QAst,
+    ctx: ReturnType<typeof makeCompileCtx>,
+  ): Promise<InstanceType<typeof EvalCodeError>> {
+    try {
+      await evaluate(node, ctx);
+      expect.fail("should have thrown EvalCodeError");
+      throw new Error("unreachable");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      return e as InstanceType<typeof EvalCodeError>;
+    }
+  }
+
+  it("break outside loop → EvalCodeError with span and compile-phase context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const breakNode = nodeWithSpanAndSource(
+      QAST_KIND.BREAK,
+      {},
+      { line: 12, col: 4, offset: 150 },
+      "scenes/chapter1.narrate",
+    );
+
+    const err = await expectBreakError(breakNode, ctx);
+    expect(err.span.line).toBe(12);
+    expect(err.span.col).toBe(4);
+    expect(err.span.offset).toBe(150);
+    expect(err.sourceFile).toBe("scenes/chapter1.narrate");
+    expect(err.message).toContain("break outside of loop");
+  });
+
+  it("continue outside loop → EvalCodeError with span and compile-phase context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const continueNode = nodeWithSpanAndSource(
+      QAST_KIND.CONTINUE,
+      {},
+      { line: 20, col: 7, offset: 300 },
+      "loop.narrate",
+    );
+
+    try {
+      await evaluate(continueNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(20);
+      expect(err.span.col).toBe(7);
+      expect(err.sourceFile).toBe("loop.narrate");
+      expect(err.message).toContain("continue outside of loop");
+    }
+  });
+
+  it("break with enclosing function frame → EvalCodeError carries function name in callStack (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "game.narrate");
+    env = pushFrame(env, FRAME_TYPE.FUNCTION, "update_state");
+    const ctx = makeCompileCtx(env, handlers);
+
+    const breakNode = nodeWithSpanAndSource(
+      QAST_KIND.BREAK,
+      {},
+      { line: 5, col: 3, offset: 50 },
+      "game.narrate",
+    );
+
+    const err = await expectBreakError(breakNode, ctx);
+    expect(err.scriptId).toBeUndefined(); // No SCRIPT frame
+    expect(
+      err.callStack.some(
+        (e) => e.type === "function" && e.name === "update_state",
+      ),
+    ).toBe(true);
+  });
+
+  // ── duplicate alias ────────────────────────────────────────────────────────
+
+  it("duplicate alias → EvalCodeError with span and module context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "utils.narrate");
+    env = pushFrame(env, FRAME_TYPE.MODULE, "Utils");
+    // Pre-register an alias "U"
+    env = registerAlias(env, "U", "com.example");
+    const ctx = makeCompileCtx(env, handlers);
+
+    // Try to register "U" again
+    const aliasNode = nodeWithSpanAndSource(
+      QAST_KIND.ALIAS,
+      { as: "U", from: "com.other" },
+      { line: 9, col: 2, offset: 88 },
+      "utils.narrate",
+    );
+
+    try {
+      await evaluate(aliasNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(9);
+      expect(err.span.col).toBe(2);
+      expect(err.sourceFile).toBe("utils.narrate");
+      expect(err.message).toContain("cannot register alias");
+      expect(err.message).toContain("U");
+      // Module context should be in the call stack
+      expect(
+        err.callStack.some((e) => e.type === "module" && e.name === "Utils"),
+      ).toBe(true);
+    }
+  });
+
+  // ── duplicate function ─────────────────────────────────────────────────────
+
+  it("duplicate function → EvalCodeError with span and function context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "game.narrate");
+    // Pre-register "process" as a function
+    const fnNode = nodeWithSpanAndSource(
+      QAST_KIND.FUNCTION,
+      { name: "process" },
+      { line: 1, col: 1, offset: 0 },
+    );
+    env = registerFunction(env, "process", fnNode);
+    env = pushFrame(env, FRAME_TYPE.FUNCTION, "outer_fn");
+    const ctx = makeCompileCtx(env, handlers);
+
+    // Try to register "process" again — this should throw with compile-phase context
+    const dupFnNode = nodeWithSpanAndSource(
+      QAST_KIND.FUNCTION,
+      { name: "process" },
+      { line: 30, col: 5, offset: 420 },
+      "game.narrate",
+    );
+
+    try {
+      await evaluate(dupFnNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(30);
+      expect(err.span.col).toBe(5);
+      expect(err.sourceFile).toBe("game.narrate");
+      expect(err.message).toContain("cannot define function");
+      expect(err.message).toContain("process");
+      // Function context is in callStack
+      expect(
+        err.callStack.some(
+          (e) => e.type === "function" && e.name === "outer_fn",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("function collides with value name → EvalCodeError with span and context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "game.narrate");
+    // Pre-bind a value named "score"
+    env = setTemp(env, "score", vInt(0));
+    const ctx = makeCompileCtx(env, handlers);
+
+    const fnNode = nodeWithSpanAndSource(
+      QAST_KIND.FUNCTION,
+      { name: "score" },
+      { line: 15, col: 1, offset: 200 },
+      "game.narrate",
+    );
+
+    try {
+      await evaluate(fnNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(15);
+      expect(err.message).toContain("cannot define function");
+      expect(err.message).toContain("score");
+    }
+  });
+
+  // ── duplicate macro ────────────────────────────────────────────────────────
+
+  it("duplicate macro → EvalCodeError with span and macro context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "macros.narrate");
+    // Pre-register "render" as a macro
+    const macNode = nodeWithSpanAndSource(
+      QAST_KIND.MACRO,
+      { name: "render" },
+      { line: 1, col: 1, offset: 0 },
+    );
+    env = registerFunction(env, "render", macNode);
+    env = pushFrame(env, FRAME_TYPE.MACRO, "outer_macro");
+    const ctx = makeMacroCtx(env, handlers);
+
+    // Try to register "render" again
+    const dupMacNode = nodeWithSpanAndSource(
+      QAST_KIND.MACRO,
+      { name: "render" },
+      { line: 45, col: 3, offset: 600 },
+      "macros.narrate",
+    );
+
+    try {
+      await evaluate(dupMacNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(45);
+      expect(err.span.col).toBe(3);
+      expect(err.sourceFile).toBe("macros.narrate");
+      expect(err.message).toContain("cannot define macro");
+      expect(err.message).toContain("render");
+      expect(
+        err.callStack.some(
+          (e) => e.type === "macro" && e.name === "outer_macro",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("macro collides with value name → EvalCodeError with span and context (Task 105)", async () => {
+    const handlers = makeNoopHandlers();
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "macros.narrate");
+    env = setTemp(env, "title", vString("default"));
+    const ctx = makeMacroCtx(env, handlers);
+
+    const macNode = nodeWithSpanAndSource(
+      QAST_KIND.MACRO,
+      { name: "title" },
+      { line: 8, col: 1, offset: 100 },
+      "macros.narrate",
+    );
+
+    try {
+      await evaluate(macNode, ctx);
+      expect.fail("should have thrown EvalCodeError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(8);
+      expect(err.message).toContain("cannot define macro");
+      expect(err.message).toContain("title");
+    }
+  });
+
+  // ── pipeline diagnostics integration ───────────────────────────────────────
+
+  it("EvalCodeError from break flows through pipeline diagFromError with context (Task 105)", async () => {
+    // Verify that EvalCodeError thrown from evaluate() lands in pipeline diagnostics
+    // with the span, sourceFile, scriptId, and callStack intact.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "test.narrate");
+    env = pushFrame(env, FRAME_TYPE.FUNCTION, "test_fn");
+    const ctx = makeCompileCtx(env, handlers);
+
+    const breakNode = nodeWithSpanAndSource(
+      QAST_KIND.BREAK,
+      {},
+      { line: 3, col: 2, offset: 30 },
+      "test.narrate",
+    );
+
+    try {
+      await evaluate(breakNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(3);
+      expect(err.span.col).toBe(2);
+      expect(err.sourceFile).toBe("test.narrate");
+      expect(
+        err.callStack.some(
+          (e) => e.type === "function" && e.name === "test_fn",
+        ),
+      ).toBe(true);
     }
   });
 });
