@@ -101,6 +101,8 @@ function makeNode<K extends QAstKind>(
   } as QAst;
 }
 
+const STDLIB_CHOICE_MACRO = "stdlib.choice";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Compile-block helpers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -360,9 +362,21 @@ function lowerElement(
       return makeNode(qkind, qkind, attrs, [], span, sourceFile);
     }
     case QAST_KIND.CHOICE: {
-      // High-level choice node: children are option/options/other nodes
+      // Lower surface <choice> into the ordinary stdlib macro-call shape unless
+      // we are inside a quote, where the raw choice AST must remain inert data.
       const items = lowerBody(el.children, sourceFile, insideQuote);
-      return makeNode(qkind, qkind, attrs, items, span, sourceFile);
+      const choiceNode = makeNode(qkind, qkind, attrs, items, span, sourceFile);
+      if (insideQuote) {
+        return choiceNode;
+      }
+      return makeNode(
+        QAST_KIND.CALL,
+        QAST_KIND.CALL,
+        { script: STDLIB_CHOICE_MACRO } as Record<Symbol, AttrValue>,
+        [choiceNode],
+        span,
+        sourceFile,
+      );
     }
     case QAST_KIND.OPTION: {
       // Option: body is compile block items (the action to run)

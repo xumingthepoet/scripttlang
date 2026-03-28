@@ -46,7 +46,6 @@ import {
   isFunction,
   isMacro,
   isScript,
-  isChoice,
   isOption,
   isOptions,
 } from "../qast/types.js";
@@ -61,7 +60,6 @@ import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import {
   emptyEnv,
   getCallable,
-  getRequiredModules,
   isCallableBound,
   registerAlias,
   registerImportedFunction,
@@ -105,18 +103,7 @@ import { vAst, vNull, vString } from "../value/types.js";
  */
 async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   let current = root;
-  // Task 137: Only register kernel stdlib macros when the source explicitly
-  // requires stdlib. This demonstrates stdlib macros are loaded through normal
-  // <require module="stdlib"> resolution rather than always being available.
-  const required = getRequiredModules(compileEnv);
-  const needsStdlib = required.has("stdlib");
   let ctx = makeExpandCtx(compileEnv);
-
-  // Task 137: When stdlib is required, register its macros so they are found
-  // through normal getCallable() lookup during macro expansion.
-  if (needsStdlib) {
-    ctx = makeExpandCtx(registerStdlibMacros(compileEnv));
-  }
 
   // Task 136: Register __expand_choice__ JavaScript helper so stdlib.choice macro
   // can invoke expandChoiceMacroArg via <unquote code="__expand_choice__(__arg_0__)"/>
@@ -247,17 +234,6 @@ function propagateOuterArgs(fromCtx: EvalCtx, toCtx: EvalCtx): EvalCtx {
       compileTempsStack: Object.freeze(newStack),
     }),
   };
-}
-
-function makeChoiceMacroCall(choiceNode: QAst): QAst {
-  return Object.freeze({
-    id: _nextExpId(),
-    kind: QAST_KIND.CALL,
-    head: QAST_KIND.CALL,
-    attrs: _makeAttrs([["script" as Symbol, STDLIB_CHOICE_NAME]]),
-    children: Object.freeze([choiceNode]) as readonly QAst[],
-    meta: choiceNode.meta,
-  }) as QAst;
 }
 
 function expandChoiceMacroArg(choiceNode: QAst): QAst {
@@ -671,21 +647,13 @@ async function expandNode(
     return { nodes: [node], ctx };
   }
 
-  // ── CHOICE: rewrite the surface form into the ordinary macro call path ───
-  // Per goal.txt §21: <choice> is not a core node. It expands through the
-  // standard macro invocation route rather than a dedicated core-node branch.
-  if (isChoice(node)) {
-    return { nodes: [makeChoiceMacroCall(node)], ctx };
-  }
-
-  // ── SCRIPT: expand macro calls and rewrite choice nodes in script body ────
+  // ── SCRIPT: expand macro calls in script body ─────────────────────────────
   // Per goal.txt §22.2: expansion runs to fixpoint before normalize/IR.
   // Script bodies contain runtime nodes (TEXT, INPUT, etc.) which are not
   // permitted in MACRO-phase evaluation.  We only expand:
   //   - CALL nodes bound as macros → replaced by macro output
-  //   - CHOICE nodes → rewritten to stdlib.choice macro call (loaded via
-  //     kernel stdlib in Task 136, replacing the prior injected builtin)
-  // Other runtime nodes are left as-is for runtime execution.
+  // Other runtime nodes are left as-is for runtime execution. Surface <choice>
+  // has already been lowered to CALL stdlib.choice before this stage.
   if (node.kind === QAST_KIND.SCRIPT) {
     const result: QAst[] = [];
     let currentCtx = ctx;
@@ -698,17 +666,9 @@ async function expandNode(
         );
         result.push(...expanded);
         currentCtx = childCtx;
-      } else if (isChoice(child)) {
-        // Task 127: expand high-level choice/option/options to core nodes.
-        const { nodes: expanded, ctx: childCtx } = await expandNode(
-          child,
-          currentCtx,
-        );
-        result.push(...expanded);
-        currentCtx = childCtx;
       } else {
-        // Runtime nodes (TEXT, INPUT, etc.) and other non-call/choice children
-        // are left as-is for runtime execution.
+        // Runtime nodes (TEXT, INPUT, etc.) and other non-call children are
+        // left as-is for runtime execution.
         result.push(child);
       }
     }
@@ -781,7 +741,10 @@ async function expandNode(
   if (isRequire(node)) {
     const moduleName = node.attrs.get("module") as string | undefined;
     if (moduleName) {
-      const newEnv = requireModule(ctx.env, moduleName);
+      let newEnv = requireModule(ctx.env, moduleName);
+      if (moduleName === "stdlib") {
+        newEnv = registerStdlibMacros(newEnv);
+      }
       return { nodes: [], ctx: { ...ctx, env: newEnv } };
     }
     return { nodes: [], ctx };
@@ -1373,15 +1336,12 @@ async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
 }
 
 /**
- * Register kernel stdlib macros directly into the compile environment.
+ * Register kernel stdlib macros into the current expansion environment.
  *
  * Parses the stdlib source, extracts macro definitions (without evaluating the
  * stdlib module itself as a top-level file item), and registers each macro
- * in the env so it is found through normal getCallable() lookup.
- *
- * This keeps compileEnv clean of stdlib top-level entries (which would pollute
- * the module namespace and break tests that verify specific compileEnv contents),
- * while making stdlib macros available during macro expansion.
+ * in the env so it is found through normal getCallable() lookup after
+ * `<require module="stdlib"/>` has been expanded.
  *
  * Task 136.
  */

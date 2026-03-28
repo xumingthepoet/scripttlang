@@ -7195,18 +7195,24 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     return count;
   }
 
-  function summarizeNode(node: QAst): unknown {
-    const attrs = [...node.attrs.entries()]
-      .map(([name, value]) => [String(name), value] as const)
-      .sort((a, b) => a[0].localeCompare(b[0]));
-    return {
-      kind: node.kind,
-      attrs,
-      children: node.children.map((child) => summarizeNode(child as QAst)),
-    };
-  }
+  it("surface <choice> is lowered to a stdlib.choice call before expansion", async () => {
+    const result = await compileSource(
+      `<module name="M"><script name="main"><choice prompt="?"><option text="A"><goto script="@M.a"/></option></choice></script></module>`,
+    );
 
-  it("surface <choice> matches direct stdlib.choice expansion for static and dynamic options", async () => {
+    const parsed = result.parsedAst as QAst;
+    const scriptNode = findFirst(parsed, "script");
+    expect(scriptNode).toBeDefined();
+    expect(scriptNode!.children).toHaveLength(1);
+
+    const callNode = scriptNode!.children[0] as QAst;
+    expect(callNode.kind).toBe("call");
+    expect(callNode.attrs.get("script" as const)).toBe("stdlib.choice");
+    expect(callNode.children).toHaveLength(1);
+    expect(callNode.children[0]!.kind).toBe("choice");
+  });
+
+  it("surface <choice> expands through the lowered stdlib.choice call path", async () => {
     const choiceMarkup = `
       <choice prompt="Select:">
         <option text="Stay"><goto script="@M.stay"/></option>
@@ -7217,38 +7223,29 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
       </choice>
     `;
 
-    const surfaceResult = await compileSource(
+    const result = await compileSource(
       `<module name="M"><require module="stdlib"/><script name="main">${choiceMarkup}</script></module>`,
     );
-    const directResult = await compileSource(
-      `<module name="M"><require module="stdlib"/><script name="main"><call script="stdlib.choice">${choiceMarkup}</call></script></module>`,
-    );
 
     expect(
-      surfaceResult.diagnostics.filter((d) => d.severity === "error"),
-    ).toHaveLength(0);
-    expect(
-      directResult.diagnostics.filter((d) => d.severity === "error"),
+      result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
 
-    const surfaceExpanded = surfaceResult.expandedAst as QAst;
-    const directExpanded = directResult.expandedAst as QAst;
-
-    expect(countScriptCalls(surfaceExpanded, "stdlib.choice")).toBe(0);
-    expect(countScriptCalls(directExpanded, "stdlib.choice")).toBe(0);
-
-    const surfaceGroup = findFirstGroup(surfaceExpanded);
-    const directGroup = findFirstGroup(directExpanded);
-    expect(surfaceGroup).toBeDefined();
-    expect(directGroup).toBeDefined();
-    expect(summarizeNode(surfaceGroup!)).toEqual(summarizeNode(directGroup!));
+    const parsed = result.parsedAst as QAst;
+    const expanded = result.expandedAst as QAst;
+    expect(countScriptCalls(parsed, "stdlib.choice")).toBe(1);
+    expect(countScriptCalls(expanded, "stdlib.choice")).toBe(0);
+    expect(countHighLevel(expanded)).toBe(0);
+    expect(findAll(expanded, "input")).toHaveLength(1);
+    expect(findAll(expanded, "if")).toHaveLength(3);
+    expect(findAll(expanded, "for_each")).toHaveLength(1);
   });
 
   // ═══════════════════════════════════════════════════════════════════════════════
-  // Task 137: demonstrate stdlib macro module loaded through normal require/use
+  // Task 136/137: stdlib loading and regression guardrails
   // resolution and consumed by a high-level surface form.
   //
-  // Per goal.txt §17.4 and Task 137: the stdlib.choice macro must be loaded
+  // Per goal.txt §17.4 and Task 136/137: the stdlib.choice macro must be loaded
   // through normal macro resolution (via <require module="stdlib">) and consumed
   // by the <choice> surface form through ordinary macro expansion — not through
   // an implementation-only builtin path.
@@ -7283,8 +7280,8 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     return undefined;
   }
 
-  it("Task 137: stdlib loaded via require enables choice surface form expansion", async () => {
-    // Step 1 of Task 137: a focused fixture that exercises stdlib macro module
+  it("Task 136: stdlib loaded via require enables choice surface form expansion", async () => {
+    // Step 1 of Task 136: a focused fixture that exercises stdlib macro module
     // loaded through <require module="stdlib">" with a <choice> surface form.
     const src = `<module name="M">
       <require module="stdlib"/>
@@ -7297,12 +7294,12 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     </module>`;
 
     const result = await compileSource(src);
-    // Step 3 of Task 137: assert no compile errors.
+    // Step 3 of Task 136: assert no compile errors.
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
 
-    // Step 2 of Task 137: inspect the expanded AST.
+    // Step 2 of Task 136: inspect the expanded AST.
     const expanded = result.expandedAst as QAst;
 
     // CHOICE surface form must be absent from expanded AST (replaced by macro output).
@@ -7331,7 +7328,31 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     expect(countHighLevel(normalized)).toBe(0);
   });
 
-  it("Task 137: without require, choice surface form does NOT expand (macros unavailable)", async () => {
+  it("Task 136: stdlib can be activated by a macro that injects require before choice", async () => {
+    const src = `<module name="M">
+      <macro name="inject_stdlib">
+        <quote><require module="stdlib"/></quote>
+      </macro>
+      <script name="main">
+        <call script="inject_stdlib"/>
+        <choice prompt="Choose:">
+          <option text="Stay"><goto script="@M.stay"/></option>
+        </choice>
+      </script>
+    </module>`;
+
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    expect(countHighLevel(expanded)).toBe(0);
+    expect(findAll(expanded, "input")).toHaveLength(1);
+    expect(countScriptCalls(expanded, "stdlib.choice")).toBe(0);
+  });
+
+  it("Task 136: without require, choice surface form does NOT expand (macros unavailable)", async () => {
     // Negative test: without <require module="stdlib">, the <choice> surface
     // form produces a CALL node to stdlib.choice that cannot resolve (since
     // stdlib macros are not registered). This demonstrates that stdlib macros
@@ -7353,5 +7374,32 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
       (n) => n.attrs.get("script") === "stdlib.choice",
     );
     expect(callsToStdlib).toHaveLength(1);
+  });
+
+  it("Task 137: a user-defined stdlib.choice macro can intercept surface choice", async () => {
+    const src = `<module name="M">
+      <macro name="stdlib.choice">
+        <quote><text tag="choice_override">shadowed</text></quote>
+      </macro>
+      <script name="main">
+        <choice prompt="Choose:">
+          <option text="Stay"><goto script="@M.stay"/></option>
+        </choice>
+      </script>
+    </module>`;
+
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const overrideTexts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("tag" as const) === "choice_override",
+    );
+    expect(overrideTexts.length).toBeGreaterThanOrEqual(1);
+    expect(overrideTexts[0]!.attrs.get("text" as const)).toBe("shadowed");
+    expect(findAll(expanded, "input")).toHaveLength(0);
+    expect(findAll(expanded, "if")).toHaveLength(0);
   });
 });

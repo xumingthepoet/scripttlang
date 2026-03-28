@@ -8,11 +8,11 @@
  * `<choice>` form into the expanded core-node form (TEXT, INPUT, IF, etc.)
  * using the same logic as expandChoiceMacroArg.
  *
- * This module is prepended to every compilation unit so that the choice
- * macro is always available without requiring an explicit <require> or <use>.
+ * This module is loaded only after `<require module="stdlib"/>` enters the
+ * expansion environment, so stdlib.choice follows the ordinary require route.
  *
- * Task 136: Replaces the injected BUILTIN_CHOICE_MACRO with a genuine
- * macro loaded through normal require resolution.
+ * Task 136: replaces the injected choice builtin with a stdlib macro loaded
+ * through normal require resolution.
  */
 
 export const STDLIB_SOURCE = `
