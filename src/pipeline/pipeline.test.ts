@@ -6425,6 +6425,126 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// Task 132: Lower choice expansion so no sugar nodes survive into normalized AST.
+//
+// Per goal.txt §21 and Task 127: <choice>, <option>, and <options> are
+// high-level sugar that must be fully expanded before normalization.
+// The normalized AST must contain only core nodes.
+//
+// This describe block verifies that CHOICE/OPTION/OPTIONS are:
+//   1. Present in parsedAst (from source syntax)
+//   2. Absent from expandedAst (expand phase removes them)
+//   3. Absent from normalizedAst (the key requirement of Task 132)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 132: no CHOICE/OPTION/OPTIONS sugar nodes in normalized AST", () => {
+  // Helper: count CHOICE, OPTION, OPTIONS nodes in a QAST tree.
+  function countHighLevel(node: QAst): number {
+    let n = 0;
+    if (
+      node.kind === "choice" ||
+      node.kind === "option" ||
+      node.kind === "options"
+    )
+      n++;
+    for (const c of node.children as QAst[]) n += countHighLevel(c);
+    return n;
+  }
+
+  it("only static options: CHOICE/OPTION not in normalized AST", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A"><goto script="@M.a"/></option>
+        <option text="B"><goto script="@M.b"/></option>
+        <option text="C"><goto script="@M.c"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // parsedAst: CHOICE/OPTION nodes present
+    expect(countHighLevel(result.parsedAst as QAst)).toBeGreaterThan(0);
+
+    // expandedAst: no CHOICE/OPTION/OPTIONS
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+
+    // normalizedAst: no CHOICE/OPTION/OPTIONS (Task 132 requirement)
+    expect(countHighLevel(result.normalizedAst as QAst)).toBe(0);
+  });
+
+  it("only dynamic options: CHOICE/OPTIONS not in normalized AST", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <options from="items" as="i" text="i"><goto script="@M.i"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // parsedAst: CHOICE/OPTIONS nodes present
+    expect(countHighLevel(result.parsedAst as QAst)).toBeGreaterThan(0);
+
+    // expandedAst: no CHOICE/OPTION/OPTIONS
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+
+    // normalizedAst: no CHOICE/OPTION/OPTIONS (Task 132 requirement)
+    expect(countHighLevel(result.normalizedAst as QAst)).toBe(0);
+  });
+
+  it("mixed static and dynamic: no CHOICE/OPTION/OPTIONS in normalized AST", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="S1"><goto script="@M.s1"/></option>
+        <options from="d" as="x" text="x"><goto script="@M.d"/></options>
+        <option text="S2"><goto script="@M.s2"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // parsedAst: CHOICE/OPTION/OPTIONS all present
+    const parsedCount = countHighLevel(result.parsedAst as QAst);
+    expect(parsedCount).toBeGreaterThan(0);
+
+    // expandedAst: no CHOICE/OPTION/OPTIONS
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+
+    // normalizedAst: no CHOICE/OPTION/OPTIONS (Task 132 requirement)
+    expect(countHighLevel(result.normalizedAst as QAst)).toBe(0);
+  });
+
+  it("multiple choices: none survive into normalized AST", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="First">
+        <option text="A"><goto script="@M.a"/></option>
+      </choice>
+      <choice prompt="Second">
+        <option text="B"><goto script="@M.b"/></option>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // parsedAst: two CHOICE nodes
+    expect(countHighLevel(result.parsedAst as QAst)).toBeGreaterThanOrEqual(2);
+
+    // expandedAst: no CHOICE nodes
+    expect(countHighLevel(result.expandedAst as QAst)).toBe(0);
+
+    // normalizedAst: no CHOICE/OPTION/OPTIONS (Task 132 requirement)
+    expect(countHighLevel(result.normalizedAst as QAst)).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // Task 128: expand static option branches while preserving source order and
 // visible option text.
 // Per goal.txt §21 and Task 127: <option> branches are expanded to <if> nodes,
