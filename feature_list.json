@@ -1461,7 +1461,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies detect conflicting injected definitions from multiple use expansions when local code does not override them."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

@@ -4949,6 +4949,164 @@ describe("Task 122: inject the AST returned from use expansion at the call site 
   });
 });
 
+describe("Task 123: detect conflicting injected definitions from multiple use expansions when local code does not override them", () => {
+  // Per Task 123: when two or more use M, opts statements in the same module
+  // both inject definitions (from __using__) with the same name, and the local
+  // module does NOT define that name, it is a conflict.
+
+  it("two use statements that both inject a function with the same name produce a conflict", async () => {
+    // Both use M statements inject <function name="helper"> from __using__.
+    // Since there is no local definition of "helper", this is a conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>42</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    // Should produce exactly one error about the conflicting definition.
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]!.message).toMatch(/helper/);
+    expect(errors[0]!.message).toMatch(/conflicting|multiple.*use/);
+  });
+
+  it("two use statements that inject different function names do not conflict", async () => {
+    // First use injects "helper1", second use injects "helper2" — no conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function><unquote code="__arg_0__"/><code>42</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M" opts='"helper1"'/>
+        <use module="M" opts='"helper2"'/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("local definition overrides conflict between two use injections", async () => {
+    // Both use M statements would inject "helper", but the module also has a
+    // local <function name="helper">, which takes precedence — no conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>42</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <use module="M"/>
+        <function name="helper"><code>100</code></function>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("local definition appearing between two conflicting use injections resolves the conflict", async () => {
+    // use → local definition → use: the local definition is between the two
+    // conflicting use injections. Since the local overrides the name, no conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>42</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <function name="helper"><code>100</code></function>
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("single use statement does not produce a conflict", async () => {
+    // A single use injection, even with a function definition, is never a conflict.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>42</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("macro definition conflict from use injections is detected", async () => {
+    // Conflicting macro injections (not just function) are also detected.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <macro name="build_macro"><compile_block><quote><text>x</text></quote></compile_block></macro>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]!.message).toMatch(/build_macro/);
+  });
+});
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST

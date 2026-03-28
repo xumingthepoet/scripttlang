@@ -42,6 +42,9 @@ import {
   isRequire,
   isUse,
   isText,
+  isFunction,
+  isMacro,
+  isScript,
 } from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
@@ -552,6 +555,93 @@ async function expandNode(
     return { nodes: Object.freeze(allNodes), ctx: { ...ctx, env: newEnv } };
   }
 
+  // ── MODULE: expand children and detect conflicting injected definitions ─────
+  // Per Task 123: when multiple use M, opts statements in the same module
+  // inject definitions (from __using__ output) with the same name, and the local
+  // module does NOT define that name, it is a conflict.
+  //
+  // Strategy: first, collect names of actual local definitions from the source.
+  // Then expand children, tracking names injected by each USE.  Finally, check for
+  // conflicts (same name from multiple USE injections with no local override).
+  if (isModule(node)) {
+    // Collect local definition names BEFORE expanding USE injections.
+    // Only names from the ORIGINAL source children count as "local".
+    const preExpandedLocalNames = new Set<string>();
+    for (const child of node.children) {
+      const defName = getDefinitionName(child);
+      if (defName !== undefined) preExpandedLocalNames.add(defName);
+    }
+
+    const result: QAst[] = [];
+    let currentCtx = ctx;
+
+    // Track all names injected by USE, keyed by name.
+    // Each entry is a list of {module, span} for each USE node that injected it.
+    const nameToInjections = new Map<
+      string,
+      {
+        moduleName: string;
+        span: { line: number; col: number; offset: number };
+      }[]
+    >();
+
+    for (const child of node.children) {
+      const { nodes: expanded, ctx: childCtx } = await expandNode(
+        child,
+        currentCtx,
+      );
+
+      // Detect injected definitions from USE output.
+      if (isUse(child)) {
+        const useModuleName =
+          (child.attrs.get("module") as string | undefined) ?? "?";
+        const useSpanRaw = child.meta.span;
+        const useSpan = {
+          line: useSpanRaw.start.line,
+          col: useSpanRaw.start.col,
+          offset: useSpanRaw.offsets.start,
+        };
+        for (const n of expanded) {
+          const defName = getDefinitionName(n);
+          if (defName !== undefined) {
+            const injections = nameToInjections.get(defName) ?? [];
+            injections.push({ moduleName: useModuleName, span: useSpan });
+            nameToInjections.set(defName, injections);
+          }
+        }
+      }
+
+      result.push(...expanded);
+      currentCtx = childCtx;
+    }
+
+    // Conflict detection: any name injected by more than one USE without local override.
+    // Use preExpandedLocalNames (from original source children) so that injected
+    // definitions don't incorrectly shadow the conflict check.
+    for (const [name, injections] of nameToInjections) {
+      if (injections.length > 1 && !preExpandedLocalNames.has(name)) {
+        // Report conflict at the second injection's span.
+        const secondInjection = injections[1]!;
+        throw {
+          message:
+            `conflicting injected definition \`${name}\` from multiple \`use\` expansions; ` +
+            `injected by ${injections.map((i) => `"${i.moduleName}"`).join(", ")} with no local override`,
+          span: {
+            line: secondInjection.span.line,
+            col: secondInjection.span.col,
+            offset: secondInjection.span.offset,
+          },
+        };
+      }
+    }
+
+    const newModule = Object.freeze({
+      ...node,
+      children: Object.freeze(result),
+    }) as QAst;
+    return { nodes: [newModule], ctx: currentCtx };
+  }
+
   // ── FILE: expand compile block child ─────────────────────────────────────
   if (node.kind === QAST_KIND.FILE) {
     const [cb] = node.children as readonly [QAst];
@@ -653,6 +743,22 @@ async function expandMacroChildren(
     currentCtx = childCtx;
   }
   return { nodes: Object.freeze(result), ctx: currentCtx };
+}
+
+/**
+ * Return the definition name of a node if it is a function, macro, or script.
+ * If the node is a GROUP (from quote evaluation), check its first child.
+ * Used by the MODULE handler to detect conflicting injected definitions.
+ */
+function getDefinitionName(n: QAst): string | undefined {
+  if (isFunction(n) || isMacro(n) || isScript(n)) {
+    return (n.attrs.get("name") as string | undefined) ?? undefined;
+  }
+  // GROUP nodes wrap the output of quote evaluation — unwrap to check the content.
+  if (n.kind === QAST_KIND.GROUP && n.children.length > 0) {
+    return getDefinitionName(n.children[0]!);
+  }
+  return undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
