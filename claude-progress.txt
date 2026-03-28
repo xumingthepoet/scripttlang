@@ -5621,3 +5621,23 @@ Verification:
 Next task: Task 159 (first remaining task in list)
 
 Completion status: 159/209 tasks passing
+
+Session 9 (continued 2): Complete Task 159 - persist attrs in module metadata via reflection API
+Date: 2026-03-29
+
+What I accomplished:
+- Added 8 tests for Task 159 verifying the full compile pipeline integration for module metadata:
+  * normalizedAst.__meta matches moduleMeta entry (consistency between AST and pipeline artifact)
+  * macro-generated persist attrs via __using__ appear in moduleMeta
+  * deeply nested modules (L1→L2→L3) each appear in moduleMeta with own attrs
+  * __using__ macro injects persist attrs into consumer module's moduleMeta
+  * deeply nested attrs (macro→quote→compile_block→attr) collected into moduleMeta
+  * file-level persist attr in FILE.__meta but NOT in moduleMeta (named modules only)
+  * attr values stored as raw source expressions in __meta (not evaluated at normalize time)
+  * same attr name in different modules — each has independent moduleMeta entry
+- Fixed lint errors: replaced uppercase Symbol with lowercase symbol in type casts
+- Verified: 1950 tests pass (up from 1942), build clean, lint clean, format clean
+
+Next task: Task 160 (first remaining task in list)
+
+Completion status: 160/209 tasks passing
