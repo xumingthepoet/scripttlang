@@ -5183,3 +5183,30 @@ Completion status: 134/208 tasks passing
 
 Verification:
 - npm run check: 1860 tests, 0 lint errors, 0 format errors
+
+Session: Task 134 — remove function-as-compile-block assumptions
+Date: 2026-03-28
+
+Task 134: Remove remaining function-as-compile-block assumptions from lowering,
+evaluator, types, and tests so function body is treated as one inline CodeChunk.
+
+Implementation:
+- Updated QFunction.children type from readonly QCompileBlock[] to readonly
+  QCode[] in qast/types.ts, matching goal.txt §8.3: "function body 必须直接
+  是一个 CodeChunk leaf"
+- Removed COMPILE_BLOCK unwrapping from makeCallableAwareHandlers in
+  eval/index.ts — this backward-compatibility hack was no longer needed since:
+  (a) validation enforces CODE-only children via FUNCTION_ITEMS
+  (b) getFunctionLikeCallable only returns FUNCTION/IMPORTED_FUNCTION entries
+      (never macros/scripts), so callableNode is always a function
+  (c) existing tests already use direct CODE children (no COMPILE_BLOCK wrapper)
+- Added test in validate/index.test.ts: rejects compile_block as direct child
+  of FUNCTION node — the canonical compile-block-shaped function semantics that
+  this task eliminates
+
+Tests: 1861 passing (up from 1860)
+Completion status: 135/208 tasks passing
+
+Verification:
+- npm run check: 1861 tests, 0 lint errors, 0 format errors
+- npm run build: clean
