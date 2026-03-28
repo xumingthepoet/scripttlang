@@ -5132,3 +5132,25 @@ Completion status: 132/203 tasks passing
 Verification:
 - npm run check: 1855 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 132 — no CHOICE/OPTION/OPTIONS sugar nodes survive into normalized AST
+Date: 2026-03-28
+
+Task 132: Lower choice expansion so no sugar nodes survive into normalized AST.
+
+Implementation:
+- The CHOICE/OPTION/OPTIONS sugar nodes are already fully eliminated by the expand
+  phase (expandAst replaces CHOICE with a GROUP of core nodes and discards children).
+  The normalize pass then operates on the already-clean expanded AST.
+- Added 4 new tests verifying no CHOICE/OPTION/OPTIONS nodes appear in normalizedAst:
+  - Only static options (3 options)
+  - Only dynamic options (1 options)
+  - Mixed static + dynamic (1 option + 1 options)
+  - Multiple choices in same script (2 choices)
+
+Tests: 1859 passing (up from 1855)
+Completion status: 133/203 tasks passing
+
+Verification:
+- npm run check: 1859 tests, 0 lint errors, 0 format errors
+- npm run build: clean
