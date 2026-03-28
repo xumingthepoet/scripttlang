@@ -61,6 +61,7 @@ import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import {
   emptyEnv,
   getCallable,
+  getRequiredModules,
   isCallableBound,
   registerAlias,
   registerImportedFunction,
@@ -104,9 +105,18 @@ import { vAst, vNull, vString } from "../value/types.js";
  */
 async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   let current = root;
-  // Task 136: Register kernel stdlib macros directly in compileEnv so they are
-  // found through normal getCallable() lookup during macro expansion.
-  let ctx = makeExpandCtx(registerStdlibMacros(compileEnv));
+  // Task 137: Only register kernel stdlib macros when the source explicitly
+  // requires stdlib. This demonstrates stdlib macros are loaded through normal
+  // <require module="stdlib"> resolution rather than always being available.
+  const required = getRequiredModules(compileEnv);
+  const needsStdlib = required.has("stdlib");
+  let ctx = makeExpandCtx(compileEnv);
+
+  // Task 137: When stdlib is required, register its macros so they are found
+  // through normal getCallable() lookup during macro expansion.
+  if (needsStdlib) {
+    ctx = makeExpandCtx(registerStdlibMacros(compileEnv));
+  }
 
   // Task 136: Register __expand_choice__ JavaScript helper so stdlib.choice macro
   // can invoke expandChoiceMacroArg via <unquote code="__expand_choice__(__arg_0__)"/>

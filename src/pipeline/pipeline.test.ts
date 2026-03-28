@@ -6057,7 +6057,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   }
 
   it("choice with two static options expands to autosave, prompt, input, and two if nodes", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Choose:">
         <option text="Go left"><goto script="@M.left"/></option>
         <option text="Go right"><goto script="@M.right"/></option>
@@ -6099,7 +6099,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("option with goto attribute expands to goto node in if branch", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Where?">
         <option text="Tavern" goto="@M.tavern"/>
         <option text="Shop" goto="@M.shop"/>
@@ -6136,7 +6136,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with one option expands to one if node", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Ok?">
         <option text="Continue"><goto script="@M.next"/></option>
       </choice>
@@ -6153,7 +6153,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with zero options expands to autosave, prompt, and input (no if nodes)", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="No options here"/>
     </script></module>`;
     const result = await compileSource(src);
@@ -6172,7 +6172,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with dynamic options expands to for_each node", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Select item:">
         <options from="items" as="item" text="item.name">
           <code vars="selected_item,item">selected_item = item;</code>
@@ -6211,7 +6211,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with mixed static and dynamic options: correct if and for_each counts", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="What?">
         <option text="Leave"><goto script="@M.leave"/></option>
         <option text="Stay"><goto script="@M.stay"/></option>
@@ -6259,7 +6259,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("normalized AST has no choice/option/options nodes after expansion", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
         <option text="B"><goto script="@M.b"/></option>
@@ -6283,7 +6283,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice inside module body (compile block) also expands correctly", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Pick one:">
         <option text="Yes"><goto script="@M.yes"/></option>
         <option text="No"><goto script="@M.no"/></option>
@@ -6300,7 +6300,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with prompt attribute is preserved in menu text", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Your choice:">
         <option text="A"><goto script="@M.a"/></option>
       </choice>
@@ -6325,7 +6325,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice prompt defaults to '> ' when not specified", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice>
         <option text="A"><goto script="@M.a"/></option>
       </choice>
@@ -6347,7 +6347,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with code body in option — code nodes pass through if branch", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="Set flag">
           <code vars="flag">flag = true;</code>
@@ -6379,7 +6379,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("choice with multiple dynamic options — each gets its own for_each node", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="Leave"><goto script="@M.leave"/></option>
         <options from="a" as="x" text="x.n"><goto script="@M.a"/></options>
@@ -6405,7 +6405,7 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
   });
 
   it("expanded choice nodes carry macro origin metadata", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
       </choice>
@@ -6456,7 +6456,7 @@ describe("Task 132: no CHOICE/OPTION/OPTIONS sugar nodes in normalized AST", () 
   }
 
   it("only static options: CHOICE/OPTION not in normalized AST", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
         <option text="B"><goto script="@M.b"/></option>
@@ -6479,7 +6479,7 @@ describe("Task 132: no CHOICE/OPTION/OPTIONS sugar nodes in normalized AST", () 
   });
 
   it("only dynamic options: CHOICE/OPTIONS not in normalized AST", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="i" text="i"><goto script="@M.i"/></options>
       </choice>
@@ -6500,7 +6500,7 @@ describe("Task 132: no CHOICE/OPTION/OPTIONS sugar nodes in normalized AST", () 
   });
 
   it("mixed static and dynamic: no CHOICE/OPTION/OPTIONS in normalized AST", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="S1"><goto script="@M.s1"/></option>
         <options from="d" as="x" text="x"><goto script="@M.d"/></options>
@@ -6524,7 +6524,7 @@ describe("Task 132: no CHOICE/OPTION/OPTIONS sugar nodes in normalized AST", () 
   });
 
   it("multiple choices: none survive into normalized AST", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="First">
         <option text="A"><goto script="@M.a"/></option>
       </choice>
@@ -6572,7 +6572,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   }
 
   it("static option text appears as numbered TEXT nodes in expanded output", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Pick:">
         <option text="Go left" goto="@M.left"/>
         <option text="Go right" goto="@M.right"/>
@@ -6597,7 +6597,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   });
 
   it("option text preserves source order — first option appears before second", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="Alpha" goto="@M.alpha"/>
         <option text="Beta" goto="@M.beta"/>
@@ -6621,7 +6621,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   });
 
   it("option without text attr gets default numbered text", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option goto="@M.one"/>
         <option text="Two" goto="@M.two"/>
@@ -6643,7 +6643,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   it("dynamic options do not emit text lines (cannot evaluate text expr at compile time)", async () => {
     // Dynamic options have a code expression for text, not a literal string.
     // These cannot be rendered at compile time, so no text nodes are emitted.
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="Select:">
         <options from="items" as="item" text="item.name"><goto script="@M.item"/></options>
       </choice>
@@ -6663,7 +6663,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   });
 
   it("mixed static + dynamic: static option texts appear, dynamic do not", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="What?">
         <option text="Leave" goto="@M.leave"/>
         <options from="items" as="item" text="item.name"><goto script="@M.item"/></options>
@@ -6687,7 +6687,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   });
 
   it("choice with no options: only autosave and prompt appear (no option texts)", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="No options here"/>
     </script></module>`;
     const result = await compileSource(src);
@@ -6707,7 +6707,7 @@ describe("Task 128: expand static option branches with visible option text", () 
   it("option text appears before the input node in the expanded output", async () => {
     // The menu text (with option numbers) should come before <input> so
     // the player sees the options before being prompted for input.
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A" goto="@M.a"/>
         <option text="B" goto="@M.b"/>
@@ -6768,7 +6768,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   }
 
   it("dynamic option with as='item' expands to for_each with as=item", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="item" text="item.name">
           <goto script="@M.handle"/>
@@ -6790,7 +6790,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("multiple dynamic options each get their own for_each with the correct as and from", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="list_a" as="a" text="a.name"><goto script="@M.a"/></options>
         <options from="list_b" as="b" text="b.name"><goto script="@M.b"/></options>
@@ -6818,7 +6818,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   it("dynamic options after static options get correct IF condition numbers", async () => {
     // Static options: choices 1..N
     // Dynamic options: choices N+1, N+2, ...
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="Leave"><goto script="@M.leave"/></option>
         <options from="dyn" as="d" text="d"><goto script="@M.dyn"/></options>
@@ -6844,7 +6844,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("two dynamic options after two static options get choices 3 and 4", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
         <option text="B"><goto script="@M.b"/></option>
@@ -6870,7 +6870,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("dynamic options body children appear inside the for_each IF branch", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="it" text="it.name">
           <code>log(it);</code>
@@ -6909,7 +6909,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("dynamic option as='_': for_each uses underscore variable name", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="_" text="_">
           <goto script="@M.item"/>
@@ -6929,7 +6929,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("dynamic option without as attr defaults to 'item'", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items">
           <goto script="@M.item"/>
@@ -6949,7 +6949,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("dynamic option without from attr uses empty list (from='[]')", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options as="x">
           <goto script="@M.x"/>
@@ -6969,7 +6969,7 @@ describe("Task 129: expand dynamic options branches with hygienic as-bindings", 
   });
 
   it("expanded dynamic option nodes carry macro origin metadata", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="i" text="i"><goto script="@M.i"/></options>
       </choice>
@@ -7012,7 +7012,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
 
   it("only dynamic options: choices start at 1 (no static offset)", async () => {
     // When there are no static options, dynamic option 1 should be __choice__ == 1.
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="items" as="i" text="i"><goto script="@M.i"/></options>
       </choice>
@@ -7030,7 +7030,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   });
 
   it("only static options: choices are 1..N (baseline)", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
         <option text="B"><goto script="@M.b"/></option>
@@ -7051,7 +7051,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   });
 
   it("mixed: static then dynamic — dynamic choices continue after last static", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="Static 1"><goto script="@M.s1"/></option>
         <option text="Static 2"><goto script="@M.s2"/></option>
@@ -7075,7 +7075,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   it("mixed: dynamic then static — numbering follows source order", async () => {
     // Source order: <options from="a">, <option>, <options from="b">
     // → choice 1 (first dynamic), choice 2 (static), choice 3 (second dynamic)
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="a" as="x" text="x"><goto script="@M.x"/></options>
         <option text="Static"><goto script="@M.s"/></option>
@@ -7096,7 +7096,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   });
 
   it("two dynamic options with no static: choices are 1 and 2", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <options from="first_dyn" as="f" text="f"><goto script="@M.f"/></options>
         <options from="second_dyn" as="s" text="s"><goto script="@M.s"/></options>
@@ -7115,7 +7115,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   });
 
   it("total choice count = static count + dynamic count", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="S1"><goto script="@M.s1"/></option>
         <option text="S2"><goto script="@M.s2"/></option>
@@ -7142,7 +7142,7 @@ describe("Task 130: unified choice numbering across static and dynamic options",
   });
 
   it("input bind __choice__ is consistent across all branches", async () => {
-    const src = `<module name="M"><script name="main">
+    const src = `<module name="M"><require module="stdlib"/><script name="main">
       <choice prompt="?">
         <option text="A"><goto script="@M.a"/></option>
         <options from="items" as="i" text="i"><goto script="@M.i"/></options>
@@ -7223,10 +7223,10 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     `;
 
     const surfaceResult = await compileSource(
-      `<module name="M"><script name="main">${choiceMarkup}</script></module>`,
+      `<module name="M"><require module="stdlib"/><script name="main">${choiceMarkup}</script></module>`,
     );
     const directResult = await compileSource(
-      `<module name="M"><script name="main"><call script="stdlib.choice">${choiceMarkup}</call></script></module>`,
+      `<module name="M"><require module="stdlib"/><script name="main"><call script="stdlib.choice">${choiceMarkup}</call></script></module>`,
     );
 
     expect(
@@ -7247,5 +7247,116 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     expect(surfaceGroup).toBeDefined();
     expect(directGroup).toBeDefined();
     expect(summarizeNode(surfaceGroup!)).toEqual(summarizeNode(directGroup!));
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Task 137: demonstrate stdlib macro module loaded through normal require/use
+  // resolution and consumed by a high-level surface form.
+  //
+  // Per goal.txt §17.4 and Task 137: the stdlib.choice macro must be loaded
+  // through normal macro resolution (via <require module="stdlib">) and consumed
+  // by the <choice> surface form through ordinary macro expansion — not through
+  // an implementation-only builtin path.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  // Helper: count CHOICE/OPTION/OPTIONS nodes in a QAST tree.
+  function countHighLevel(node: QAst): number {
+    let n = 0;
+    if (
+      node.kind === "choice" ||
+      node.kind === "option" ||
+      node.kind === "options"
+    )
+      n++;
+    for (const c of node.children as QAst[]) n += countHighLevel(c);
+    return n;
+  }
+
+  function findAll(node: QAst, kind: string): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === kind) out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findAll(c, kind));
+    return out;
+  }
+
+  function findFirst(node: QAst, kind: string): QAst | undefined {
+    if (node.kind === kind) return node;
+    for (const c of node.children as QAst[]) {
+      const r = findFirst(c, kind);
+      if (r) return r;
+    }
+    return undefined;
+  }
+
+  it("Task 137: stdlib loaded via require enables choice surface form expansion", async () => {
+    // Step 1 of Task 137: a focused fixture that exercises stdlib macro module
+    // loaded through <require module="stdlib">" with a <choice> surface form.
+    const src = `<module name="M">
+      <require module="stdlib"/>
+      <script name="main">
+        <choice prompt="Choose:">
+          <option text="Stay"><goto script="@M.stay"/></option>
+          <option text="Leave"><goto script="@M.leave"/></option>
+        </choice>
+      </script>
+    </module>`;
+
+    const result = await compileSource(src);
+    // Step 3 of Task 137: assert no compile errors.
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // Step 2 of Task 137: inspect the expanded AST.
+    const expanded = result.expandedAst as QAst;
+
+    // CHOICE surface form must be absent from expanded AST (replaced by macro output).
+    expect(countHighLevel(expanded)).toBe(0);
+
+    // expanded AST must contain core nodes from stdlib.choice macro expansion:
+    // - autosave TEXT node (tag="autosave")
+    // - prompt TEXT node
+    // - INPUT node (bind="__choice__")
+    // - Two IF nodes (one per static option)
+    const autosave = findFirst(expanded, "text");
+    expect(autosave).not.toBeNull();
+    expect(autosave!.attrs.get("tag" as const)).toBe("autosave");
+
+    const inputs = findAll(expanded, "input");
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.attrs.get("bind" as const)).toBe("__choice__");
+
+    const ifs = findAll(expanded, "if");
+    expect(ifs).toHaveLength(2);
+    expect(ifs[0]!.attrs.get("when" as const)).toBe("__choice__ == 1");
+    expect(ifs[1]!.attrs.get("when" as const)).toBe("__choice__ == 2");
+
+    // normalized AST must also be clean (no CHOICE/OPTION/OPTIONS).
+    const normalized = result.normalizedAst as QAst;
+    expect(countHighLevel(normalized)).toBe(0);
+  });
+
+  it("Task 137: without require, choice surface form does NOT expand (macros unavailable)", async () => {
+    // Negative test: without <require module="stdlib">, the <choice> surface
+    // form produces a CALL node to stdlib.choice that cannot resolve (since
+    // stdlib macros are not registered). This demonstrates that stdlib macros
+    // ARE loaded through normal require resolution — not always available.
+    const src = `<module name="M">
+      <script name="main">
+        <choice prompt="Choose:">
+          <option text="Stay"><goto script="@M.stay"/></option>
+        </choice>
+      </script>
+    </module>`;
+
+    const result = await compileSource(src);
+
+    const expanded = result.expandedAst as QAst;
+    // Without stdlib registration, CHOICE → stdlib.choice CALL cannot expand.
+    // The CALL node to stdlib.choice remains in the expanded AST.
+    const callsToStdlib = findAll(expanded, "call").filter(
+      (n) => n.attrs.get("script") === "stdlib.choice",
+    );
+    expect(callsToStdlib).toHaveLength(1);
   });
 });

@@ -1606,7 +1606,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST, injected nodes, or compile-time effects.",
       "Step 3: Assert that at least one high-level surface form is now provided through ordinary macro resolution instead of an implementation-only builtin path."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",
