@@ -5043,3 +5043,35 @@ Completion status: 129/203 tasks passing
 Verification:
 - npm run check: 1828 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 129 — expand dynamic options branches with hygienic as-bindings
+Date: 2026-03-28
+
+Task 129: Expand dynamic options branches from runtime list expressions with hygienic as-bindings.
+
+Implementation:
+- The dynamic options expansion from Task 127 already correctly produces for_each
+  nodes with proper as= and from= attributes, and hygienic scoping (the for_each
+  evaluator creates a fresh loop frame for each iteration).
+- Added 9 tests verifying:
+  - for_each attrs: as and from are correct
+  - Multiple dynamic options each get own for_each
+  - Correct IF condition numbers after static options
+  - Mixed static+dynamic: all choices numbered correctly
+  - Option body children inside for_each IF branch
+  - Underscore as='_' works
+  - Default as='item' when missing
+  - Default from='[]' when missing  
+  - Origin metadata on for_each nodes
+
+Key insight: Task 129 was largely already implemented in Task 127's for_each
+expansion. The tests verify the hygienic behavior: each for_each creates a
+fresh loop frame, and the as binding is properly scoped within the loop body.
+
+9 new tests added.
+Tests: 1837 passing (up from 1828)
+Completion status: 130/203 tasks passing
+
+Verification:
+- npm run check: 1837 tests, 0 lint errors, 0 format errors
+- npm run build: clean
