@@ -4660,3 +4660,35 @@ Completion status: 114/203 tasks passing
 Verification:
 - npm run check: 1758 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 113 (quote) — quote gives macros/helpers first-class Ast values
+Date: 2026-03-28
+
+Task 113: Implement quote so macros and helpers can obtain first-class Ast
+values from XML subtrees.
+
+Implementation note:
+- The <quote> node was already fully implemented (evalQuote + lowerQuote in
+  src/eval/index.ts). 29 eval-level tests + 8 pipeline tests cover it.
+- Added 4 pipeline-level tests explicitly naming Task 113 behavior:
+  1. Quote captures XML subtree as first-class Ast (macro receives/returns it)
+  2. Quote captures complex nested XML subtree as first-class Ast
+  3. Quote can capture multiple XML subtrees as separate macro arguments
+  4. Quote with no children produces an empty Ast (valid QAST)
+
+IMPORTANT NOTE about task numbering confusion:
+- The feature_list.json has been reformatted so task numbers no longer match
+  indices. Original high-numbered tasks (112+) were moved to indices 112+.
+- Old Task 113 ("Reject macro results...") is now at index 112 (marked TRUE
+  by previous session).
+- New Task 113 ("Implement quote...") is at index 113 (marked TRUE this session).
+- Task 115 ("Reject unquote outside quote...") is at index 115 (marked TRUE this session).
+- This session correctly identifies first false at index 113 = "Implement quote...".
+
+Tests: 1762 passing (up from 1758)
+Completion status: 115/203 tasks passing
+
+Verification:
+- npm run check: 1762 tests, 0 lint errors, 0 format errors
+- npm run build: clean
