@@ -4820,3 +4820,27 @@ Completion status: 120/203 tasks passing
 Verification:
 - npm run check: 1778 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 120 — expand use M, opts as require M plus M.__using__(opts)
+Date: 2026-03-28
+
+Task 120: Expand use M, opts as require M plus M.__using__(opts) in the compile VM.
+
+Implementation:
+- use M, opts now expands in the expand phase to: (1) require M (registers module),
+  (2) M.__using__(opts) macro invocation. The __using__ output AST is injected at the
+  use site. opts is passed as vString bound to __arg_0__ for __using__ to read via
+  <unquote code="__arg_0__"/>.
+- propagateOuterArgs now writes outer bindings to compileTempsStack (not compileTemps),
+  so local macro bindings correctly shadow outer __arg_N__ / __CALL_*__ bindings.
+- isText branch in expandNode expands children (QUOTE/UNQUOTE from macro output) so
+  <text><unquote code="__arg_0__"/></text> in __using__ produces correct output.
+- Fix lower.ts regression: only preserve TEXT children when insideQuote=true, fixing
+  6 normalize tests that expected textNode.children.length == 0.
+
+Tests: 1782 passing (up from 1778)
+Completion status: 121/203 tasks passing
+
+Verification:
+- npm run check: 1782 tests, 0 lint errors, 0 format errors
+- npm run build: clean
