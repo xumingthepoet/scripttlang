@@ -4844,3 +4844,24 @@ Completion status: 121/203 tasks passing
 Verification:
 - npm run check: 1782 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 121 — require __using__ to exist and be a macro before use expands
+Date: 2026-03-28
+
+Task 121: Require __using__ to exist and be a macro before a use form can expand successfully.
+
+Implementation:
+- use M, opts now throws a compile error when M.__using__ is absent or not a macro.
+  Error thrown with USE node span for accurate diagnostics.
+- 3 new tests: missing __using__, function instead of macro, positive case.
+- 3 existing tests updated to include __using__ in their module fixtures so they
+  still test directive-node removal without triggering the new __using__ requirement.
+- Test fixes required correcting function body syntax: <function name="x">42</function> is
+  invalid (plain text inside function); use <function name="x"><code>42</code></function>.
+
+Tests: 1784 passing (up from 1782)
+Completion status: 122/203 tasks passing
+
+Verification:
+- npm run check: 1784 tests, 0 lint errors, 0 format errors
+- npm run build: clean
