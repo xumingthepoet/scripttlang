@@ -29,6 +29,8 @@
  *     The `text` attr on the parent QText is cleared (set to "").
  */
 
+import type { Env } from "../env/index.js";
+import { resolveModule, getCallableInModule } from "../env/index.js";
 import type { SourceSpan } from "../utils/span.js";
 import {
   QAST_KIND,
@@ -40,6 +42,12 @@ import {
   type QMeta,
   makeQMeta,
 } from "../qast/types.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Compile-env for FREF/SCRIPT_REF validation (threaded via module-level state)
+// ─────────────────────────────────────────────────────────────────────────────
+
+let _normalizeEnv: Env | undefined = undefined;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Code-surface normalization
@@ -258,7 +266,8 @@ export function normalizeCodeSurface(code: string): string {
  * @param root  The QAST to normalize (parsed or expanded).
  * @returns A new normalized QAST tree (never mutates the input).
  */
-export function normalizeQast(root: QAst): QAst {
+export function normalizeQast(root: QAst, compileEnv?: Env): QAst {
+  _normalizeEnv = compileEnv;
   resetNormIds();
   return normalizeNode(root);
 }
@@ -567,7 +576,31 @@ function normalizeNode(node: QAst): QAst {
     // They do not survive into the IR; the code that uses them is responsible
     // for placing the reference in the appropriate attribute (e.g. call/@script)
     // before the normalize pass runs.  The normalize pass strips any that remain.
-    case QAST_KIND.FREF:
+    //
+    // Task 154: validate that the referenced function exists in the target module.
+    case QAST_KIND.FREF: {
+      if (_normalizeEnv !== undefined) {
+        const name = (node.attrs.get("name") as string | undefined) ?? "";
+        const dot = name.indexOf(".");
+        const rawModule = dot >= 0 ? name.slice(0, dot) : "";
+        const funcName = dot >= 0 ? name.slice(dot + 1) : name;
+        if (rawModule && funcName) {
+          const resolvedModule =
+            resolveModule(_normalizeEnv, rawModule) ?? rawModule;
+          const callable = getCallableInModule(
+            _normalizeEnv,
+            resolvedModule,
+            funcName,
+          );
+          if (callable === undefined) {
+            throw new Error(
+              `[normalize] undefined function "#${rawModule}.${funcName}"`,
+            );
+          }
+        }
+      }
+      return SKIP;
+    }
     case QAST_KIND.SCRIPT_REF: {
       return SKIP;
     }

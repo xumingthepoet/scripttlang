@@ -1569,7 +1569,7 @@ export async function compileSource(
   // ── Stage 6: Normalize AST ──────────────────────────────────────────────
   let normalizedAst: QAst;
   try {
-    normalizedAst = normalizeQast(expandedAst);
+    normalizedAst = normalizeQast(expandedAst, compileEnv);
   } catch (err) {
     diagnostics.push(diagFromError(err, "error"));
     return {

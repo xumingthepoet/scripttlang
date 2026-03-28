@@ -8349,3 +8349,168 @@ describe("Task 153: support require directives that enable macro resolution with
     expect(required?.size ?? 0).toBe(1);
   });
 });
+
+describe("Task 154: resolve remote function refs like #m.f and validate their existence", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §11.6 and Task 154: QFRef nodes (produced by __ast_op__("escape")
+  // on vFunctionRef) represent remote function references. They are validated
+  // during the normalize pass: the referenced function must exist in the target
+  // module (resolved through alias chain), or a compile error is produced.
+  // Valid QFRef nodes are stripped by normalize (not runtime nodes).
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  it("valid #Module.function reference compiles without errors", async () => {
+    // The function Game.hello exists; #Game.hello should resolve cleanly.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("#undefined.function produces a compile error naming the unresolved target", async () => {
+    // Game.fn does not exist; #Game.fn should produce an error.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.fn" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("undefined function");
+    expect(errors[0]!.message).toContain("Game.fn");
+  });
+
+  it("#alias.function resolves through the alias chain before validation", async () => {
+    // G is an alias for Game; #G.hello should resolve to Game.hello and pass.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <alias as="G" from="Game"/>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "G.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("#alias.missing_function through alias chain produces error with alias name", async () => {
+    // G is an alias for Game; #G.missing should produce an error mentioning the alias.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <alias as="G" from="Game"/>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "G.missing" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("G.missing");
+  });
+
+  it("QFRef is stripped from the normalized AST (not a runtime node)", async () => {
+    // After normalize, no fref nodes should remain.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    function findAll(node, kind) {
+      const out = [];
+      const walk = (n) => {
+        if (n.kind === kind) out.push(n);
+        for (const c of n.children || []) walk(c);
+      };
+      walk(node);
+      return out;
+    }
+    expect(
+      findAll(
+        result.normalizedAst as object as import("../qast/types.js").QAst,
+        "fref",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("#m.f for an undefined module produces an error", async () => {
+    // NonExistent.Fn does not exist; the module itself is not registered.
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "NonExistent.Fn" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("undefined function");
+    expect(errors[0]!.message).toContain("NonExistent.Fn");
+  });
+});

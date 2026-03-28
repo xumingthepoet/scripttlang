@@ -78,6 +78,11 @@ const SCRIPT_ITEMS = new Set<string>([
   QAST_KIND.CHOICE,
   QAST_KIND.OPTION,
   QAST_KIND.OPTIONS,
+  // Task 154: FREF and SCRIPT_REF may appear in script bodies after macro
+  // expansion (produced by __ast_op__("escape", vFunctionRef/vScriptRef)).
+  // The normalize pass strips them and promotes their targets to call/goto attrs.
+  QAST_KIND.FREF,
+  QAST_KIND.SCRIPT_REF,
 ]);
 
 /** Node kinds allowed as direct children of a module (goal.txt §9.2).

@@ -1963,7 +1963,7 @@
     ],
     "implementation_approach": "Carry #m.f as an explicit remote function reference through parse/expand and validate it against the module graph after alias resolution and module registration are complete.",
     "cautions": "Do not eagerly execute or import the target during parsing, and do not resolve explicit remote refs against nearby bare lexical names.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 155,
