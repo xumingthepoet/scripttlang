@@ -5641,3 +5641,26 @@ What I accomplished:
 Next task: Task 160 (first remaining task in list)
 
 Completion status: 160/209 tasks passing
+
+Session 9 (continued 3): Complete Task 160 - inline inline attrs into later compile or runtime expressions
+Date: 2026-03-29
+
+What I accomplished:
+- Added inline attr substitution to src/normalize/index.ts:
+  * valueToPlain(v): converts Value to JSON-compatible plain object
+  * valueToCodeString(v): converts Value to JS code string for substitution
+  * substituteIdentifiers(code, subs): whole-identifier substitution in code strings
+  * collectInlineAttrsFromFrame(frame): collects inline attrs from a specific env frame
+  * collectFileLevelInlineAttrs(env): collects inline attrs from FILE frame (always visible)
+  * collectModuleLevelInlineAttrs(env): collects inline attrs from current MODULE frame
+  * pushModuleScope/popModuleScope: track module context for correct scoping
+  * Module case in normalizeNode now pushes/pops module scope
+  * Code expressions (text, when, from, code, transform attrs) now apply substitution
+- Module scoping: file-level inline attrs visible everywhere; module-level attrs shadow
+  file-level with same name; sibling modules are isolated
+- Added 13 tests in src/pipeline/pipeline.test.ts covering all substitution scenarios
+- Verified: 1963 tests pass (up from 1950), build clean, lint clean, format clean
+
+Next task: Task 161 (first remaining task in list)
+
+Completion status: 161/209 tasks passing
