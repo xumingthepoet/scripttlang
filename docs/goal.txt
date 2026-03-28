@@ -150,6 +150,8 @@ Lisp 式源码天然 homoiconic 路线
 • compile-time 属性系统
 • 宏展开
 
+高层语法的实现载体应是 kernel / 标准库宏模块，不是编译器保留 builtin。
+
 5.3 运行时继续变薄
 
 runtime 只负责：
@@ -167,6 +169,7 @@ runtime 只负责：
 • narrative DSL
 
 都应放在宏层。
+不得在 evaluator / pipeline / validator 中为这类高层语法新增专用 builtin 展开分支。
 
 5.4 compile/runtime 共用同一个语义内核
 
@@ -346,6 +349,7 @@ function 是普通函数。
 边界：
 • function/code 世界只做值计算，不直接调用 script
 • script 只能通过 call / goto 进入，@m.s 不是普通函数调用目标
+• code/function 中的可调用解析只面向 function、imported function、#m.f
 
 8.4 macro
 
@@ -906,6 +910,7 @@ use 是 compile-time expand 机制。
 21.1 choice 不是核心节点
 
 choice 由标准库宏实现。
+不得通过 compiler-reserved expand 分支直接把 choice / option / options 展开成核心节点。
 
 21.2 主写法：分支块式
 

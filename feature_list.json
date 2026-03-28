@@ -905,6 +905,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "route_note": "Accepted before function semantics were tightened; later route-correction tasks align function with a single inline CodeChunk body rather than compile-block semantics.",
     "passes": true
   },
   {
@@ -1029,6 +1030,7 @@
       "Step 2: Execute the relevant shared evaluator and callable-aware execution pipeline and inspect the resulting value or signal-handling result.",
       "Step 3: Assert that the observed result verifies callable-aware evaluation returns the callable body result through one shared execution path across the supported code-entry contexts."
     ],
+    "route_note": "Accepted before callable routing was tightened; later route-correction tasks split code/function value calls from script control-flow execution.",
     "passes": true
   },
   {
@@ -1508,6 +1510,7 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks require choice sugar to move from builtin expansion onto the ordinary standard-library macro path.",
     "passes": true
   },
   {
@@ -1518,6 +1521,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies expand static option branches while preserving source order and visible option text."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks require option sugar to move from builtin expansion onto the ordinary standard-library macro path.",
     "passes": true
   },
   {
@@ -1528,6 +1532,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies expand dynamic options branches from runtime list expressions with hygienic as-bindings."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks require dynamic options sugar to move from builtin expansion onto the ordinary standard-library macro path.",
     "passes": true
   },
   {
@@ -1538,6 +1543,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies assign unified choice numbering across static option and dynamic options branches in source order."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks preserve this behavior while moving choice expansion onto the ordinary standard-library macro path.",
     "passes": true
   },
   {
@@ -1548,6 +1554,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies reject options from expressions that do not produce lists where the choice expansion logic expects them."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks must keep this validation while moving choice expansion onto the ordinary standard-library macro path.",
     "passes": true
   },
   {
@@ -1558,7 +1565,58 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies lower choice expansion so no sugar nodes survive into normalized AST."
     ],
+    "route_note": "Accepted before the macro route was tightened; later route-correction tasks require the same normalized result to be reached through ordinary standard-library macro expansion, not builtin branches.",
     "passes": true
+  },
+  {
+    "category": "evaluator",
+    "description": "Separate value-level callable execution in code and function contexts from script control-flow execution so scripts are entered only by <call> or <goto>.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or code snippet that exercises ordinary function calls from code together with script entry through <call> and <goto>.",
+      "Step 2: Execute the relevant evaluator, runtime, and code-evaluation paths and inspect the resulting values, signals, and diagnostics.",
+      "Step 3: Assert that code and function contexts resolve only function-style callables while script entry remains exclusive to <call> and <goto>."
+    ],
+    "passes": false
+  },
+  {
+    "category": "evaluator",
+    "description": "Remove remaining function-as-compile-block assumptions from lowering, evaluator, types, and tests so function body is treated as one inline CodeChunk.",
+    "steps": [
+      "Step 1: Add or update focused fixtures and tests that exercise inline function bodies and reject compile-block-shaped function semantics.",
+      "Step 2: Execute the relevant lowering, validation, evaluator, and type-adjacent test paths and inspect the resulting structure, values, and diagnostics.",
+      "Step 3: Assert that function handling consistently treats the body as a single inline CodeChunk across implementation, tests, and documentation-facing types."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Replace builtin choice expansion with ordinary macro or standard-library-driven expansion while preserving the existing expanded core-node behavior.",
+    "steps": [
+      "Step 1: Add or update focused fixtures and tests that exercise choice, option, and options through the ordinary macro or standard-library expansion route.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST and normalized output.",
+      "Step 3: Assert that choice sugar reaches the same core nodes without relying on compiler-reserved expansion branches."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Introduce a minimal kernel or standard-library macro module that is required or used through normal macro resolution and consumed by at least one high-level surface form.",
+    "steps": [
+      "Step 1: Add or update a focused fixture or program that exercises a real standard-library or kernel macro module loaded through require or use.",
+      "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST, injected nodes, or compile-time effects.",
+      "Step 3: Assert that at least one high-level surface form is now provided through ordinary macro resolution instead of an implementation-only builtin path."
+    ],
+    "passes": false
+  },
+  {
+    "category": "macro",
+    "description": "Add regression checks that prevent new high-level narrative sugar from being implemented as compiler-reserved pipeline or evaluator builtins instead of ordinary macro or standard-library expansion.",
+    "steps": [
+      "Step 1: Add or update focused regression tests or diagnostics checks that exercise the intended ordinary macro or standard-library route for high-level sugar.",
+      "Step 2: Execute the relevant macro expansion, validation, and targeted test pipeline and inspect the resulting expanded AST or failure diagnostics.",
+      "Step 3: Assert that new high-level sugar must go through the ordinary macro or standard-library path rather than compiler-reserved special cases."
+    ],
+    "passes": false
   },
   {
     "category": "macro",
