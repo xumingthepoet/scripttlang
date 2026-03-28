@@ -4967,3 +4967,24 @@ Completion status: 126/203 tasks passing
 Verification:
 - npm run check: 1803 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 126 — apply alias, import, require effects from macro expansion to later items
+Date: 2026-03-28
+
+Task 126: Apply alias, import, and require effects created during macro expansion to later items in lexical order.
+
+The implementation was already correct. The MODULE expand handler threads context forward via currentCtx,
+so effects from expanded USE nodes (producing alias/import/require nodes from __using__) are applied
+to later siblings in lexical order. Added 5 tests to verify this behavior explicitly.
+
+Key insight: effects from __using__ are processed by the expandNode handlers (alias/import/require),
+each of which returns updated context. This updated context (currentCtx) is used for the next sibling,
+so later items see the effects.
+
+5 new tests added.
+Tests: 1808 passing (up from 1803)
+Completion status: 127/203 tasks passing
+
+Verification:
+- npm run check: 1808 tests, 0 lint errors, 0 format errors
+- npm run build: clean
