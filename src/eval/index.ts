@@ -60,6 +60,7 @@ import {
   setAttr,
   setVar,
   registerFunction,
+  registerScript,
   registerMacro,
   registerModule,
   registerAlias,
@@ -67,6 +68,7 @@ import {
   requireModule,
   recordUse,
   enterModule,
+  enterFunction,
   enterScript,
   enterLoop,
   isInsideLoop,
@@ -75,7 +77,8 @@ import {
   isValueBound,
   isModuleBound,
   isCallableBound,
-  getCallable,
+  getFunctionLikeCallable,
+  getScript,
   getValue,
   getCallerContext,
   callerRefName,
@@ -723,7 +726,7 @@ export async function evaluate(
       );
     }
 
-    const callableEnv = registerFunction(ctx.env, name, node);
+    const callableEnv = registerScript(ctx.env, name, node);
     const bodyEnv = enterScript(callableEnv, name);
     const scriptCtx = { ...ctx, env: bodyEnv };
 
@@ -1143,7 +1146,7 @@ export async function evaluate(
     if (!script) return { value: vNull(), ctx };
     // Task 71: report undefined script lookups at the call node's source span.
     // Task 104: include script id and call stack for full runtime context.
-    if (!isCallableBound(ctx.env, script)) {
+    if (!getScript(ctx.env, script)) {
       const line = node.meta.span.start.line;
       const col = node.meta.span.start.col;
       const offset =
@@ -1158,13 +1161,11 @@ export async function evaluate(
     }
 
     // Look up the callable entry to retrieve the script's QAST node.
-    const entry = getCallable(ctx.env, script);
-    if (!entry) return { value: vNull(), ctx };
-    const scriptNode = entry.node;
+    const scriptNode = getScript(ctx.env, script);
+    if (!scriptNode) return { value: vNull(), ctx };
 
-    // Determine the body to evaluate:
-    //   - SCRIPT node: children are the body directly
-    //   - FUNCTION/MACRO node: first child is a COMPILE_BLOCK; use its children
+    // Script nodes normally store their body directly as children. Keep the
+    // compile_block unwrap for compatibility with older hand-crafted tests.
     const bodyChildren =
       scriptNode.children.length > 0 &&
       scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
@@ -1190,7 +1191,7 @@ export async function evaluate(
     if (!script) return { value: vNull(), ctx };
     // Task 71: report undefined script lookups at the goto node's source span.
     // Task 104: include script id and call stack for full runtime context.
-    if (!isCallableBound(ctx.env, script)) {
+    if (!getScript(ctx.env, script)) {
       const line = node.meta.span.start.line;
       const col = node.meta.span.start.col;
       const offset =
@@ -1922,15 +1923,14 @@ export function extractFirstCallableName(code: string): string | undefined {
 /**
  * Create an EvalHandlers where evalCode can invoke registered callables.
  *
- * Per Task 84: this establishes one callable path for the narrative language.
- * Whether a callable is invoked via `<call script="...">` or via a function call
- * in a code string (`<code text="helper()"/>`), both routes execute the
- * callable's body through the same `evalSeq` mechanism.
+ * Per Task 84 + Task 133: code/function contexts may invoke only value-level
+ * callables. Scripts stay on the control-flow path and are entered through
+ * `<call>` / `<goto>`, not through bare `name()` expressions inside code.
  *
  * The handler:
  *   1. Extracts the first function call from the code string
- *   2. Looks up the callable in the Env
- *   3. Executes the callable body via evalSeq (the shared callable path)
+ *   2. Looks up a function-like callable in the Env
+ *   3. Executes that callable body via evalSeq in a FUNCTION frame
  *
  * For code that doesn't contain callable invocations, delegates to the base
  * evalCode handler.
@@ -1947,8 +1947,8 @@ export function makeCallableAwareHandlers(
     // Extract the first function call from the code string.
     const callableName = extractFirstCallableName(code);
     if (callableName !== undefined) {
-      // Look up the callable in the env.
-      const entry = getCallable(env, callableName);
+      // Look up a value-level callable in the env.
+      const entry = getFunctionLikeCallable(env, callableName);
       if (entry !== undefined) {
         const callableNode = entry.node;
         // Determine the body children (unwrap COMPILE_BLOCK for function/macro).
@@ -1957,9 +1957,8 @@ export function makeCallableAwareHandlers(
           callableNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
             ? (callableNode.children[0] as QAst).children
             : callableNode.children;
-        // Push a SCRIPT frame and evaluate the body via evalSeq.
-        // This is the SAME callable execution path as isCall.
-        const callEnv = enterScript(env, callableName);
+        // Execute value-level callable bodies in a FUNCTION frame.
+        const callEnv = enterFunction(env, callableName);
         // Build callable-aware handlers so that CODE nodes inside the callable
         // body are evaluated with baseEvalCode (not the outer no-op handlers).
         const callableAware: EvalHandlers = Object.freeze({
@@ -2025,21 +2024,20 @@ export async function executeScript(
   scriptName: string,
   handlers: EvalHandlers,
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
-  if (!isCallableBound(env, scriptName)) {
+  if (!getScript(env, scriptName)) {
     throw new Error(
       `[runtime] cannot execute script "${scriptName}"; no script with this name is registered`,
     );
   }
 
-  const entry = getCallable(env, scriptName);
-  if (!entry) {
+  const scriptNode = getScript(env, scriptName);
+  if (!scriptNode) {
     throw new Error(
-      `[runtime] cannot execute script "${scriptName}"; callable lookup returned undefined`,
+      `[runtime] cannot execute script "${scriptName}"; script lookup returned undefined`,
     );
   }
-
-  const scriptNode = entry.node;
-  // Per isCall: determine body children (unwrap COMPILE_BLOCK for function/macro).
+  // Script nodes normally store their body directly as children. Keep the
+  // compile_block unwrap for compatibility with older hand-crafted tests.
   const bodyChildren =
     scriptNode.children.length > 0 &&
     scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK

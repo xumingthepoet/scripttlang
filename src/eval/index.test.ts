@@ -68,6 +68,7 @@ import {
   registerAlias,
   isValueBound,
   isCallableBound,
+  isScriptBound,
   isModuleBound,
 } from "../env/index.js";
 import {
@@ -2061,9 +2062,8 @@ describe("eval — file top-level sequential visibility", () => {
 
     const { ctx: finalCtx } = await evaluate(file, ctx);
 
-    // Scripts are registered in the innermost frame (a SCRIPT frame is pushed).
     const frame = finalCtx.env.frames[finalCtx.env.frames.length - 1]!;
-    expect(frame.locals.has("start")).toBe(true);
+    expect(frame.scripts.has("start")).toBe(true);
   });
 
   it("multiple items evaluated sequentially: alias then function", async () => {
@@ -6011,7 +6011,7 @@ describe("Task 71: undefined lookup error span annotation", () => {
     const ctx0 = makeCompileCtx(env0, makeNoopHandlers());
     const { ctx: afterScript } = await evaluate(scriptNode, ctx0);
     // Script is registered.
-    expect(isCallableBound(afterScript.env, "MyScript")).toBe(true);
+    expect(isScriptBound(afterScript.env, "MyScript")).toBe(true);
 
     // Now evaluate call in runtime phase.
     const runtimeCtx = makeRuntimeCtx(afterScript.env, makeNoopHandlers());
@@ -7102,7 +7102,7 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
       scriptNode,
       makeCompileCtx(env, handlers),
     );
-    expect(isCallableBound(compileCtx.env, "greet")).toBe(true);
+    expect(isScriptBound(compileCtx.env, "greet")).toBe(true);
 
     // Evaluate in runtime phase: script body executes.
     const runtimeCtx = makeRuntimeCtx(compileCtx.env, handlers);
@@ -8405,9 +8405,7 @@ describe("Task 82: execute function calls as Value-level computations", () => {
     expect(value).toBeNull();
   });
 
-  it("CALL executes a registered function and returns its computed value", async () => {
-    // CALL works for any callable entry, including FUNCTION nodes.
-    // The implementation unwraps the COMPILE_BLOCK wrapper to get the body.
+  it("CALL rejects function names because only scripts may be entered through call", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (code: string) => {
         if (code === "99") return vInt(99);
@@ -8426,12 +8424,11 @@ describe("Task 82: execute function calls as Value-level computations", () => {
     const fn = node(QAST_KIND.FUNCTION, { name: "get99" }, [fnBody]);
     const { ctx: afterFn } = await evaluate(fn, compileCtx);
 
-    // CALL to a function node: unwraps COMPILE_BLOCK, evaluates CODE → 99.
     const runtimeCtx = makeRuntimeCtx(afterFn.env, handlers);
     const call = node(QAST_KIND.CALL, { script: "get99" });
-    const { value } = await evaluate(call, runtimeCtx);
-
-    expect(value).toBe(99);
+    await expect(evaluate(call, runtimeCtx)).rejects.toThrow(
+      /cannot call script "get99"/,
+    );
   });
 });
 
@@ -8444,15 +8441,13 @@ describe("Task 82: execute function calls as Value-level computations", () => {
 // callable execution path as <call script="...">.
 //
 // "One callable path" means:
-//   - <call script="helper()"/> → isCall handler → getCallable + evalSeq
-//   - <code text="helper()"/>   → evalCode handler → getCallable + evalSeq
-//
-// Both use the same getCallable lookup, same COMPILE_BLOCK unwrapping, and the
-// same evalSeq body evaluation. The only difference is HOW the callable is
-// identified: from the QAST `script` attr vs. extracted from the code string.
-//
 // Implementation: makeCallableAwareHandlers wraps a base evalCode handler with
-// callable detection and execution via evalSeq (the shared callable path).
+// value-level function detection and execution via evalSeq.
+//
+// Task 133 tightens the boundary here:
+//   - bare name() inside code may invoke functions / imported functions
+//   - scripts are NOT value-level callables and must not auto-run from code
+//   - scripts are entered only through <call> / <goto>
 // ═══════════════════════════════════════════════════════════════════════════════
 
 describe("Task 84: extractFirstCallableName", () => {
@@ -8493,10 +8488,8 @@ describe("Task 84: extractFirstCallableName", () => {
   });
 });
 
-describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
-  it("evalCode executes a registered callable from a code string", async () => {
-    // The core task 84 scenario: <code text="helper()"/> invokes the registered
-    // callable "helper" through the SAME evalSeq path as isCall.
+describe("Task 84: makeCallableAwareHandlers — function-only code calls", () => {
+  it("evalCode executes a registered function from a code string", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8522,20 +8515,16 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
       baseEvalCode,
     );
 
-    // Evaluate <code text="helper()"/> with the callable-aware handlers.
     const codeNode = node(QAST_KIND.CODE, { text: "helper()" });
     const { value } = await evaluate(codeNode, {
       ...callableCtx,
       handlers: callableHandlers,
     });
 
-    // evalCode invoked the callable "helper" and returned 42.
     expect(value).toBe(42);
   });
 
-  it("evalCode uses the SAME evalSeq path as isCall (consistent semantics)", async () => {
-    // Both <call script="helper()"/> and <code text="helper()"/> should return
-    // the same value for the same registered callable.
+  it("scripts stay on the control-flow path and are not auto-run from code", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8553,13 +8542,13 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
 
     const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
 
-    // Result via <call> (isCall path).
     const callNode = node(QAST_KIND.CALL, { script: "getText" });
     const { value: callResult } = await evaluate(callNode, runtimeCtx);
 
-    // Result via <code text="getText()"/> (evalCode path with callable awareness).
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const baseEvalCode = (_code: string) => vNull();
+    const baseEvalCode = (code: string) => {
+      if (code === "getText()") return vString("base-handler");
+      return vNull();
+    };
     const callableHandlers = makeCallableAwareHandlers(
       runtimeCtx,
       baseEvalCode,
@@ -8570,13 +8559,11 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
       handlers: callableHandlers,
     });
 
-    // Both paths return the same value — the shared evalSeq callable path.
     expect(callResult).toBe("result");
-    expect(codeResult).toBe("result");
+    expect(codeResult).toBe("base-handler");
   });
 
   it("evalCode works in macro phase (macro code)", async () => {
-    // Task 84: callable invocation from macro code.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8609,7 +8596,6 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
   });
 
   it("evalCode delegates to base handler when no callable is detected", async () => {
-    // Code without callable invocation → base evalCode is used.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8628,7 +8614,6 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
       baseEvalCode,
     );
 
-    // <code text="x"/> has no callable invocation → base handler used.
     const codeNode = node(QAST_KIND.CODE, { text: "x" });
     const { value } = await evaluate(codeNode, {
       ...runtimeCtx,
@@ -8638,8 +8623,7 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
     expect(value).toBe(99);
   });
 
-  it("evalCode returns null when callable is not found in env", async () => {
-    // Callable name detected in code but not registered → returns null (graceful).
+  it("evalCode falls back to the base handler when no function is registered", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8648,26 +8632,25 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
     const env = emptyEnv();
     const runtimeCtx = makeRuntimeCtx(env, handlers);
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const baseEvalCode = (_code: string) => vNull();
+    const baseEvalCode = (code: string) => {
+      if (code === "nonexistent()") return vString("fallback");
+      return vNull();
+    };
     const callableHandlers = makeCallableAwareHandlers(
       runtimeCtx,
       baseEvalCode,
     );
 
-    // <code text="nonexistent()"/> — callable not registered.
     const codeNode = node(QAST_KIND.CODE, { text: "nonexistent()" });
     const { value } = await evaluate(codeNode, {
       ...runtimeCtx,
       handlers: callableHandlers,
     });
 
-    // Callable not found → graceful fallback to base (returns null).
-    expect(value).toBeNull();
+    expect(value).toBe("fallback");
   });
 
   it("evalCode extracts callable from complex expression (first function wins)", async () => {
-    // extractFirstCallableName returns the first function call in the expression.
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8697,20 +8680,16 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
       baseEvalCode,
     );
 
-    // Code string has two function calls: "first(...)" and "second(...)".
-    // extractFirstCallableName returns "first" (the first one).
     const codeNode = node(QAST_KIND.CODE, { text: "first(second(x))" });
     const { value } = await evaluate(codeNode, {
       ...runtimeCtx,
       handlers: callableHandlers,
     });
 
-    // First function call in the expression is "first".
     expect(value).toBe(100);
   });
 
-  it("evalCode works with function nodes (not just scripts)", async () => {
-    // Callable can be a FUNCTION node (body is CODE directly).
+  it("evalCode works with ordinary function nodes", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -8741,46 +8720,7 @@ describe("Task 84: makeCallableAwareHandlers — one callable path", () => {
       handlers: callableHandlers,
     });
 
-    // evalCode unwraps COMPILE_BLOCK and evaluates function body.
     expect(value).toBe(55);
-  });
-
-  it("evalCode propagates return signal value from callable body", async () => {
-    // Callable body contains <return code="99"/> → return signal value is extracted.
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: () => vNull(),
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const env = emptyEnv();
-    const compileCtx = makeCompileCtx(env, handlers);
-
-    // Script with return signal.
-    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.RETURN, { code: "99" }),
-    ]);
-    const script = node(QAST_KIND.SCRIPT, { name: "exit" }, [scriptBody]);
-    const { ctx: afterScript } = await evaluate(script, compileCtx);
-
-    const runtimeCtx = makeRuntimeCtx(afterScript.env, handlers);
-    // baseEvalCode must return vInt(99) for "99" so the return signal carries 99.
-    const baseEvalCode = (code: string) => {
-      if (code === "99") return vInt(99);
-      return vNull();
-    };
-    const callableHandlers = makeCallableAwareHandlers(
-      runtimeCtx,
-      baseEvalCode,
-    );
-
-    const codeNode = node(QAST_KIND.CODE, { text: "exit()" });
-    const { value } = await evaluate(codeNode, {
-      ...runtimeCtx,
-      handlers: callableHandlers,
-    });
-
-    // Return signal value (99) is extracted and returned as Value.
-    expect(value).toBe(99);
   });
 });
 

@@ -153,12 +153,12 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     );
     const env = result.compileEnv as {
       frames: readonly {
-        locals: Map<string, unknown>;
+        scripts: Map<string, unknown>;
       }[];
     };
-    // Scripts are registered in the innermost frame (module frame)
+    // Scripts are registered in the innermost frame's script namespace.
     const lastFrame = env.frames[env.frames.length - 1]!;
-    expect(lastFrame.locals.has("start")).toBe(true);
+    expect(lastFrame.scripts.has("start")).toBe(true);
   });
 
   it("alias at file top appears in compileEnv modules namespace", async () => {
@@ -169,6 +169,7 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
       frames: readonly {
         modules: Map<string, unknown>;
         locals: Map<string, unknown>;
+        scripts: Map<string, unknown>;
       }[];
     };
     // The alias should be in the root file frame
@@ -191,9 +192,9 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     // Alias is in root frame; module items in module frame
     const rootFrame = env.frames[0]!;
     expect(rootFrame.modules.has("U")).toBe(true);
-    // The script "main" is in the module frame
+    // The script "main" is in the module frame's script namespace.
     const lastFrame = env.frames[env.frames.length - 1]!;
-    expect(lastFrame.locals.has("main")).toBe(true);
+    expect(lastFrame.scripts.has("main")).toBe(true);
   });
 
   it("nested module items are registered in compileEnv", async () => {
@@ -205,6 +206,7 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
         frameType: string;
         modules: Map<string, unknown>;
         locals: Map<string, unknown>;
+        scripts: Map<string, unknown>;
       }[];
     };
     // The module definition "Game" is registered in the MODULE frame (pushed by enterModule),
@@ -213,7 +215,7 @@ describe("compileSource: compileEnv is populated by compile evaluation", () => {
     expect(moduleFrame.frameType).toBe("module");
     expect(moduleFrame.modules.has("Game")).toBe(true);
     expect(moduleFrame.locals.has("init")).toBe(true);
-    expect(moduleFrame.locals.has("start")).toBe(true);
+    expect(moduleFrame.scripts.has("start")).toBe(true);
   });
 
   it("diagnostics is empty for clean source (compile evaluation succeeds)", async () => {
@@ -287,6 +289,7 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
       frames: readonly {
         modules: Map<string, unknown>;
         locals: Map<string, unknown>;
+        scripts: Map<string, unknown>;
         frameType: string;
       }[];
     };
@@ -296,7 +299,7 @@ describe("compileSource: multiple top-level modules (Task 10)", () => {
     const gameFrame = env.frames[1]!;
     expect(gameFrame.frameType).toBe("module");
     expect(gameFrame.modules.has("Game")).toBe(true);
-    expect(gameFrame.locals.has("start")).toBe(true);
+    expect(gameFrame.scripts.has("start")).toBe(true);
     expect(gameFrame.locals.has("init")).toBe(true);
     // Utils frame has helper function
     const utilsFrame = env.frames[2]!;
@@ -744,6 +747,7 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
         temps: Map<string, unknown>;
         attrs: Map<string, unknown>;
         locals: Map<string, unknown>;
+        scripts: Map<string, unknown>;
       }[];
       compileTemps: ReadonlyMap<string, unknown>;
     };
@@ -756,7 +760,7 @@ describe("compileSource: mixed module bodies with compile-block nodes (Task 13)"
     // part of Task 58 — compile temps stay out of runtime state).
     expect(env.compileTemps.has("local_tmp")).toBe(true);
     expect(moduleFrame.locals.has("helper")).toBe(true);
-    expect(moduleFrame.locals.has("main")).toBe(true);
+    expect(moduleFrame.scripts.has("main")).toBe(true);
   });
 
   it("normalizedAst preserves compile-block items inside module body", async () => {

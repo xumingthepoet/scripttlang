@@ -5154,3 +5154,32 @@ Completion status: 133/203 tasks passing
 Verification:
 - npm run check: 1859 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 133 — split function/code value calls from script control flow
+Date: 2026-03-28
+
+Task 133: Separate value-level callable execution in code and function contexts
+from script control-flow execution so scripts are entered only by <call> or
+<goto>.
+
+Implementation:
+- Added a dedicated script namespace in Env frames (`frame.scripts`) with
+  `registerScript`, `getScript`, and `isScriptBound`, instead of treating
+  scripts as generic callables.
+- Kept callable lookup for value-level code/function execution limited to
+  ordinary functions and imported functions via `getFunctionLikeCallable`.
+- Updated evaluator routing so:
+  - `<script>` registers into the script namespace
+  - `<call>` / `<goto>` resolve only scripts
+  - `makeCallableAwareHandlers` executes only function-like callables from
+    code strings and enters them through FUNCTION frames
+  - bare `name()` in code no longer auto-runs scripts
+- Updated env/eval/pipeline tests to assert the new route:
+  scripts live in `frame.scripts`, functions remain in callable lookup, and
+  `<call>` rejects function names.
+
+Tests: 1860 passing (up from 1859)
+Completion status: 134/208 tasks passing
+
+Verification:
+- npm run check: 1860 tests, 0 lint errors, 0 format errors

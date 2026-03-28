@@ -10,6 +10,7 @@
  *   - Frame stack: push, pop, currentFrame, immutability
  *   - Value namespace: get, set, has, shadowing, chain lookup
  *   - Callable namespace: register/get function, macro, imported function
+ *   - Script namespace: register/get script
  *   - Module namespace: register/get module, alias, resolveModule
  *   - Require tracking
  *   - Use tracking
@@ -46,7 +47,10 @@ import {
   setArg,
   hasValue,
   getCallable,
+  getFunctionLikeCallable,
+  getScript,
   registerFunction,
+  registerScript,
   registerMacro,
   registerImportedFunction,
   getModuleEntry,
@@ -77,6 +81,8 @@ import {
   frameDepth,
   isEnvFrozen,
   envForPhase,
+  isFunctionLikeCallableBound,
+  isScriptBound,
 } from "./index.js";
 import type { EnvFrame, ModuleRef } from "./types.js";
 
@@ -392,6 +398,14 @@ describe("callable namespace", () => {
     expect(entry?.node).toBe(macroNode);
   });
 
+  it("registerScript creates a binding in the script namespace", () => {
+    const scriptNode = mockNode(7, "script", "start");
+    const env = registerScript(emptyEnv(), "start", scriptNode);
+    const entry = getScript(env, "start");
+    expect(entry).toBe(scriptNode);
+    expect(getCallable(env, "start")).toBeUndefined();
+  });
+
   it("registerImportedFunction stores under local name with importedFrom", () => {
     const env = registerImportedFunction(
       emptyEnv(),
@@ -419,6 +433,16 @@ describe("callable namespace", () => {
     const env = registerFunction(emptyEnv(), "add", fnNode);
     expect(isCallableBound(env, "add")).toBe(true);
     expect(isCallableBound(env, "missing")).toBe(false);
+  });
+
+  it("script and function-like lookups stay distinct", () => {
+    const scriptNode = mockNode(8, "script", "start");
+    const env = registerScript(emptyEnv(), "start", scriptNode);
+    expect(isCallableBound(env, "start")).toBe(false);
+    expect(isScriptBound(env, "start")).toBe(true);
+    expect(getScript(env, "start")).toBe(scriptNode);
+    expect(isFunctionLikeCallableBound(env, "start")).toBe(false);
+    expect(getFunctionLikeCallable(env, "start")).toBeUndefined();
   });
 
   it("registerCallable result is frozen", () => {
@@ -1254,7 +1278,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
   it("SCRIPT frame: runtime temps live in SCRIPT frames and are preserved during execution", () => {
     const scriptNode = mockNode(3, "script", "start");
     let env: ReturnType<typeof emptyEnv> = emptyEnv();
-    env = registerFunction(env, "start", scriptNode); // script registered as callable
+    env = registerScript(env, "start", scriptNode);
     env = enterScript(env, "start");
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.SCRIPT);
     // Runtime temp

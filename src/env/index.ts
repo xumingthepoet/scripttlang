@@ -7,10 +7,12 @@
  *
  * Value namespace lookup order (goal.txt §12.2):
  *   temp → args → visible attr → var(current-module)  (innermost frame first)
- * Callables: local function → imported function → remote #m.f
+ * Callables: local function/macro → imported function → remote #m.f
+ * Scripts:   local script names in lexical scope
  * Modules:  alias → absolute module name
  */
 
+import type { QAst } from "../qast/types.js";
 import type { Value } from "../value/types.js";
 import { isSaveSafeValue } from "../value/types.js";
 import type {
@@ -480,6 +482,43 @@ export function getCallable(env: Env, name: string): CallableEntry | undefined {
 }
 
 /**
+ * Look up a value-level callable that can be invoked from code/function contexts.
+ *
+ * Only ordinary functions and imported functions participate here. Scripts are
+ * entered through control-flow nodes, and macros are compile-time transformers.
+ */
+export function getFunctionLikeCallable(
+  env: Env,
+  name: string,
+): CallableEntry | undefined {
+  const entry = getCallable(env, name);
+  if (
+    entry?.variant === CALLABLE_VARIANT.FUNCTION ||
+    entry?.variant === CALLABLE_VARIANT.IMPORTED_FUNCTION
+  ) {
+    return entry;
+  }
+  return undefined;
+}
+
+/**
+ * Look up a script entry by searching from the innermost frame outward.
+ *
+ * Scripts are a distinct namespace: they are entered through <call>/<goto> and
+ * never participate in value-level callable lookup for code/function contexts.
+ */
+export function getScript(env: Env, name: string): QAst | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    const script = frame.scripts.get(name);
+    if (script !== undefined) {
+      return script;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Register a callable (function or macro) in the current frame.
  * Returns a NEW Env.
  *
@@ -535,6 +574,25 @@ export function registerMacro(
   node: CallableEntry["node"],
 ): Env {
   return registerCallable(env, CALLABLE_VARIANT.MACRO, name, node);
+}
+
+/**
+ * Register a local script in the current frame.
+ */
+export function registerScript(env: Env, name: string, node: QAst): Env {
+  const top = currentFrame(env);
+  const newScripts = new Map(top.scripts);
+  newScripts.set(name, node);
+  const newFrame: EnvFrame = Object.freeze({
+    ...top,
+    scripts: Object.freeze(newScripts),
+  });
+  const newFrames = [...env.frames];
+  newFrames[newFrames.length - 1] = newFrame;
+  return Object.freeze({
+    ...env,
+    frames: Object.freeze(newFrames),
+  });
 }
 
 /**
@@ -1091,6 +1149,20 @@ export function isValueBound(env: Env, name: string): boolean {
  */
 export function isCallableBound(env: Env, name: string): boolean {
   return getCallable(env, name) !== undefined;
+}
+
+/**
+ * True when a name is registered as a value-level callable in any visible frame.
+ */
+export function isFunctionLikeCallableBound(env: Env, name: string): boolean {
+  return getFunctionLikeCallable(env, name) !== undefined;
+}
+
+/**
+ * True when a name is registered as a script in any visible frame.
+ */
+export function isScriptBound(env: Env, name: string): boolean {
+  return getScript(env, name) !== undefined;
 }
 
 /**

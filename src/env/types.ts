@@ -20,6 +20,7 @@
  *   - Three namespaces per frame:
  *       values    — temp / args / visible attr / var
  *       callables — function / macro / imported function
+ *       scripts   — local script definitions
  *       modules   — module definitions / alias prefixes
  *   - ModuleRef carries compile-time metadata (attrs, line 1 col 1 source loc)
  *     so that __MODULE__ and __CALLER__ can be populated during expansion.
@@ -247,6 +248,13 @@ export interface EnvFrame {
    */
   readonly imports: ReadonlyMap<string, CallableEntry>;
   /**
+   * Script namespace: local script definitions visible in this scope.
+   *
+   * Scripts are entered through <call>/<goto> and are not value-level
+   * callables for code/function evaluation.
+   */
+  readonly scripts: ReadonlyMap<string, QAst>;
+  /**
    * Module namespace: module definitions and alias prefixes visible in this scope.
    */
   readonly modules: ReadonlyMap<string, ModuleRef | AliasEntry>;
@@ -364,9 +372,9 @@ export interface Env {
 /**
  * Build a new empty EnvFrame with the given frame type and optional name.
  *
- * All four value namespaces (temps, args, attrs, vars) plus the callable
- * and module namespaces are initialised as empty frozen Maps so that the
- * frame is safe to share immediately.
+ * All four value namespaces plus callable, script, and module namespaces are
+ * initialised as empty frozen Maps so that the frame is safe to share
+ * immediately.
  */
 export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
   return Object.freeze({
@@ -378,6 +386,7 @@ export function makeFrame(frameType: FrameType, name?: string): EnvFrame {
     vars: Object.freeze(new Map<string, Value>()),
     locals: Object.freeze(new Map<string, CallableEntry>()),
     imports: Object.freeze(new Map<string, CallableEntry>()),
+    scripts: Object.freeze(new Map<string, QAst>()),
     modules: Object.freeze(new Map<string, ModuleRef | AliasEntry>()),
   });
 }

@@ -1576,7 +1576,7 @@
       "Step 2: Execute the relevant evaluator, runtime, and code-evaluation paths and inspect the resulting values, signals, and diagnostics.",
       "Step 3: Assert that code and function contexts resolve only function-style callables while script entry remains exclusive to <call> and <goto>."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "evaluator",
