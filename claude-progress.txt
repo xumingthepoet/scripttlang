@@ -4865,3 +4865,35 @@ Completion status: 122/203 tasks passing
 Verification:
 - npm run check: 1784 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 122 — inject the AST returned from use expansion at the call site in lexical source order
+Date: 2026-03-28
+
+Task 122: Inject the AST returned from use expansion at the call site in lexical source order.
+
+The implementation was already correct (use handler in pipeline/index.ts returns allNodes from
+__using__ at the use site, and expandChildren splices them in lexical order via result.push(...nodes)).
+Added 4 comprehensive tests to verify the behavior explicitly:
+
+1. "two use statements from the same module inject __using__ output in lexical source order":
+   Uses opts='"1"' and opts='"2"' to produce distinct markers; verifies idx1 < idx2 in the
+   expanded AST. Critical insight: when __using__ output contains <unquote>, lowerQuote
+   produces TEXT(empty attr) + CODE(json_encoded_value) children; the walk function must
+   recurse into TEXT children to find CODE node values. Correct lookup is CODE("\"1\"") =
+   JSON repr of string "1" → JavaScript string '"\\"1\\""'.
+
+2. "use output is interleaved correctly with surrounding module children":
+   use M → script → use M → script → verifies correct interleaving: "m", "script1", "m", "script2".
+
+3. "use output appears before following code in lexical source order":
+   Verifies injected content appears before subsequent module items.
+
+4. "use at end of module injects __using__ output as last content":
+   Verifies injected content appears after all preceding module items.
+
+Tests: 1788 passing (up from 1784)
+Completion status: 123/203 tasks passing
+
+Verification:
+- npm run check: 1788 tests, 0 lint errors, 0 format errors
+- npm run build: clean
