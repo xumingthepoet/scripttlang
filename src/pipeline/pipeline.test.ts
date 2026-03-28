@@ -5107,6 +5107,214 @@ describe("Task 123: detect conflicting injected definitions from multiple use ex
   });
 });
 
+describe("Task 124: keep local definitions higher priority than use-injected definitions in the same module body", () => {
+  // Per Task 124: when a use M, opts statement injects a definition (function, macro,
+  // or script) and the local module also defines the same name, the local definition
+  // takes priority. The use-injected definition is silently discarded.
+
+  // Helper: walk a specific named module's children, not sibling modules.
+  function countInModule(
+    root: QAst,
+    moduleName: string,
+    kind: string,
+    attrName: string,
+    attrValue: string,
+  ): number {
+    // First, locate the target module node by walking the tree.
+    let targetModule: QAst | undefined;
+    const findModule = (n: QAst) => {
+      if (n.kind === "module" && n.attrs.get("name") === moduleName) {
+        targetModule = n;
+      } else if (targetModule === undefined) {
+        for (const c of n.children as QAst[]) findModule(c);
+      }
+    };
+    findModule(root);
+    if (!targetModule) return 0;
+    // Now walk only the target module's children.
+    let count = 0;
+    const walk = (n: QAst) => {
+      if (
+        n.kind === kind &&
+        n.attrs.get(attrName as unknown as symbol) === attrValue
+      ) {
+        count++;
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(targetModule);
+    return count;
+  }
+
+  it("local function definition takes priority over use-injected function", async () => {
+    // use M injects <function name="helper">, local also has <function name="helper">.
+    // Only the local helper should appear in the normalized AST (in Main module).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>999</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <function name="helper"><code>42</code></function>
+        <script name="main">
+          <call script="helper"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // In Main module, only the local helper should appear (use-injected is filtered).
+    const helperCount = countInModule(
+      result.normalizedAst,
+      "Main",
+      "function",
+      "name",
+      "helper",
+    );
+    expect(helperCount).toBe(1);
+  });
+
+  it("use-injected function is discarded when local function with same name exists", async () => {
+    // Both the use and the local define "helper". The expanded AST should only
+    // contain the local one (use-injected is filtered out).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>999</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <function name="helper"><code>42</code></function>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // In Main module, only the local helper should appear.
+    const helperCount = countInModule(
+      result.expandedAst as QAst,
+      "Main",
+      "function",
+      "name",
+      "helper",
+    );
+    expect(helperCount).toBe(1);
+  });
+
+  it("local macro definition takes priority over use-injected macro", async () => {
+    // Both use and local define "build". Only local should appear.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <macro name="build"><compile_block><quote><text>injected</text></quote></compile_block></macro>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <macro name="build"><compile_block><quote><text>local</text></quote></compile_block></macro>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Only one macro "build" should appear in Main.
+    const buildCount = countInModule(
+      result.normalizedAst,
+      "Main",
+      "macro",
+      "name",
+      "build",
+    );
+    expect(buildCount).toBe(1);
+  });
+
+  it("local definition after use still takes priority (use injected is filtered)", async () => {
+    // Order in source: use M (injects helper) → function helper (local).
+    // The use-injected helper should be filtered out because the local definition
+    // (even though it appears later in source) has higher priority.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>999</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <function name="helper"><code>42</code></function>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Should have exactly 1 helper in Main (local), not 2.
+    const helperCount = countInModule(
+      result.expandedAst as QAst,
+      "Main",
+      "function",
+      "name",
+      "helper",
+    );
+    expect(helperCount).toBe(1);
+  });
+
+  it("use-injected definition without local override is NOT filtered", async () => {
+    // Single use M injecting helper, no local definition. Helper should appear.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <function name="helper"><code>999</code></function>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Helper should appear in Main (no local to filter it).
+    const helperCount = countInModule(
+      result.expandedAst as QAst,
+      "Main",
+      "function",
+      "name",
+      "helper",
+    );
+    expect(helperCount).toBe(1);
+  });
+});
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST

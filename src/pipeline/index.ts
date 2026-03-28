@@ -609,9 +609,18 @@ async function expandNode(
             nameToInjections.set(defName, injections);
           }
         }
+
+        // Per Task 124: local definitions take priority over use-injected definitions.
+        // Filter out any injected definitions from USE that would shadow a local name.
+        const filtered = expanded.filter((n) => {
+          const defName = getDefinitionName(n);
+          return defName === undefined || !preExpandedLocalNames.has(defName);
+        });
+        result.push(...filtered);
+      } else {
+        result.push(...expanded);
       }
 
-      result.push(...expanded);
       currentCtx = childCtx;
     }
 
