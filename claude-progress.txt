@@ -5016,3 +5016,30 @@ Completion status: 128/203 tasks passing
 Verification:
 - npm run check: 1821 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 128 — expand static option branches with visible option text
+Date: 2026-03-28
+
+Task 128: Expand static option branches while preserving source order and visible option text.
+
+Implementation:
+- Updated CHOICE handler (src/pipeline/index.ts): static <option> children now emit
+  numbered menu TEXT nodes ("N. text") before the INPUT node so players see the
+  option list first. Dynamic options skip text emission (code expr cannot be
+  evaluated at compile time).
+- Fixed node ordering: autosave → prompt → option texts → INPUT → branching
+- Added 7 tests for: option text output, source order, default text for missing
+  attr, dynamic option skip, mixed static+dynamic, no-options edge case,
+  correct ordering (option text before input)
+
+Key insight: static option text must appear BEFORE input so the player sees menu
+options before being prompted for input. Dynamic option text uses a Rhai code
+expression that cannot be evaluated at compile time.
+
+7 new tests added.
+Tests: 1828 passing (up from 1821)
+Completion status: 129/203 tasks passing
+
+Verification:
+- npm run check: 1828 tests, 0 lint errors, 0 format errors
+- npm run build: clean
