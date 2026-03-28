@@ -142,10 +142,10 @@ export function normalizeStringLiterals(code: string): string {
 }
 
 /**
- * Normalize legacy code-surface aliases to canonical JavaScript forms.
+ * Normalize XML-friendly code-surface aliases to canonical JavaScript forms.
  *
- * Per goal.txt §13.3, the code layer preserves three legacy uppercase aliases
- * before evaluation:
+ * Per goal.txt §13.3, the code layer preserves three uppercase aliases so
+ * authors can avoid XML attribute escapes before evaluation:
  *   - LT  -> <
  *   - LTE -> <=
  *   - AND -> &&
@@ -527,7 +527,7 @@ function normalizeNode(node: QAst): QAst {
             node.meta.sourceFile,
           );
         } else {
-          // Normalize the interpolation expression's code surface
+          // Normalize the interpolation expression's XML-friendly operator aliases
           // (e.g., LT -> <, LTE -> <=, AND -> &&) per goal.txt §13.3.
           const normExpr = normalizeCodeSurface(seg.value);
           return makeNormNode(
