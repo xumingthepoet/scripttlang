@@ -3377,6 +3377,159 @@ describe("Task 111: macro receives and returns AST inputs/outputs via compile VM
     expect(countCallNodes(expanded, "m")).toBe(0);
   });
 });
+
+describe("Task 112: requeue macro output into the expansion loop to fixpoint", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Requeue: macro output containing a macro call is re-expanded ─────────────
+
+  it("macro output containing another macro call is requeued and expanded", async () => {
+    // When macro A expands to a <call> of macro B, the expand phase must requeue
+    // the output back into the same expansion loop so B is also expanded.
+    // This is the core requeue semantics: macro output is not final until no
+    // expandable forms (quote/call) remain.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <compile_block><quote><text>inner-result</text></quote></compile_block>
+        </macro>
+        <macro name="outer">
+          <compile_block>
+            <quote><text>before-</text><call script="inner"/><text>-after</text></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="outer"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    // Both outer and inner macro calls must be resolved (requeue worked).
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
+
+    // The final output contains text from both macros.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("before-");
+    expect(texts).toContain("inner-result");
+    expect(texts).toContain("-after");
+  });
+
+  it("deeply nested macro calls expand via requeue across multiple iterations", async () => {
+    // Three levels of nesting: main → outer → middle → inner.
+    // Each macro expands to the next level's call.  Requeue must handle
+    // an arbitrary number of iterations until fixpoint.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner"><compile_block><quote><text>3</text></quote></compile_block></macro>
+        <macro name="middle">
+          <compile_block><quote><call script="inner"/><text>-2</text></quote></compile_block>
+        </macro>
+        <macro name="outer">
+          <compile_block><quote><text>1-</text><call script="middle"/></quote></compile_block>
+        </macro>
+        <script name="main"><call script="outer"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // All three macro calls must be resolved.
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "middle")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
+    // All three text fragments are present.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("1-");
+    expect(texts).toContain("3");
+    expect(texts).toContain("-2");
+  });
+
+  it("macro with unquote that expands to a call is requeued and fully expanded", async () => {
+    // A macro receiving an argument via unquote, where the argument itself
+    // contains a macro call, must expand that call too.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <compile_block><quote><text>inner-text</text></quote></compile_block>
+        </macro>
+        <macro name="outer">
+          <compile_block>
+            <quote><text>got: </text><unquote code="__arg_0__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="outer"><call script="inner"/></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Both outer (at the call site) and inner (inside the arg) are resolved.
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
+    // Text from inner macro is present.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("got: ");
+    expect(texts).toContain("inner-text");
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST

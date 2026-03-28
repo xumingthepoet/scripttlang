@@ -1320,7 +1320,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies requeue macro output into the same expansion loop until no expandable forms remain."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",
