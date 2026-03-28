@@ -303,4 +303,13 @@ export interface PipelineDiagnostic {
   readonly line: number;
   readonly col: number;
   readonly offset: number;
+  /** The source file path, if known (Task 104). */
+  readonly sourceFile?: string;
+  /** The active script id at the point the diagnostic was raised (Task 104). */
+  readonly scriptId?: string;
+  /** The call stack at the point the diagnostic was raised (Task 104). */
+  readonly callStack?: readonly {
+    readonly type: string;
+    readonly name: string | undefined;
+  }[];
 }

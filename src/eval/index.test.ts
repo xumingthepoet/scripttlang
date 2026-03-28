@@ -9802,3 +9802,276 @@ describe("Task 88: emitInput — input suspend/resume with host-provided text", 
     );
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 104: Surface runtime evaluation errors with script ids, source spans,
+// and stack context.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 104: runtime error context — script id, source span, call stack", () => {
+  /**
+   * Test helper: make a QAst node with a custom source span AND sourceFile.
+   * Used for tests that verify both span and sourceFile are captured in errors.
+   */
+  function nodeWithSpanAndSource(
+    kind: string,
+    attrs: Record<string, unknown> = {},
+    span: { line: number; col: number; offset: number } = {
+      line: 1,
+      col: 1,
+      offset: 0,
+    },
+    sourceFile = "game.narrate",
+  ): QAst {
+    return {
+      id: 0,
+      kind: kind as QAst["kind"],
+      head: kind,
+      attrs: new Map(Object.entries(attrs)),
+      children: [],
+      meta: {
+        span: {
+          start: { line: span.line, col: span.col },
+          end: { line: span.line, col: span.col + 1 },
+          offsets: { start: span.offset, end: span.offset + 1 },
+        },
+        sourceFile,
+      } as QAst["meta"],
+    } as QAst;
+  }
+
+  it("evalCode error carries the node's sourceFile (Task 104)", async () => {
+    // When evalCode throws, the EvalCodeError must carry the node's sourceFile
+    // so diagnostics can report which file the error came from.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("boom");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = nodeWithSpanAndSource(
+      QAST_KIND.CODE,
+      { text: "x + 1" },
+      { line: 7, col: 3, offset: 50 },
+      "scenes/chapter1.narrate",
+    );
+
+    try {
+      await evaluate(codeNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.sourceFile).toBe("scenes/chapter1.narrate");
+      expect(err.span.line).toBe(7);
+      expect(err.span.col).toBe(3);
+    }
+  });
+
+  it("evalCode error carries call stack from env frames (Task 104)", async () => {
+    // When evalCode throws, the EvalCodeError must carry the current call stack
+    // from env frames so diagnostics show where the error originated.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("division by zero");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    // Set up an env with a nested call stack: file → module → function → script
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "main.narrate");
+    env = pushFrame(env, FRAME_TYPE.MODULE, "Game");
+    env = pushFrame(env, FRAME_TYPE.FUNCTION, "calculate_damage");
+    env = pushFrame(env, FRAME_TYPE.SCRIPT, "battle_loop");
+
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const codeNode = nodeWithSpanAndSource(
+      QAST_KIND.CODE,
+      { text: "hp / 0" },
+      { line: 42, col: 10, offset: 500 },
+      "battle.narrate",
+    );
+
+    try {
+      await evaluate(codeNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      // scriptId should be the innermost script frame name
+      expect(err.scriptId).toBe("battle_loop");
+      // callStack should have all named frames, outermost first
+      expect(err.callStack).toHaveLength(4);
+      expect(err.callStack![0]!).toEqual({
+        type: "file",
+        name: "main.narrate",
+      });
+      expect(err.callStack![1]!).toEqual({ type: "module", name: "Game" });
+      expect(err.callStack![2]!).toEqual({
+        type: "function",
+        name: "calculate_damage",
+      });
+      expect(err.callStack![3]!).toEqual({
+        type: "script",
+        name: "battle_loop",
+      });
+    }
+  });
+
+  it("evalCode error with no script frame: scriptId is undefined, empty callStack (Task 104)", async () => {
+    // Top-level compile-time eval (no script frame): scriptId should be undefined
+    // and callStack should be empty, since there is no enclosing callable.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("unbound variable");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    const codeNode = nodeWithSpanAndSource(
+      QAST_KIND.CODE,
+      { text: "missing_var" },
+      { line: 1, col: 1, offset: 0 },
+      "test.narrate",
+    );
+
+    try {
+      await evaluate(codeNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.scriptId).toBeUndefined();
+      expect(err.callStack).toHaveLength(0);
+    }
+  });
+
+  it("call node: undefined script → EvalCodeError with scriptId and callStack (Task 104)", async () => {
+    // When a <call> references an undefined script, the EvalCodeError must
+    // carry the current scriptId (the script containing the call) and the callStack.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "main.narrate");
+    env = pushFrame(env, FRAME_TYPE.SCRIPT, "main_menu");
+
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const callNode = nodeWithSpanAndSource(
+      QAST_KIND.CALL,
+      { script: "nonexistent_scene" },
+      { line: 15, col: 5, offset: 200 },
+      "menu.narrate",
+    );
+
+    try {
+      await evaluate(callNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(15);
+      expect(err.span.col).toBe(5);
+      expect(err.sourceFile).toBe("menu.narrate");
+      // The error occurred inside "main_menu" script
+      expect(err.scriptId).toBe("main_menu");
+      // Call stack shows file → script
+      expect(err.callStack!.length).toBeGreaterThan(0);
+      expect(err.callStack![err.callStack!.length - 1]!).toEqual({
+        type: "script",
+        name: "main_menu",
+      });
+    }
+  });
+
+  it("goto node: undefined script → EvalCodeError with scriptId and callStack (Task 104)", async () => {
+    // Same as above but for <goto> — Task 104 requires both call sites carry context.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "intro.narrate");
+    env = pushFrame(env, FRAME_TYPE.SCRIPT, "intro_start");
+
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const gotoNode = nodeWithSpanAndSource(
+      QAST_KIND.GOTO,
+      { script: "missing_chapter" },
+      { line: 22, col: 8, offset: 350 },
+      "intro.narrate",
+    );
+
+    try {
+      await evaluate(gotoNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      expect(err.span.line).toBe(22);
+      expect(err.scriptId).toBe("intro_start");
+      expect(
+        err.callStack!.some(
+          (e) => e.type === "script" && e.name === "intro_start",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("EvalCodeError fields are accessible for pipeline diagnostics (Task 104)", async () => {
+    // Verify EvalCodeError exposes all three new fields so the pipeline's
+    // diagFromError can surface them in PipelineDiagnostic output.
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("runtime failure");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    let env = emptyEnv();
+    env = pushFrame(env, FRAME_TYPE.FILE, "test.narrate");
+    env = pushFrame(env, FRAME_TYPE.SCRIPT, "test_script");
+
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    const codeNode = nodeWithSpanAndSource(
+      QAST_KIND.CODE,
+      { text: "1/0" },
+      { line: 5, col: 1, offset: 40 },
+      "test.narrate",
+    );
+
+    try {
+      await evaluate(codeNode, ctx);
+      expect.fail("should have thrown");
+    } catch (e) {
+      expect(e).toBeInstanceOf(EvalCodeError);
+      const err = e as InstanceType<typeof EvalCodeError>;
+      // All three Task 104 fields must be present and non-null
+      expect("sourceFile" in err).toBe(true);
+      expect("scriptId" in err).toBe(true);
+      expect("callStack" in err).toBe(true);
+      expect(err.sourceFile).toBe("test.narrate");
+      expect(err.scriptId).toBe("test_script");
+      expect(Array.isArray(err.callStack)).toBe(true);
+    }
+  });
+});

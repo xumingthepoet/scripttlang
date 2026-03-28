@@ -127,8 +127,22 @@ function requireCapability(ctx: EvalCtx, kind: string, label?: string): void {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Span-annotated eval error (Task 71)
+// Span-annotated eval error (Task 71, Task 104)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A single frame in the call stack captured at the point a runtime error is thrown.
+ *
+ * Per goal.txt §29.3 (error style): errors must carry stack context so that
+ * diagnostics can show the enclosing script/module/function chain.
+ *
+ * Task 104: Surface runtime evaluation errors with script ids, source spans,
+ * and stack context.
+ */
+export interface CallStackEntry {
+  readonly type: string;
+  readonly name: string | undefined;
+}
 
 /**
  * An error thrown during code evaluation that carries a source span.
@@ -139,6 +153,9 @@ function requireCapability(ctx: EvalCtx, kind: string, label?: string): void {
  *
  * Task 71: Report undefined variable, function, module, and script lookups at the
  * nearest relevant source span.
+ *
+ * Task 104: Carry the enclosing script id, source file path, and call stack
+ * so that diagnostics can show full runtime context.
  */
 export class EvalCodeError extends Error {
   readonly _tag = "EvalCodeError";
@@ -152,10 +169,58 @@ export class EvalCodeError extends Error {
       readonly col: number;
       readonly offset: number;
     },
+    /**
+     * The source file path this node came from, if available.
+     * Per goal.txt §29.3: errors must point back to the source location.
+     */
+    readonly sourceFile?: string,
+    /**
+     * The name of the innermost script frame at the point the error was thrown.
+     * Undefined if no script frame is active (e.g. top-level compile-time eval).
+     */
+    readonly scriptId?: string,
+    /**
+     * The call stack at the point the error was thrown, outermost frame first.
+     * Each entry describes the frame type and name of an active scope.
+     */
+    readonly callStack: readonly CallStackEntry[] = [],
   ) {
     super(message);
     this.name = "EvalCodeError";
   }
+}
+
+/**
+ * Build a call stack description from the current env frame stack.
+ *
+ * Iterates from outermost to innermost frame, collecting named frames of any type.
+ * Per goal.txt §29.3 and Task 104: the call stack gives diagnostics the full
+ * runtime context needed to understand where an error originated.
+ *
+ * Frames included: FILE, MODULE, FUNCTION, MACRO, SCRIPT, COMPILE_BLOCK.
+ * Frames excluded: LOOP (not a callable unit).
+ */
+function buildCallStack(env: Env): readonly CallStackEntry[] {
+  const entries: CallStackEntry[] = [];
+  for (const frame of env.frames) {
+    if (frame.name !== undefined) {
+      entries.push({ type: frame.frameType, name: frame.name });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Build a one-line description of the innermost active script frame, if any.
+ */
+function currentScriptId(env: Env): string | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.frameType === "script" && frame.name !== undefined) {
+      return frame.name;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -165,6 +230,9 @@ export class EvalCodeError extends Error {
  * evaluator wraps through here so that errors thrown during code evaluation
  * (e.g. undefined variable references) carry the source span of the code
  * expression that triggered the error, enabling precise diagnostics.
+ *
+ * Task 104: also capture the enclosing script id, source file, and call stack
+ * so that runtime errors carry full execution context.
  *
  * @param code       The Rhai code string to evaluate.
  * @param ctx        The current evaluation context.
@@ -183,11 +251,20 @@ async function evalCodeWithSpan(
     const col = node.meta.span.start.col;
     const offset =
       (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
-    throw new EvalCodeError(err instanceof Error ? err.message : String(err), {
-      line,
-      col,
-      offset,
-    });
+    const sourceFile = node.meta.sourceFile;
+    const scriptId = currentScriptId(ctx.env);
+    const callStack = buildCallStack(ctx.env);
+    throw new EvalCodeError(
+      err instanceof Error ? err.message : String(err),
+      {
+        line,
+        col,
+        offset,
+      },
+      sourceFile,
+      scriptId,
+      callStack,
+    );
   }
 }
 
@@ -887,6 +964,7 @@ export async function evaluate(
     const script = node.attrs.get("script") as string | undefined;
     if (!script) return { value: vNull(), ctx };
     // Task 71: report undefined script lookups at the call node's source span.
+    // Task 104: include script id and call stack for full runtime context.
     if (!isCallableBound(ctx.env, script)) {
       const line = node.meta.span.start.line;
       const col = node.meta.span.start.col;
@@ -895,6 +973,9 @@ export async function evaluate(
       throw new EvalCodeError(
         `cannot call script "${script}"; no script with this name is visible in the current scope`,
         { line, col, offset },
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -930,6 +1011,7 @@ export async function evaluate(
     const script = node.attrs.get("script") as string | undefined;
     if (!script) return { value: vNull(), ctx };
     // Task 71: report undefined script lookups at the goto node's source span.
+    // Task 104: include script id and call stack for full runtime context.
     if (!isCallableBound(ctx.env, script)) {
       const line = node.meta.span.start.line;
       const col = node.meta.span.start.col;
@@ -938,6 +1020,9 @@ export async function evaluate(
       throw new EvalCodeError(
         `cannot goto script "${script}"; no script with this name is visible in the current scope`,
         { line, col, offset },
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
     return { value: { type: "end" }, ctx };

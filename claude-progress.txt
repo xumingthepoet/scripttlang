@@ -4269,3 +4269,43 @@ Completion status: 104/203 tasks passing (task 103 completed)
 Verification:
 - npm run check: 1684 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 12)
+================================================
+
+Implemented Task 104: "Surface runtime evaluation errors with script ids, source spans, and stack context."
+
+Three changes to the evaluator core:
+
+1. Enhanced EvalCodeError class (src/eval/index.ts) with new fields:
+   - sourceFile: the source file path from node.meta.sourceFile
+   - scriptId: the innermost active script frame name (from EnvFrame.name)
+   - callStack: array of {type, name} entries for all named env frames
+
+2. Added buildCallStack() and currentScriptId() helpers that walk env.frames
+   to construct context without mutating state.
+
+3. Updated evalCodeWithSpan() and call/goto EvalCodeError throw sites to
+   capture and pass all three fields.
+
+4. Extended PipelineDiagnostic (src/ir/types.ts) with the same three fields
+   and updated diagFromError() in src/pipeline/index.ts to extract them
+   from EvalCodeError instances.
+
+5. Updated src/pipeline/index.ts to import EvalCodeError and handle it
+   as a first-class error type in diagFromError().
+
+Six new tests in src/eval/index.test.ts covering:
+- evalCode errors carry sourceFile
+- evalCode errors carry call stack from env frames
+- Top-level eval with no script frame: scriptId undefined, empty callStack
+- <call> undefined script: EvalCodeError with scriptId and callStack
+- <goto> undefined script: EvalCodeError with scriptId and callStack
+- All new EvalCodeError fields accessible for pipeline diagnostics
+
+Tests: 1690 passing (up from 1684)
+Completion status: 104/203 tasks passing (task 104 completed)
+
+Verification:
+- npm run check: 1690 tests, 0 lint errors, 0 format errors
+- npm run build: clean

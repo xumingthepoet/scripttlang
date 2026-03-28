@@ -37,7 +37,12 @@ import { lowerToIr } from "../ir/lower.js";
 import type { ModuleMeta } from "../ir/types.js";
 import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import { emptyEnv, type Env } from "../env/index.js";
-import { evaluate, makeCompileCtx, lowerQuote } from "../eval/index.js";
+import {
+  evaluate,
+  makeCompileCtx,
+  lowerQuote,
+  EvalCodeError,
+} from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
 import { vNull } from "../value/types.js";
 
@@ -426,11 +431,25 @@ async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
 
 /** Convert a caught error into a PipelineDiagnostic.
  *  The error may be a CompileError { message, span } plain object (from lower.ts)
- *  or a standard JS Error. */
+ *  or a standard JS Error.  For EvalCodeError (Task 104), also surface the
+ *  script id, source file, and call stack for full runtime context. */
 function diagFromError(
   err: unknown,
   severity: "error" | "warning" | "info",
 ): PipelineDiagnostic {
+  // Handle EvalCodeError with full script/span/callStack context (Task 104).
+  if (err instanceof EvalCodeError) {
+    return {
+      message: err.message,
+      severity,
+      line: err.span.line,
+      col: err.span.col,
+      offset: err.span.offset,
+      sourceFile: err.sourceFile,
+      scriptId: err.scriptId,
+      callStack: err.callStack,
+    };
+  }
   // Handle CompileError plain objects (thrown by lower.ts)
   if (err !== null && typeof err === "object" && "span" in err) {
     const span = err.span as { line?: number; col?: number; offset?: number };
