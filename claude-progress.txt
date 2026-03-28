@@ -5075,3 +5075,33 @@ Completion status: 130/203 tasks passing
 Verification:
 - npm run check: 1837 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 130 — unified choice numbering across static and dynamic options
+Date: 2026-03-28
+
+Task 130: Assign unified choice numbering across static option and dynamic options branches in source order.
+
+Implementation:
+- The CHOICE expansion already assigns unified numbering: choices are numbered in source
+  order (first <option> or <options> = 1, second = 2, etc.). Static and dynamic
+  options share one numbering sequence, not separate ones.
+- Added 6 tests verifying:
+  - Only dynamic: choices start at 1
+  - Only static: choices are 1..N
+  - Mixed static+dynamic: dynamic continues after static
+  - Mixed dynamic+static: numbering follows source order
+  - Two dynamic only: choices 1 and 2
+  - Total count = static + dynamic
+  - Input bind consistent across all branches
+
+Key insight: unified numbering means the choice number is simply the 1-based index of
+each option branch in source order. The staticCount is the count of preceding <option>
+nodes; dynamic options get their number as staticCount + 1 + offset.
+
+7 new tests added (6 Task 130 + 1 reused from Task 129).
+Tests: 1844 passing (up from 1837)
+Completion status: 131/203 tasks passing
+
+Verification:
+- npm run check: 1844 tests, 0 lint errors, 0 format errors
+- npm run build: clean
