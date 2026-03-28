@@ -162,9 +162,6 @@ function _makeAttrs(
   return Object.freeze(Object.freeze(new Map<Symbol, AttrValue>(entries)));
 }
 
-/** Name of the stdlib.choice macro (kernel stdlib). */
-const STDLIB_CHOICE_NAME = "stdlib.choice";
-
 /**
  * Check structural equality of two QAST nodes for fixpoint detection.
  * Two nodes are equal if they have the same kind, attrs, children, and span.

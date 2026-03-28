@@ -1102,7 +1102,9 @@ describe("Task 24: quote/unquote normalization", () => {
   });
 
   it("function body with direct code child contains no quote nodes", () => {
-    const result = parseNormalize(`<module name="M"><function name="f">1</function></module>`);
+    const result = parseNormalize(
+      `<module name="M"><function name="f">1</function></module>`,
+    );
     const kinds = collectKinds(result);
     expect(kinds).not.toContain(QAST_KIND.QUOTE);
     expect(kinds).toContain(QAST_KIND.FUNCTION);
@@ -1410,7 +1412,9 @@ describe("normalize: code-surface normalization in return code attribute", () =>
     const scriptNode = moduleNode.children.find(
       (c) => c.kind === QAST_KIND.SCRIPT,
     )!;
-    const retNode = scriptNode.children.find((c) => c.kind === QAST_KIND.RETURN);
+    const retNode = scriptNode.children.find(
+      (c) => c.kind === QAST_KIND.RETURN,
+    );
     return retNode?.attrs.get("code") as string | undefined;
   }
 

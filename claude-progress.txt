@@ -5334,3 +5334,39 @@ Verification:
 Next task: Task 138 (first unfinished task after 137)
 
 Completion status: 138/208 tasks passing
+
+Session 4: Repair Tasks 134-137 route and semantics
+Date: 2026-03-28
+
+What I accomplished:
+- Repaired Task 134 so function bodies are treated as a single direct CodeChunk
+  instead of preserving legacy compile-block-shaped semantics in the evaluator.
+- Tightened validation: <function> now permits at most one direct CODE child,
+  and added regression coverage for multiple CODE children.
+- Removed old function-as-compile-block assumptions from evaluator/type comments
+  and updated normalize/lower/pipeline tests that still modeled quote/return or
+  compile_block semantics inside function bodies.
+- Repaired Task 135 by lowering surface <choice> directly to the ordinary
+  `call script="stdlib.choice"` form before expansion, eliminating the dedicated
+  expand-time CHOICE rewrite branch.
+- Repaired Task 136 by loading stdlib macros when `<require module="stdlib"/>`
+  is actually expanded, rather than pre-registering them from a static scan.
+- Added regression coverage proving a macro can inject `<require module="stdlib"/>`
+  before a later <choice> and still activate stdlib expansion through the normal
+  require path.
+- Completed Task 137 with regression checks that prove surface <choice> is routed
+  through ordinary macro resolution and can be intercepted by a user-defined
+  `stdlib.choice` macro instead of a compiler-reserved builtin path.
+
+Commits:
+- 0f57306 Fix Task 134 function inline code semantics
+- c771d4c Fix Task 135/136 choice macro routing
+
+Verification:
+- Targeted function-body tests: `npm test -- --run src/validate/index.test.ts src/qast/lower.test.ts src/eval/index.test.ts src/normalize/index.test.ts src/pipeline/pipeline.test.ts`
+- Targeted choice/stdlib tests: `npm test -- --run src/qast/lower.test.ts src/pipeline/pipeline.test.ts`
+- Final verification pending current `npm run check`
+
+Next task: Task 138 (first unfinished task after 137)
+
+Completion status: 138/208 tasks passing

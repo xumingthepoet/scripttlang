@@ -1379,8 +1379,10 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
       `<module name="M"><function name="f"><quote><code>1</code></quote></function></module>`,
     );
     expect(
-      result.diagnostics.some((d) =>
-        d.message.includes("function") && d.message.includes("expected one of: code"),
+      result.diagnostics.some(
+        (d) =>
+          d.message.includes("function") &&
+          d.message.includes("expected one of: code"),
       ),
     ).toBe(true);
   });
@@ -7164,15 +7166,6 @@ describe("Task 130: unified choice numbering across static and dynamic options",
 });
 
 describe("Task 135: choice uses the ordinary macro invocation route", () => {
-  function findFirstGroup(node: QAst): QAst | undefined {
-    if (node.kind === "group") return node;
-    for (const child of node.children as QAst[]) {
-      const found = findFirstGroup(child);
-      if (found) return found;
-    }
-    return undefined;
-  }
-
   function countScriptCalls(node: QAst, scriptName: string): number {
     let count = 0;
     const walkScriptBody = (inner: QAst) => {

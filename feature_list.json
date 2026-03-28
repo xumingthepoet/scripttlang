@@ -1616,7 +1616,7 @@
       "Step 2: Execute the relevant macro expansion, validation, and targeted test pipeline and inspect the resulting expanded AST or failure diagnostics.",
       "Step 3: Assert that new high-level sugar must go through the ordinary macro or standard-library path rather than compiler-reserved special cases."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",
