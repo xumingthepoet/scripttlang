@@ -5686,3 +5686,24 @@ What I accomplished:
 Next task: Task 162 (first remaining task in list)
 
 Completion status: 162/209 tasks passing
+
+Session 9 (continued 5): Complete Task 162 - keep alias, import, require, and use out of normalized AST and core IR
+Date: 2026-03-29
+
+What I accomplished:
+- Task was already fully implemented via the pipeline architecture:
+  * Expand phase: alias/import/require/use all consumed, returning empty output
+  * Normalize: ALIAS/IMPORT/REQUIRE/USE → SKIP (removed from normalized AST)
+  * IR lowering: no case for directives → default: skip (not in IR)
+  * validateNormalizedAst: isNormalizedCoreNode excludes directives
+- Added 5 comprehensive integration tests:
+  * Full pipeline with all four directive types → no directive nodes in normalizedAst
+  * IR: only valid core instruction kinds present (no directive kinds)
+  * Directive effects preserved in compileEnv (aliases, imports, required modules)
+  * use directive: expands and injects content but use node itself removed
+  * validateNormalizedAst: allCoreNodes=true after directive processing
+- Verified: 1975 tests pass (up from 1970), build clean, lint clean, format clean
+
+Next task: Task 163 (first remaining task in list)
+
+Completion status: 163/209 tasks passing
