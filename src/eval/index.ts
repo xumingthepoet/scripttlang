@@ -77,6 +77,8 @@ import {
   isCallableBound,
   getCallable,
   getValue,
+  getCallerContext,
+  callerRefName,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -1530,6 +1532,13 @@ async function lowerQuoteNode(
       } else {
         value = vNull();
       }
+    } else if (code === "__CALLER__") {
+      // Task 119: __CALLER__ is the caller's module name, readable inside
+      // macro bodies without needing a working Rhai evalCode (which is a no-op
+      // in the expand phase).  We look it up directly from env.caller.
+      const caller = getCallerContext(ctx.env);
+      const callerName = callerRefName(caller);
+      value = vString(callerName ?? "null");
     } else {
       const bound = getValue(ctx.env, code);
       if (bound !== undefined && isAst(bound)) {

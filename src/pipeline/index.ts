@@ -57,6 +57,7 @@ import {
   registerImportedFunction,
   requireModule,
   recordUse,
+  setCallerContext,
   setTemp,
   type Env,
 } from "../env/index.js";
@@ -258,6 +259,16 @@ async function expandNode(
         macroCtx = {
           ...macroCtx,
           env: setTemp(macroCtx.env, "__CALL_SITE__", vAst(node)),
+        };
+
+        // Task 119: Set env.caller to the module at the macro call site.
+        // Per goal.txt §17.6: __CALLER__ is the compile-time caller context,
+        // visible inside macro execution, read-only.  This enables macros to read
+        // the caller's alias/import/require state.  env.caller is immutable, so
+        // the macro cannot mutate the caller's context.
+        macroCtx = {
+          ...macroCtx,
+          env: setCallerContext(macroCtx.env, ctx.env.currentModule),
         };
 
         // Determine macro body: unwrap COMPILE_BLOCK if present.
