@@ -325,11 +325,14 @@ function lowerElement(
       // Inline code text (non-whitespace text directly inside <function>) is
       // converted to a single CODE child. Element children are lowered normally
       // (validation in validate/index.ts will reject disallowed children).
+      // Direct text children must NOT also lower to QText nodes here, otherwise
+      // the same inline function body appears twice with conflicting shapes.
       // Whitespace-only text (from multi-line XML formatting) is ignored.
       const inlineCode = extractTextContent(el);
       const hasNonWhitespace =
         inlineCode !== undefined && !/^\s*$/.test(inlineCode);
-      const items = lowerBody(el.children, sourceFile, insideQuote);
+      const nonTextChildren = el.children.filter((child) => !isText(child));
+      const items = lowerBody(nonTextChildren, sourceFile, insideQuote);
       // If there is non-whitespace inline text, prepend a CODE node as the body.
       if (hasNonWhitespace) {
         const codeNode = makeNode(

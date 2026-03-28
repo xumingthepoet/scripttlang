@@ -39,6 +39,7 @@ import { compileSource } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import type { IrSpan } from "../ir/types.js";
+import { STDLIB_SOURCE } from "../stdlib/index.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Positive: all five artifacts are produced
@@ -7474,6 +7475,42 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
       (n) => n.attrs.get("script") === "stdlib.choice",
     );
     expect(callsToStdlib).toHaveLength(1);
+  });
+
+  it("Task 140: macros can inspect and construct Ast values through ordinary evaluator primitives", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="dup_text">
+          <quote>
+            <unquote code='(() => {
+              const textNode = __arg_0__;
+              const textValue = __ast_op__("attr", textNode, "text");
+              return __ast_op__("construct", "group", {}, [
+                __ast_op__("construct", "text", { text: "copy:" + textValue }, []),
+              ]);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main">
+          <call script="dup_text"><text>hello</text></call>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const copiedTexts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text" as const) === "copy:hello",
+    );
+    expect(copiedTexts).toHaveLength(1);
+  });
+
+  it("Task 140_1: stdlib choice source no longer uses __expand_choice__", () => {
+    expect(STDLIB_SOURCE).toContain('__ast_op__("construct"');
+    expect(STDLIB_SOURCE).not.toContain("__expand_choice__");
   });
 
   it("Task 137: a user-defined stdlib module macro can intercept surface choice", async () => {

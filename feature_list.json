@@ -1776,7 +1776,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies let macros construct, inspect, and transform Ast values through ordinary evaluator primitives."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "140_1",
@@ -1787,7 +1787,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST plus the helper registration path used during expansion.",
       "Step 3: Assert that `choice` reaches the same expanded core-node behavior without relying on `__expand_choice__` or any other choice-specific JavaScript helper."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 141,

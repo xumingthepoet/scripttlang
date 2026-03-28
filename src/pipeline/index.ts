@@ -20,9 +20,8 @@
  * pipeline and returns all five artifacts.  Each artifact is stable and
  * reproducible for the same source input.
  *
- * Macro expansion (§20) is not yet implemented; the expanded AST is
- * currently a structural copy of the parsed AST.  The pipeline still
- * produces all artifacts, just with macro expansion as a no-op pass.
+ * Macro expansion (§20) runs in the shared QAST loop and now uses the same
+ * JS-backed compile evaluator interface as compile-time registration.
  *
  * Design decisions:
  *   - The pipeline is pure: no mutation of input, deterministic output.
@@ -46,8 +45,6 @@ import {
   isFunction,
   isMacro,
   isScript,
-  isOption,
-  isOptions,
 } from "../qast/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { parseXml } from "../parser/index.js";
@@ -80,12 +77,11 @@ import {
   makeCallableAwareHandlers,
   lowerQuote,
   escapeToAst,
-  registerJsHelper,
   EvalCodeError,
 } from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
 import type { Value } from "../value/types.js";
-import { vAst, vList, vNull, vString } from "../value/types.js";
+import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
@@ -108,26 +104,6 @@ import { vAst, vList, vNull, vString } from "../value/types.js";
 async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
   let current = root;
   let ctx = makeExpandCtx(compileEnv);
-
-  // Task 136: Register __expand_choice__ JavaScript helper so stdlib.choice macro
-  // can invoke expandChoiceMacroArg via <unquote code="__expand_choice__(__arg_0__)"/>
-  // without needing a working Rhai evalCode in the expand phase.
-  //
-  // vAst is the identity function (VAst = QAst): the macro argument QAst is passed
-  // through directly as the VAst value.
-  registerJsHelper("__expand_choice__", (args) => {
-    const choiceArg = args[0];
-    // choiceArg IS the choice node QAst (vAst is the identity function: VAst = QAst)
-    if (
-      typeof choiceArg === "object" &&
-      choiceArg !== null &&
-      "kind" in choiceArg
-    ) {
-      // It's a QAst node — invoke expandChoiceMacroArg and wrap result in vAst
-      return vAst(expandChoiceMacroArg(choiceArg as QAst));
-    }
-    return vNull();
-  });
 
   let changed = true;
   let iterations = 0;
@@ -237,387 +213,6 @@ function propagateOuterArgs(fromCtx: EvalCtx, toCtx: EvalCtx): EvalCtx {
   };
 }
 
-function expandChoiceMacroArg(choiceNode: QAst): QAst {
-  const prompt = (choiceNode.attrs.get("prompt") as string | undefined) ?? "> ";
-  const choiceSpan = choiceNode.meta.span;
-  const callSite = {
-    line: choiceSpan.start.line,
-    col: choiceSpan.start.col,
-    offset: choiceSpan.offsets.start,
-  };
-
-  const expanded: QAst[] = [];
-
-  expanded.push({
-    id: _nextExpId(),
-    kind: QAST_KIND.TEXT,
-    head: QAST_KIND.TEXT,
-    attrs: _makeAttrs([["tag" as Symbol, "autosave"]]),
-    children: Object.freeze([]) as readonly QAst[],
-    meta: Object.freeze({
-      span: choiceSpan,
-      origin: {
-        _tag: "macro" as const,
-        macroName: "choice",
-        callSite,
-      },
-    }),
-  } as QAst);
-
-  expanded.push({
-    id: _nextExpId(),
-    kind: QAST_KIND.TEXT,
-    head: QAST_KIND.TEXT,
-    attrs: _makeAttrs([["text" as Symbol, prompt]]),
-    children: Object.freeze([]) as readonly QAst[],
-    meta: Object.freeze({
-      span: choiceSpan,
-      origin: {
-        _tag: "macro" as const,
-        macroName: "choice",
-        callSite,
-      },
-    }),
-  } as QAst);
-
-  const staticOptions: QAst[] = [];
-  const dynamicOptions: QAst[] = [];
-  for (const child of choiceNode.children) {
-    if (isOption(child)) {
-      staticOptions.push(child);
-    } else if (isOptions(child)) {
-      dynamicOptions.push(child);
-    }
-  }
-  const staticCount = staticOptions.length;
-
-  for (let i = 0; i < staticOptions.length; i++) {
-    const opt = staticOptions[i]!;
-    const optText =
-      (opt.attrs.get("text") as string | undefined) ?? `Option ${i + 1}`;
-    expanded.push({
-      id: _nextExpId(),
-      kind: QAST_KIND.TEXT,
-      head: QAST_KIND.TEXT,
-      attrs: _makeAttrs([["text" as Symbol, `${i + 1}. ${optText}`]]),
-      children: Object.freeze([]) as readonly QAst[],
-      meta: Object.freeze({
-        span: choiceSpan,
-        origin: { _tag: "macro" as const, macroName: "choice", callSite },
-      }),
-    } as QAst);
-  }
-
-  expanded.push({
-    id: _nextExpId(),
-    kind: QAST_KIND.INPUT,
-    head: QAST_KIND.INPUT,
-    attrs: _makeAttrs([
-      ["bind" as Symbol, "__choice__"],
-      ["prompt" as Symbol, "> "],
-    ]),
-    children: Object.freeze([]) as readonly QAst[],
-    meta: Object.freeze({
-      span: choiceSpan,
-      origin: { _tag: "macro" as const, macroName: "choice", callSite },
-    }),
-  } as QAst);
-
-  for (let i = 0; i < staticOptions.length; i++) {
-    const opt = staticOptions[i]!;
-    const optGoto = opt.attrs.get("goto") as string | undefined;
-    const ifChildren: QAst[] = [];
-
-    for (const optChild of opt.children) {
-      if (optChild.kind === QAST_KIND.GOTO && optGoto) {
-        ifChildren.push({
-          id: _nextExpId(),
-          kind: QAST_KIND.GOTO,
-          head: QAST_KIND.GOTO,
-          attrs: _makeAttrs([["script" as Symbol, optGoto]]),
-          children: Object.freeze([]) as readonly QAst[],
-          meta: Object.freeze({
-            span: choiceSpan,
-            origin: {
-              _tag: "macro" as const,
-              macroName: "choice",
-              callSite,
-            },
-          }),
-        } as QAst);
-      } else {
-        ifChildren.push(optChild);
-      }
-    }
-
-    if (optGoto && ifChildren.length === 0) {
-      ifChildren.push({
-        id: _nextExpId(),
-        kind: QAST_KIND.GOTO,
-        head: QAST_KIND.GOTO,
-        attrs: _makeAttrs([["script" as Symbol, optGoto]]),
-        children: Object.freeze([]) as readonly QAst[],
-        meta: Object.freeze({
-          span: choiceSpan,
-          origin: {
-            _tag: "macro" as const,
-            macroName: "choice",
-            callSite,
-          },
-        }),
-      } as QAst);
-    }
-
-    expanded.push({
-      id: _nextExpId(),
-      kind: QAST_KIND.IF,
-      head: QAST_KIND.IF,
-      attrs: _makeAttrs([["when" as Symbol, `__choice__ == ${i + 1}`]]),
-      children: Object.freeze([
-        {
-          id: _nextExpId(),
-          kind: QAST_KIND.COMPILE_BLOCK,
-          head: QAST_KIND.COMPILE_BLOCK,
-          attrs: _makeAttrs([]),
-          children: Object.freeze(ifChildren),
-          meta: Object.freeze({ span: choiceSpan }),
-        },
-      ]) as readonly QAst[],
-      meta: Object.freeze({
-        span: choiceSpan,
-        origin: {
-          _tag: "macro" as const,
-          macroName: "choice",
-          callSite,
-        },
-      }),
-    } as QAst);
-  }
-
-  for (let di = 0; di < dynamicOptions.length; di++) {
-    const dOpt = dynamicOptions[di]!;
-    const fromExpr = (dOpt.attrs.get("from") as string | undefined) ?? "[]";
-    const asName = (dOpt.attrs.get("as") as string | undefined) ?? "item";
-    const dynStart = staticCount + 1;
-    const offset = di;
-
-    const itemIfChildren = [...dOpt.children];
-    const ifNode: QAst = {
-      id: _nextExpId(),
-      kind: QAST_KIND.IF,
-      head: QAST_KIND.IF,
-      attrs: _makeAttrs([
-        ["when" as Symbol, `__choice__ == ${dynStart + offset}`],
-      ]) as ReadonlyMap<Symbol, AttrValue>,
-      children: Object.freeze([
-        {
-          id: _nextExpId(),
-          kind: QAST_KIND.COMPILE_BLOCK,
-          head: QAST_KIND.COMPILE_BLOCK,
-          attrs: _makeAttrs([]) as ReadonlyMap<Symbol, AttrValue>,
-          children: Object.freeze(itemIfChildren),
-          meta: Object.freeze({ span: choiceSpan }),
-        },
-      ]) as readonly QAst[],
-      meta: Object.freeze({
-        span: choiceSpan,
-        origin: {
-          _tag: "macro" as const,
-          macroName: "choice",
-          callSite,
-        },
-      }),
-    } as QAst;
-
-    const forEachBodyBlock: QAst = {
-      id: _nextExpId(),
-      kind: QAST_KIND.COMPILE_BLOCK,
-      head: QAST_KIND.COMPILE_BLOCK,
-      attrs: _makeAttrs([]) as ReadonlyMap<Symbol, AttrValue>,
-      children: Object.freeze([ifNode]),
-      meta: Object.freeze({ span: choiceSpan }),
-    } as QAst;
-
-    expanded.push({
-      id: _nextExpId(),
-      kind: QAST_KIND.FOR_EACH,
-      head: QAST_KIND.FOR_EACH,
-      attrs: _makeAttrs([
-        ["as" as Symbol, asName],
-        ["from" as Symbol, fromExpr],
-      ]) as ReadonlyMap<Symbol, AttrValue>,
-      children: Object.freeze([forEachBodyBlock]),
-      meta: Object.freeze({
-        span: choiceSpan,
-        origin: {
-          _tag: "macro" as const,
-          macroName: "choice",
-          callSite,
-        },
-      }),
-    } as QAst);
-  }
-
-  return {
-    id: _nextExpId(),
-    kind: QAST_KIND.GROUP,
-    head: QAST_KIND.GROUP,
-    attrs: _makeAttrs([]),
-    children: Object.freeze(expanded),
-    meta: Object.freeze({
-      span: choiceSpan,
-      origin: {
-        _tag: "macro" as const,
-        macroName: "choice",
-        callSite,
-      },
-    }),
-  };
-}
-
-function splitTopLevelOperator(
-  code: string,
-  operator: string,
-): [string, string] | undefined {
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let quote: '"' | "'" | "`" | null = null;
-
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i]!;
-    if (quote !== null) {
-      if (ch === "\\") {
-        i++;
-        continue;
-      }
-      if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") parenDepth++;
-    else if (ch === ")") parenDepth--;
-    else if (ch === "[") bracketDepth++;
-    else if (ch === "]") bracketDepth--;
-    else if (ch === "{") braceDepth++;
-    else if (ch === "}") braceDepth--;
-
-    if (
-      parenDepth === 0 &&
-      bracketDepth === 0 &&
-      braceDepth === 0 &&
-      code.startsWith(operator, i)
-    ) {
-      return [code.slice(0, i).trim(), code.slice(i + operator.length).trim()];
-    }
-  }
-
-  return undefined;
-}
-
-function splitTopLevelCommaSeparated(code: string): string[] {
-  const parts: string[] = [];
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let braceDepth = 0;
-  let quote: '"' | "'" | "`" | null = null;
-  let start = 0;
-
-  for (let i = 0; i <= code.length; i++) {
-    const ch = i < code.length ? code[i]! : ",";
-    if (quote !== null) {
-      if (ch === "\\") {
-        i++;
-        continue;
-      }
-      if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") parenDepth++;
-    else if (ch === ")") parenDepth--;
-    else if (ch === "[") bracketDepth++;
-    else if (ch === "]") bracketDepth--;
-    else if (ch === "{") braceDepth++;
-    else if (ch === "}") braceDepth--;
-
-    if (
-      ch === "," &&
-      parenDepth === 0 &&
-      bracketDepth === 0 &&
-      braceDepth === 0
-    ) {
-      const part = code.slice(start, i).trim();
-      if (part.length > 0) parts.push(part);
-      start = i + 1;
-    }
-  }
-
-  return parts;
-}
-
-function parseQuotedString(code: string): string | undefined {
-  const trimmed = code.trim();
-  if (trimmed.length < 2) return undefined;
-  const quote = trimmed[0];
-  if (
-    (quote !== '"' && quote !== "'") ||
-    trimmed[trimmed.length - 1] !== quote
-  ) {
-    return undefined;
-  }
-  let result = "";
-  for (let i = 1; i < trimmed.length - 1; i++) {
-    const ch = trimmed[i]!;
-    if (ch === "\\" && i + 1 < trimmed.length - 1) {
-      result += trimmed[i + 1]!;
-      i++;
-      continue;
-    }
-    result += ch;
-  }
-  return result;
-}
-
-function valueEquals(left: Value, right: Value): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return left === right;
-  if (typeof left !== "object" || typeof right !== "object") {
-    return left === right;
-  }
-  if ("type" in left && "type" in right) {
-    if (left.type !== right.type) return false;
-    if (left.type === "list" && right.type === "list") {
-      if (left.elements.length !== right.elements.length) return false;
-      for (let i = 0; i < left.elements.length; i++) {
-        if (!valueEquals(left.elements[i]!, right.elements[i]!)) return false;
-      }
-      return true;
-    }
-    if (left.type === "map" && right.type === "map") {
-      if (left.keys.length !== right.keys.length) return false;
-      for (let i = 0; i < left.keys.length; i++) {
-        if (!valueEquals(left.keys[i]!, right.keys[i]!)) return false;
-        if (!valueEquals(left.values[i]!, right.values[i]!)) return false;
-      }
-      return true;
-    }
-  }
-  return false;
-}
-
 function resolveModuleName(env: Env, name: string): string | undefined {
   return (
     resolveModule(env, name) ?? (getModuleEntry(env, name) ? name : undefined)
@@ -636,63 +231,126 @@ function resolveCallableReference(env: Env, name: string) {
   return undefined;
 }
 
-function evalPipelineCode(code: string, env: Env): Value {
-  const trimmed = code.trim();
-  if (trimmed.length === 0 || trimmed === "null") return vNull();
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
+function isListValue(
+  value: unknown,
+): value is { type: "list"; elements: Value[] } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "list" &&
+    "elements" in value
+  );
+}
 
-  const eq = splitTopLevelOperator(trimmed, "==");
-  if (eq !== undefined) {
-    return valueEquals(
-      evalPipelineCode(eq[0], env),
-      evalPipelineCode(eq[1], env),
+function isMapValue(value: unknown): value is {
+  type: "map";
+  keys: readonly Value[];
+  values: readonly Value[];
+} {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    value.type === "map" &&
+    "keys" in value &&
+    "values" in value
+  );
+}
+
+function isValueObject(
+  value: unknown,
+): value is Exclude<Value, null | boolean | number | string | QAst> {
+  return (
+    isListValue(value) ||
+    isMapValue(value) ||
+    (typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      (value.type === "function_ref" || value.type === "script_ref"))
+  );
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function attrValueFromJs(value: unknown): AttrValue {
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    typeof value === "string"
+  ) {
+    return value;
+  }
+  const ast = asAstNode(value);
+  if (ast !== undefined) return ast;
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((item) => attrValueFromJs(item)));
+  }
+  return String(value);
+}
+
+function valueToJs(value: Value): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (isListValue(value)) {
+    return value.elements.map((element) => valueToJs(element));
+  }
+  if (isMapValue(value)) {
+    return new Map(
+      value.keys.map((key, index) => [
+        valueToJs(key),
+        valueToJs(value.values[index]!),
+      ]),
     );
   }
+  return value;
+}
 
-  const plus = splitTopLevelOperator(trimmed, "+");
-  if (plus !== undefined) {
-    const left = evalPipelineCode(plus[0], env);
-    const right = evalPipelineCode(plus[1], env);
-    if (typeof left === "number" && typeof right === "number") {
-      return left + right;
-    }
-    return `${left ?? ""}${right ?? ""}`;
+function jsToValue(value: unknown): Value {
+  if (value === undefined || value === null) return vNull();
+  if (
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    typeof value === "string"
+  ) {
+    return value;
   }
-
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    return Number(trimmed);
+  const ast = asAstNode(value);
+  if (ast !== undefined) return vAst(ast);
+  if (Array.isArray(value)) {
+    return vList(value.map((item) => jsToValue(item)));
   }
-
-  const quoted = parseQuotedString(trimmed);
-  if (quoted !== undefined) {
-    return quoted;
-  }
-
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    const inner = trimmed.slice(1, -1).trim();
-    if (inner.length === 0) return vList([]);
-    return vList(
-      splitTopLevelCommaSeparated(inner).map((part) =>
-        evalPipelineCode(part, env),
-      ),
+  if (value instanceof Map) {
+    return vMap(
+      [...value.entries()].map(([key, entryValue]) => [
+        jsToValue(key),
+        jsToValue(entryValue),
+      ]),
     );
   }
-
-  if (trimmed === "__MODULE__") {
-    return env.currentModule?.name ?? vNull();
+  if (isValueObject(value)) {
+    return value;
   }
-
-  if (trimmed === "__CALLER__") {
-    return env.caller?.name ?? vNull();
+  if (isPlainObject(value)) {
+    return vMap(
+      Object.entries(value).map(([key, entryValue]) => [
+        key,
+        jsToValue(entryValue),
+      ]),
+    );
   }
-
-  const bound = getValue(env, trimmed);
-  if (bound !== undefined) {
-    return bound;
-  }
-
   return vNull();
+}
+
+function normalizePipelineCodeSurface(code: string): string {
+  return code
+    .replace(/\bLTE\b/g, "<=")
+    .replace(/\bLT\b/g, "<")
+    .replace(/\bAND\b/g, "&&");
 }
 
 function resolveAstOpArg(arg: unknown, env: Env): unknown {
@@ -725,15 +383,10 @@ function coerceAstChildren(value: unknown): readonly QAst[] {
         .filter((item): item is QAst => item !== undefined),
     );
   }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    value.type === "list"
-  ) {
+  if (isListValue(value)) {
     return Object.freeze(
       value.elements
-        .map((item) => asAstNode(item))
+        .map((item: Value) => asAstNode(item))
         .filter((item): item is QAst => item !== undefined),
     );
   }
@@ -744,6 +397,29 @@ function coerceAstChildren(value: unknown): readonly QAst[] {
 function coerceConstructAttrs(value: unknown): ReadonlyMap<Symbol, AttrValue> {
   if (value instanceof Map) {
     return _makeAttrs([...value.entries()] as [Symbol, AttrValue][]);
+  }
+  if (Array.isArray(value)) {
+    return _makeAttrs(
+      value
+        .filter(
+          (entry): entry is [string, unknown] =>
+            Array.isArray(entry) &&
+            entry.length >= 2 &&
+            typeof entry[0] === "string",
+        )
+        .map(([key, entryValue]) => [
+          key as Symbol,
+          attrValueFromJs(entryValue),
+        ]),
+    );
+  }
+  if (isPlainObject(value)) {
+    return _makeAttrs(
+      Object.entries(value).map(([key, entryValue]) => [
+        key as Symbol,
+        attrValueFromJs(entryValue),
+      ]),
+    );
   }
   return _makeAttrs([]);
 }
@@ -767,6 +443,39 @@ function makeAstPrimitiveNode(
     meta: Object.freeze({
       span,
       origin: { _tag: "compiler" as const, reason: "ast_op" },
+    }),
+  }) as QAst;
+}
+
+function macroCallSite(node: QAst): {
+  line: number;
+  col: number;
+  offset: number;
+} {
+  return {
+    line: node.meta.span.start.line,
+    col: node.meta.span.start.col,
+    offset: node.meta.span.offsets.start,
+  };
+}
+
+function tagMacroOrigin(
+  node: QAst,
+  macroName: string,
+  callSite: { line: number; col: number; offset: number },
+): QAst {
+  return Object.freeze({
+    ...node,
+    children: Object.freeze(
+      node.children.map((child) => tagMacroOrigin(child, macroName, callSite)),
+    ),
+    meta: Object.freeze({
+      ...node.meta,
+      origin: {
+        _tag: "macro" as const,
+        macroName,
+        callSite,
+      },
     }),
   }) as QAst;
 }
@@ -825,6 +534,73 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
   }
 }
 
+function makePipelineJsScope(env: Env) {
+  const locals = new Map<string, unknown>();
+  const astOp = (op: string, ...args: unknown[]) =>
+    valueToJs(handlePipelineAstOp(op, args, env));
+
+  return new Proxy(Object.create(null) as Record<string, unknown>, {
+    has(_target, prop) {
+      if (typeof prop !== "string") return false;
+      if (locals.has(prop)) return true;
+      if (prop === "__ast_op__" || prop === "undefined") return true;
+      if (getValue(env, prop) !== undefined) return true;
+      return prop in globalThis;
+    },
+    get(_target, prop) {
+      if (prop === Symbol.unscopables) return undefined;
+      if (typeof prop !== "string") return undefined;
+      if (locals.has(prop)) return locals.get(prop);
+      if (prop === "__ast_op__") return astOp;
+      if (prop === "undefined") return undefined;
+      const bound = getValue(env, prop);
+      if (bound !== undefined) return valueToJs(bound);
+      const globalValue = (globalThis as Record<string, unknown>)[prop];
+      return globalValue;
+    },
+    set(_target, prop, value) {
+      if (typeof prop === "string") {
+        locals.set(prop, value);
+        return true;
+      }
+      return false;
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: locals.get(prop),
+      };
+    },
+  });
+}
+
+const PIPELINE_JS_EVAL = new Function(
+  "__scope",
+  "__code",
+  "const source = __code; with (__scope) { return eval(source); }",
+) as (scope: object, code: string) => unknown;
+
+function evalPipelineCode(code: string, env: Env): Value {
+  const normalized = normalizePipelineCodeSurface(code).trim();
+  if (normalized.length === 0) return vNull();
+  const scope = makePipelineJsScope(env);
+  try {
+    const result = PIPELINE_JS_EVAL(scope, normalized);
+    return jsToValue(result);
+  } catch (error) {
+    // Compile/macro evaluation has historically been permissive about missing
+    // bindings inside quoted helpers and metadata expressions. Keep that
+    // compatibility while the pipeline moves to JS-backed embedded code.
+    if (error instanceof ReferenceError || error instanceof SyntaxError) {
+      return vNull();
+    }
+    throw error;
+  }
+}
+
 function makePipelineCtx(env: Env, phase: "compile" | "macro"): EvalCtx {
   const extraHandlers = Object.freeze({
     lookupCallable: (name: string, currentEnv: Env) =>
@@ -872,8 +648,9 @@ async function ensureBuiltinModuleLoaded(
 
 /**
  * Create the evaluation context used during the expand phase.
- * Uses compile capabilities (quote/unquote allowed) with no-op code evaluation
- * (unquote results are escaped as null/code nodes in the no-op case).
+ * Uses compile capabilities (quote/unquote allowed) with the same JS-backed
+ * evalCode handler used by compile evaluation, so macros can inspect and build
+ * AST through ordinary evaluator primitives during expansion.
  *
  * Task 108: Also uses compileEnv so macro lookups are available during expansion.
  */
@@ -985,6 +762,11 @@ async function expandNode(
         macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
           ? (macroNode.children[0] as QAst).children
           : macroNode.children;
+      const macroName =
+        (macroNode.attrs.get("name") as string | undefined) ??
+        scriptName ??
+        "<macro>";
+      const callSite = macroCallSite(node);
       // Use current ctx.env (macros are registered in compileEnv during
       // the compile evaluation phase that ran before expand).
       // Evaluate all body children in sequence, threading the context.
@@ -993,16 +775,12 @@ async function expandNode(
       // (not just the last one from a sequence function).
       // Task 113: Validate macro body before invocation.
       // During macro registration (compile phase), non-quote children are evaluated.
-      // During macro invocation (expand phase), evalCode is a no-op → non-quote
-      // children return null.  This means a macro body with non-quote/non-unquote
-      // children silently produces empty output, which is almost certainly a bug.
-      // We detect this at invocation time by checking bodyChildren.
+      // Macro invocation still requires quoted AST output, so reject bare helper
+      // blocks here until Task 144 broadens the allowed invocation model.
       const nonQuoteChildren = bodyChildren.filter(
         (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
       );
       if (nonQuoteChildren.length > 0) {
-        const macroName =
-          (macroNode.attrs.get("name") as string | undefined) ?? scriptName;
         throw new Error(
           `Macro "${macroName}" has non-<quote> body children (${nonQuoteChildren.length}). ` +
             `Macro bodies must produce AST via <quote>. ` +
@@ -1030,7 +808,11 @@ async function expandNode(
             childAst.children,
             childCtx,
           );
-          allNodes.push(...childNodes);
+          allNodes.push(
+            ...childNodes.map((expandedNode) =>
+              tagMacroOrigin(expandedNode, macroName, callSite),
+            ),
+          );
           currentCtx = childCtx2;
         }
       }
@@ -1107,8 +889,8 @@ async function expandNode(
 
   // ── import: compile-time function import — mutate env, remove from output ─
   // Per goal.txt §20.7 and Task 110: import is a compile-env mutation during
-  // expansion.  The lookupCallable handler is a no-op in the expand phase, so
-  // import has no effect here beyond disappearing from the output.
+  // expansion. The pipeline now resolves imports through the same compile/macro
+  // handlers used elsewhere, so imported functions become visible to later items.
   if (isImport(node)) {
     const fn = node.attrs.get("function") as string | undefined;
     const from = node.attrs.get("from") as string | undefined;
