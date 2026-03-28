@@ -4594,3 +4594,37 @@ Completion status: 112/203 tasks passing
 Verification:
 - npm run check: 1748 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 113 — reject non-QAST macro results with compile errors
+Date: 2026-03-28
+
+Task 113: Reject macro results that are not valid QAST Ast values with
+compile errors that name the offending macro.
+
+Implementation:
+- Added Task 113 validation in src/pipeline/index.ts (macro invocation)
+- Before processing body children, check if any are non-quote/non-unquote.
+  During expand phase, evalCode is a no-op (returns null), so non-quote
+  children would silently produce empty output. Detection throws a
+  descriptive error naming the offending macro.
+- Added 6 Task 113 tests covering:
+  1. Valid macro with <quote> body accepted
+  2. Macro with <code>42</code> (scalar, non-quote) rejected
+  3. Macro with <code>"hello"</code> (string) rejected
+  4. Macro with bare non-quote children rejected
+  5. Empty-body macro (no children) accepted — empty output is valid
+  6. Error names the correct macro in multi-macro module
+
+Bugs found during testing:
+- countCallsInScripts helper missing from Task 113 describe block → added
+- Test XML typo: </call> instead of </script> → fixed
+- <text> node in compile_block fails capability check → changed to <code>
+  which is valid in compile phase but still triggers Task 113 validation
+
+Tests: 1754 passing (up from 1748)
+Completion status: 113/203 tasks passing
+
+Verification:
+- npm run check: 1754 tests, 0 lint errors, 0 format errors
+- npm run build: clean
