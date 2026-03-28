@@ -3751,6 +3751,158 @@ describe("Task 115: reject unquote outside quote, attribute-level unquote, and u
     expect(errors).toHaveLength(0);
   });
 });
+
+describe("Task 113: quote gives macros/helpers first-class Ast values from XML subtrees", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Quote gives macros first-class Ast values from XML subtrees ─────────────
+
+  it("quote captures XML subtree as a first-class Ast value — macro receives and returns it", async () => {
+    // A macro uses <quote> to capture its argument (an XML subtree passed via
+    // <call> children) as a first-class Ast value.  The Ast has id/kind/children,
+    // making it inspectable and transformable by macro code.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="identity">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="identity"><text>hello</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // The macro call is resolved.
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "identity")).toBe(0);
+    // The quoted argument (TEXT node) is in the output as a first-class Ast.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("hello");
+  });
+
+  it("quote captures a complex XML subtree (with nested call) as a first-class Ast", async () => {
+    // Quote captures the full structure of an XML subtree, including nested nodes.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="capture">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="capture">
+            <group>
+              <text>part1</text>
+              <text>part2</text>
+            </group>
+          </call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "capture")).toBe(0);
+    // Both TEXT children from the GROUP are preserved.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("part1");
+    expect(texts).toContain("part2");
+  });
+
+  it("quote can capture multiple XML subtrees passed as separate macro arguments", async () => {
+    // Quote enables macros to receive multiple Ast arguments and compose them.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="concat">
+          <compile_block>
+            <quote>
+              <text>first: </text><unquote code="__arg_0__"/>
+              <text>, second: </text><unquote code="__arg_1__"/>
+            </quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="concat"><text>a</text><text>b</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "concat")).toBe(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("first: ");
+    expect(texts).toContain("a");
+    expect(texts).toContain(", second: ");
+    expect(texts).toContain("b");
+  });
+
+  it("quote with no children produces an empty Ast (valid QAST)", async () => {
+    // An empty quote is valid — produces an empty GROUP Ast.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="empty"><compile_block><quote/></compile_block></macro>
+        <script name="main"><call script="empty"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Macro call is resolved; empty quote produces no output (empty splice).
+    expect(countCallsInScripts(expanded, "empty")).toBe(0);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
