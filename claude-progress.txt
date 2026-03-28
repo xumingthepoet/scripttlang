@@ -4922,3 +4922,26 @@ Completion status: 124/203 tasks passing
 Verification:
 - npm run check: 1794 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 124 — keep local definitions higher priority than use-injected definitions
+Date: 2026-03-28
+
+Task 124: Keep local definitions higher priority than use-injected definitions in the same module body.
+
+Implementation: In the MODULE expand handler (pipeline/index.ts), when a USE node is expanded
+and produces function/macro/script definitions, filter out any that would shadow a local
+definition name. The filtering uses preExpandedLocalNames (collected from the original source
+before expanding USE injections). This ensures local definitions always win over use-injected
+definitions, regardless of source order.
+
+Key insight: preExpandedLocalNames must be collected BEFORE expanding USE nodes, not after,
+because the result (which includes injected nodes) would incorrectly include injected names
+as "local" and prevent proper filtering.
+
+5 new tests added with a helper function countInModule that walks a named module's subtree.
+Tests: 1799 passing (up from 1794)
+Completion status: 125/203 tasks passing
+
+Verification:
+- npm run check: 1799 tests, 0 lint errors, 0 format errors
+- npm run build: clean
