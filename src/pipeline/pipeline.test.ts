@@ -3180,17 +3180,17 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     expect(countQuoteNodes(expanded)).toBe(0);
   });
 
-  it("directive nodes survive the expand phase — removed only by normalize", async () => {
-    // Per goal.txt §20.7: alias/import/require/use are handled during expand.
-    // They survive the expand phase (expansion stays in QAST) but are removed
-    // by the normalize phase (not by expand).
+  it("directive nodes are removed during expand phase — treated as compile-env mutations", async () => {
+    // Per goal.txt §20.7 and Task 110: alias/import/require/use are compile-env
+    // mutations during expansion. They are processed (mutate the env) and removed
+    // from the expanded output — they never appear in expandedAst.
     const result = await compileSource(
-      `<alias as="X" from="M"/><module name="M"/>`,
+      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"/>`,
     );
     const expanded = result.expandedAst as QAst;
-    // expandedAst retains directive nodes (expand does not remove them).
-    expect(countDirectiveNodes(expanded)).toBeGreaterThanOrEqual(1);
-    // normalizedAst does NOT contain directive nodes (normalize removes them).
+    // expandedAst should have NO directive nodes (removed during expand).
+    expect(countDirectiveNodes(expanded)).toBe(0);
+    // normalizedAst also has NO directive nodes (normalize removes any that remain).
     const normalized = result.normalizedAst as QAst;
     expect(countDirectiveNodes(normalized)).toBe(0);
   });

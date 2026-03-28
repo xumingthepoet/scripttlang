@@ -32,7 +32,16 @@
  *   - Compile evaluation uses the canonical evaluate() core in compile phase.
  */
 
-import { QAST_KIND, type QAst, type Symbol, isModule } from "../qast/types.js";
+import {
+  QAST_KIND,
+  type QAst,
+  type Symbol,
+  isModule,
+  isAlias,
+  isImport,
+  isRequire,
+  isUse,
+} from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
@@ -44,6 +53,10 @@ import {
   emptyEnv,
   getCallable,
   isCallableBound,
+  registerAlias,
+  registerImportedFunction,
+  requireModule,
+  recordUse,
   type Env,
 } from "../env/index.js";
 import {
@@ -137,10 +150,17 @@ function makeExpandCtx(compileEnv: Env): EvalCtx {
  * Recursively expand a QAST node in the expand phase.
  *
  * Handles:
- *   - `quote`  → lowerQuote (unquote evaluation + splice-in)
- *   - `call`    → invoke macro if the script is registered as a macro
- *   - FILE       → expand compile block
+ *   - `quote`     → lowerQuote (unquote evaluation + splice-in)
+ *   - `call`      → invoke macro if the script is registered as a macro
+ *   - `alias`     → compile-env mutation (registerAlias), removed from output
+ *   - `import`    → compile-env mutation (registerImportedFunction), removed
+ *   - `require`   → compile-env mutation (requireModule), removed from output
+ *   - `use`       → compile-env mutation (recordUse), removed from output
+ *   - FILE        → expand compile block
  *   - Other nodes → recursively expand children
+ *
+ * Per goal.txt §20.7 and Task 110: alias/import/require/use are treated as
+ * compile-env mutations during expansion (not runtime-visible nodes).
  *
  * Returns { nodes, ctx } where nodes is a QAst[] (supports splice-in) and ctx
  * carries any accumulated environment state (for macro binding accumulation).
@@ -241,6 +261,70 @@ async function expandNode(
       children: Object.freeze(result),
     }) as QAst;
     return { nodes: [newScript], ctx: currentCtx };
+  }
+
+  // ── alias: compile-time module alias — mutate env, remove from output ─────
+  // Per goal.txt §20.7 and Task 110: alias is a compile-env mutation during
+  // expansion.  It registers the alias in the env and disappears from the output.
+  if (isAlias(node)) {
+    const as = node.attrs.get("as") as string | undefined;
+    const from = node.attrs.get("from") as string | undefined;
+    if (as && from) {
+      const newEnv = registerAlias(ctx.env, as, from);
+      return { nodes: [], ctx: { ...ctx, env: newEnv } };
+    }
+    return { nodes: [], ctx };
+  }
+
+  // ── import: compile-time function import — mutate env, remove from output ─
+  // Per goal.txt §20.7 and Task 110: import is a compile-env mutation during
+  // expansion.  The lookupCallable handler is a no-op in the expand phase, so
+  // import has no effect here beyond disappearing from the output.
+  if (isImport(node)) {
+    const fn = node.attrs.get("function") as string | undefined;
+    const from = node.attrs.get("from") as string | undefined;
+    if (fn && from) {
+      // Try to resolve through the expand context's handlers (noop in expand).
+      const resolved = ctx.handlers.resolveModule?.(from, ctx.env) ?? from;
+      const entry = ctx.handlers.lookupCallable?.(fn, ctx.env);
+      if (entry) {
+        const newEnv = registerImportedFunction(
+          ctx.env,
+          fn,
+          fn,
+          (entry as { node: QAst }).node,
+          resolved,
+        );
+        return { nodes: [], ctx: { ...ctx, env: newEnv } };
+      }
+    }
+    return { nodes: [], ctx };
+  }
+
+  // ── require: compile-time module requirement — mutate env, remove from output
+  // Per goal.txt §20.7 and Task 110: require is a compile-env mutation during
+  // expansion.  It registers the required module in the env and disappears.
+  if (isRequire(node)) {
+    const moduleName = node.attrs.get("module") as string | undefined;
+    if (moduleName) {
+      const newEnv = requireModule(ctx.env, moduleName);
+      return { nodes: [], ctx: { ...ctx, env: newEnv } };
+    }
+    return { nodes: [], ctx };
+  }
+
+  // ── use: compile-time module use — mutate env, remove from output ──────────
+  // Per goal.txt §20.7 and Task 110: use is a compile-env mutation during
+  // expansion.  It records the used module in the env and disappears.  The
+  // __using__ macro invocation is handled by the expand phase separately.
+  if (isUse(node)) {
+    const moduleName = node.attrs.get("module") as string | undefined;
+    if (moduleName) {
+      ctx.handlers.resolveModule?.(moduleName, ctx.env);
+      const newEnv = recordUse(ctx.env, moduleName);
+      return { nodes: [], ctx: { ...ctx, env: newEnv } };
+    }
+    return { nodes: [], ctx };
   }
 
   // ── FILE: expand compile block child ─────────────────────────────────────
