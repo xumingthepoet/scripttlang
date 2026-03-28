@@ -4988,3 +4988,31 @@ Completion status: 127/203 tasks passing
 Verification:
 - npm run check: 1808 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 127 — expand choice/option/options into core nodes
+Date: 2026-03-28
+
+Task 127: Expand the high-level choice form into autosave text, menu text, input, branching, and core control nodes only.
+
+Implementation:
+- Added CHOICE, OPTION, OPTIONS to QAST kinds (src/qast/types.ts)
+- Added QChoice, QOption, QOptions interfaces and isChoice/isOption/isOptions guards
+- Added element mapping and switch cases in src/qast/lower.ts
+- Added choice/option/options to SCRIPT_ITEMS validator allowlist (src/validate/index.ts)
+- Implemented CHOICE handler in expandNode (src/pipeline/index.ts):
+  - Static <option> children → <if when="__choice__ == N"> with goto rewrite
+  - Dynamic <options> children → <for_each> with nested <if> for each option
+  - Auto-synthesizes goto node when option has goto attribute but no body
+- Added 13 tests covering all expansion scenarios
+
+Key insight: CHOICE nodes are handled in the SCRIPT expand handler alongside CALL nodes.
+The choice macro is built into the expand phase (like USE), not as a source-level macro.
+Expansion produces: <text tag="autosave">, <text prompt>, <input bind="__choice__">, and branching.
+
+13 new tests added.
+Tests: 1821 passing (up from 1808)
+Completion status: 128/203 tasks passing
+
+Verification:
+- npm run check: 1821 tests, 0 lint errors, 0 format errors
+- npm run build: clean
