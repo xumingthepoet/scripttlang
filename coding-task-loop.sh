@@ -15,6 +15,7 @@ MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/re
 MINIMAX_MODEL_NAME="MiniMax-M*"
 MINIMAX_RETRY_SLEEP_SECONDS=300
 CODEX_RECOVERY_RETRY_SLEEP_SECONDS=600
+CODEX_RESUME_PROMPT_TOO_LONG_MIN_SECONDS=1200
 
 child_pid=""
 interrupted=0
@@ -57,6 +58,7 @@ Behavior:
   - Never start Claude in a dirty worktree; tracked and untracked changes are reset first.
   - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
   - If a non-resume Claude call fails with "Prompt is too long", run Codex recovery until one task frontier step is advanced.
+  - If a resume call fails with "Prompt is too long" after running for at least 20 minutes, run the same Codex recovery instead of resetting immediately.
   - Other Claude failures do not preserve local state; any dirty worktree is reset immediately before continuing.
   - If a round fails, log the error and continue directly to the next round.
 EOF
@@ -378,18 +380,39 @@ run_claude_request() {
   return "${claude_status}"
 }
 
+should_trigger_codex_overflow_recovery() {
+  local was_resume_request="$1"
+
+  if [[ "${LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE}" -ne 1 ]]; then
+    return 1
+  fi
+
+  if [[ "${was_resume_request}" -eq 0 ]]; then
+    return 0
+  fi
+
+  (( LAST_CLAUDE_REQUEST_DURATION_SECONDS >= CODEX_RESUME_PROMPT_TOO_LONG_MIN_SECONDS ))
+}
+
 run_codex_overflow_recovery() {
   local round="$1"
   local first_false_before="$2"
+  local trigger_context="$3"
+  local was_resume_request="$4"
   local codex_last_message_file=""
   local codex_status=0
   local combined_prompt_file=""
   local first_false_after=""
   local codex_final_message=""
+  local was_resume_label="no"
 
   if [[ ! -f "${CODEX_RECOVERY_PROMPT_FILE}" ]]; then
     echo "Codex recovery prompt file not found: ${CODEX_RECOVERY_PROMPT_FILE}"
     return 1
+  fi
+
+  if [[ "${was_resume_request}" -eq 1 ]]; then
+    was_resume_label="yes"
   fi
 
   while true; do
@@ -408,12 +431,13 @@ run_codex_overflow_recovery() {
 ## INCIDENT APPENDIX
 
 Round: ${round}
+Trigger context: ${trigger_context}
 Main Claude prompt: ${PROMPT_FILE}
 Resume Claude prompt: ${RESUME_PROMPT_FILE}
 Codex recovery prompt: ${CODEX_RECOVERY_PROMPT_FILE}
 Claude start time: ${LAST_CLAUDE_REQUEST_START_LABEL}
 Claude request duration: $(format_duration "${LAST_CLAUDE_REQUEST_DURATION_SECONDS}")
-Was resume request: no
+Was resume request: ${was_resume_label}
 Prompt-too-long detected: yes
 First unfinished task index before recovery: ${first_false_before}
 
@@ -444,7 +468,7 @@ $(print_feature_frontier_window)
 EOF
     } > "${combined_prompt_file}"
 
-    echo "Triggering Codex overflow recovery for round ${round}..."
+    echo "Triggering Codex overflow recovery for ${trigger_context}..."
     run_and_capture bash -lc '
       cat "$1" | codex exec \
         -m gpt-5.4 \
@@ -636,6 +660,7 @@ wait_for_minimax_quota_window() {
 for ((round = 1; round <= MAX_ROUNDS; round++)); do
   resume_count=0
   round_first_false_index=0
+  resume_handed_off_to_codex=0
 
   if [[ "${interrupted}" -ne 0 ]]; then
     echo "Interrupted before round ${round}, exiting."
@@ -651,9 +676,9 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
   round_first_false_index="$(get_first_false_task_index)"
   if ! run_claude_request "${prompt}" 1; then
-    if [[ "${LAST_CLAUDE_WAS_RESUME_REQUEST}" -eq 0 ]] && [[ "${LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE}" -eq 1 ]]; then
+    if should_trigger_codex_overflow_recovery 0; then
       echo "resume triggered: no"
-      if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}"; then
+      if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}" "round ${round}" 0; then
         echo "Codex overflow recovery could not start; exiting."
         exit 1
       fi
@@ -694,6 +719,15 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
     fi
 
     if ! run_claude_request "${resume_prompt}" 0 "${resume_session_id}"; then
+      if should_trigger_codex_overflow_recovery 1; then
+        if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}" "resume ${resume_count} after round ${round}" 1; then
+          echo "Codex overflow recovery could not start; exiting."
+          exit 1
+        fi
+        resume_handed_off_to_codex=1
+        echo "Resume ${resume_count} handed off to Codex recovery; leaving the resume loop."
+        break
+      fi
       hard_reset_worktree
       echo "Resume ${resume_count} failed; breaking resume loop and continuing to next round."
       break
@@ -707,6 +741,11 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
     resume_session_id="${CLAUDE_SESSION_ID}"
   done
+
+  if [[ "${resume_handed_off_to_codex}" -eq 1 ]]; then
+    echo "Round ${round} handed off to Codex recovery during resume; continuing to next round."
+    continue
+  fi
 
   echo "Round ${round} finished."
 done
