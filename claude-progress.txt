@@ -4525,3 +4525,42 @@ Completion status: 110/203 tasks passing
 Verification:
 - npm run check: 1738 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 111 — macro argument binding and deferred quote/unquote
+Date: 2026-03-28
+
+Task 111: Resolve and invoke macros in the compile VM with AST or Value inputs
+and AST outputs.
+
+Session started with partially implemented changes in working tree:
+- src/eval/index.ts: macro body filtering, VAst unwrapping, lowerQuote rewrite
+- src/pipeline/index.ts: propagateOuterArgs, __arg_N__ binding, MACRO case
+- src/pipeline/pipeline.test.ts: Task 111 tests, helper functions
+
+Issues found and fixed:
+1. Missing imports: getValue (from env/index.js), isAst (from value/types.js)
+   → Added both to src/eval/index.ts imports
+2. Formatting issues in debug_trace*.test.ts, temp_debug.test.ts
+   → Removed these debug files
+3. Test "nested macro calls are fully expanded in expandedAst" used countCallNodes
+   (counts ALL calls) instead of countCallsInScripts (script bodies only)
+   → Updated to countCallsInScripts; added function to Task 109 describe block
+4. Task 111 tests passed (7 tests)
+
+Implementation details:
+- Macro registration: quote/unquote children filtered out during evalSeq
+  (deferred to invoke time)
+- evalSeq: unwraps VAst values before returning (VAst(GROUP) → GROUP)
+- lowerQuoteNode: recursive async helper, handles unquote at any nesting depth
+- __arg_N__ bindings: macro invocation binds call children as vAst to __arg_N__
+- propagateOuterArgs: copies outer __arg_N__ bindings into nested macro ctx
+- MACRO case in expandNode: skips quote/unquote, preserves them for invoke time
+- expandMacroChildren: helper that processes macro children, skipping quote/unquote
+
+Tests: 1745 passing (up from 1738)
+Completion status: 111/203 tasks passing
+
+Verification:
+- npm run check: 1745 tests, 0 lint errors, 0 format errors
+- npm run build: clean
