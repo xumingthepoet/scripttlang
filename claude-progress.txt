@@ -5593,3 +5593,31 @@ Verification:
 Next task: Task 158 (to be determined - first remaining task in list)
 
 Completion status: 158/209 tasks passing
+
+Session 9 (continued): Complete Task 158 - validate duplicate definitions within module namespaces
+Date: 2026-03-29
+
+What I accomplished:
+- Added duplicate var definition check in src/eval/index.ts:
+  * Namespace collision when var name shadows temp/args/attr: throws EvalCodeError
+    with "cannot define var X; a value with this name already exists"
+  * Duplicate var within same scope: detected via currentFrame().vars.has(name)
+    with EvalCodeError "cannot define var X; a var with this name already exists"
+- Added hasNonVarValueBound() helper to distinguish var vs non-var value collisions
+- Fixed script isValueBound error to use EvalCodeError (was plain Error, now consistent)
+- Added 16 tests for Task 158 covering:
+  * Duplicate var (same module, file top level)
+  * Var namespace collision with temp/attr
+  * Duplicate function/macro/script in same module
+  * Nested module independence (same-name defs in different nested modules are separate)
+  * Duplicate module in same parent
+  * Mixed namespace (fn+var same name, script+var, macro+var — all allowed)
+- Key insight: vars are stored in FILE frame (not per-module), confirmed in tests
+
+Verification:
+- Task 158 tests: `npx vitest run src/pipeline/pipeline.test.ts -t 'Task 158:'`
+- Full baseline: `npm run check` passed (1942 tests, up from 1926)
+
+Next task: Task 159 (first remaining task in list)
+
+Completion status: 159/209 tasks passing
