@@ -1518,7 +1518,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies expand static option branches while preserving source order and visible option text."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

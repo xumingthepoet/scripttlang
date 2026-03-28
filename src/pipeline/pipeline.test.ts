@@ -6419,3 +6419,201 @@ describe("Task 127: expand choice/option/options into core nodes", () => {
     expect(origin!.macroName).toBe("choice");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 128: expand static option branches while preserving source order and
+// visible option text.
+// Per goal.txt §21 and Task 127: <option> branches are expanded to <if> nodes,
+// but the option text must also appear as visible <text> nodes in the output
+// so the player sees the menu options.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 128: expand static option branches with visible option text", () => {
+  // Helper: collect all TEXT nodes from a QAST tree with their text/tag attrs.
+  function collectTexts(
+    node: QAst,
+    out: Array<{ text?: string; tag?: string }>,
+  ): void {
+    if (node.kind === "text") {
+      out.push({
+        text: node.attrs.get("text" as const) as string | undefined,
+        tag: node.attrs.get("tag" as const) as string | undefined,
+      });
+    }
+    for (const c of node.children as QAst[]) collectTexts(c, out);
+  }
+
+  it("static option text appears as numbered TEXT nodes in expanded output", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Pick:">
+        <option text="Go left" goto="@M.left"/>
+        <option text="Go right" goto="@M.right"/>
+        <option text="Stay put" goto="@M.stay"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string; tag?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+
+    // Should have: autosave tag, choice prompt, then 3 option texts in source order
+    const nonMenuTexts = texts.filter((t) => !t.tag); // text nodes without tag = menu lines
+    expect(nonMenuTexts).toHaveLength(4); // prompt + 3 options
+    expect(nonMenuTexts[0]!.text).toBe("Pick:");
+    expect(nonMenuTexts[1]!.text).toBe("1. Go left");
+    expect(nonMenuTexts[2]!.text).toBe("2. Go right");
+    expect(nonMenuTexts[3]!.text).toBe("3. Stay put");
+  });
+
+  it("option text preserves source order — first option appears before second", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="Alpha" goto="@M.alpha"/>
+        <option text="Beta" goto="@M.beta"/>
+        <option text="Gamma" goto="@M.gamma"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+    const menuTexts = texts.filter((t) => !t.tag);
+
+    // Verify ordering: prompt < option1 < option2 < option3
+    expect(menuTexts[0]!.text).toBe("?");
+    expect(menuTexts[1]!.text).toBe("1. Alpha");
+    expect(menuTexts[2]!.text).toBe("2. Beta");
+    expect(menuTexts[3]!.text).toBe("3. Gamma");
+  });
+
+  it("option without text attr gets default numbered text", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option goto="@M.one"/>
+        <option text="Two" goto="@M.two"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+    const menuTexts = texts.filter((t) => !t.tag);
+
+    expect(menuTexts[1]!.text).toBe("1. Option 1"); // default text for option 1
+    expect(menuTexts[2]!.text).toBe("2. Two"); // explicit text for option 2
+  });
+
+  it("dynamic options do not emit text lines (cannot evaluate text expr at compile time)", async () => {
+    // Dynamic options have a code expression for text, not a literal string.
+    // These cannot be rendered at compile time, so no text nodes are emitted.
+    const src = `<module name="M"><script name="main">
+      <choice prompt="Select:">
+        <options from="items" as="item" text="item.name"><goto script="@M.item"/></options>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+    const menuTexts = texts.filter((t) => !t.tag);
+
+    // Only the choice-level prompt, no option texts
+    expect(menuTexts).toHaveLength(1);
+    expect(menuTexts[0]!.text).toBe("Select:");
+  });
+
+  it("mixed static + dynamic: static option texts appear, dynamic do not", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="What?">
+        <option text="Leave" goto="@M.leave"/>
+        <options from="items" as="item" text="item.name"><goto script="@M.item"/></options>
+        <option text="Stay" goto="@M.stay"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+    const menuTexts = texts.filter((t) => !t.tag);
+
+    // Only the prompt and the two static options
+    expect(menuTexts).toHaveLength(3);
+    expect(menuTexts[0]!.text).toBe("What?");
+    expect(menuTexts[1]!.text).toBe("1. Leave"); // static option 1
+    expect(menuTexts[2]!.text).toBe("2. Stay"); // static option 2
+  });
+
+  it("choice with no options: only autosave and prompt appear (no option texts)", async () => {
+    const src = `<module name="M"><script name="main">
+      <choice prompt="No options here"/>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const texts: Array<{ text?: string; tag?: string }> = [];
+    collectTexts(result.expandedAst as QAst, texts);
+    const menuTexts = texts.filter((t) => !t.tag);
+
+    // Only the choice-level prompt
+    expect(menuTexts).toHaveLength(1);
+    expect(menuTexts[0]!.text).toBe("No options here");
+  });
+
+  it("option text appears before the input node in the expanded output", async () => {
+    // The menu text (with option numbers) should come before <input> so
+    // the player sees the options before being prompted for input.
+    const src = `<module name="M"><script name="main">
+      <choice prompt="?">
+        <option text="A" goto="@M.a"/>
+        <option text="B" goto="@M.b"/>
+      </choice>
+    </script></module>`;
+    const result = await compileSource(src);
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    function findGroup(node: QAst): QAst | undefined {
+      if (node.kind === "group") return node;
+      for (const c of node.children as QAst[]) {
+        const g = findGroup(c);
+        if (g) return g;
+      }
+      return undefined;
+    }
+    const group = findGroup(result.expandedAst as QAst);
+    expect(group).not.toBeNull();
+
+    let seenInput = false;
+    let optionTextCount = 0;
+    for (const child of group!.children as QAst[]) {
+      if (child.kind === "input") seenInput = true;
+      if (child.kind === "text" && !child.attrs.get("tag" as const)) {
+        const t = child.attrs.get("text" as const) as string | undefined;
+        if (t && t.match(/^\d+\./)) {
+          optionTextCount++;
+          // Option text should appear BEFORE input
+          expect(seenInput).toBe(false);
+        }
+      }
+    }
+    expect(optionTextCount).toBe(2);
+  });
+});

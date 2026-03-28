@@ -436,7 +436,39 @@ async function expandNode(
       }),
     } as QAst);
 
-    // 3. Input to get the user's choice number
+    // 3. Separate static and dynamic options
+    const staticOptions: QAst[] = [];
+    const dynamicOptions: QAst[] = [];
+    for (const child of node.children) {
+      if (isOption(child)) {
+        staticOptions.push(child);
+      } else if (isOptions(child)) {
+        dynamicOptions.push(child);
+      }
+    }
+    const staticCount = staticOptions.length;
+
+    // 3b. Static option text as visible menu lines (preserved in source order)
+    // Per Task 128: option text must be visible in the expanded output.
+    // These appear BEFORE the INPUT so the player sees the options first.
+    for (let i = 0; i < staticOptions.length; i++) {
+      const opt = staticOptions[i]!;
+      const optText =
+        (opt.attrs.get("text") as string | undefined) ?? `Option ${i + 1}`;
+      expanded.push({
+        id: _nextExpId(),
+        kind: QAST_KIND.TEXT,
+        head: QAST_KIND.TEXT,
+        attrs: _makeAttrs([["text" as Symbol, `${i + 1}. ${optText}`]]),
+        children: Object.freeze([]) as readonly QAst[],
+        meta: Object.freeze({
+          span: choiceSpan,
+          origin: { _tag: "macro" as const, macroName: "choice", callSite },
+        }),
+      } as QAst);
+    }
+
+    // 4. Input to get the user's choice number
     expanded.push({
       id: _nextExpId(),
       kind: QAST_KIND.INPUT,
@@ -448,29 +480,11 @@ async function expandNode(
       children: Object.freeze([]) as readonly QAst[],
       meta: Object.freeze({
         span: choiceSpan,
-        origin: {
-          _tag: "macro" as const,
-          macroName: "choice",
-          callSite,
-        },
+        origin: { _tag: "macro" as const, macroName: "choice", callSite },
       }),
     } as QAst);
 
-    // Separate static options from dynamic options
-    const staticOptions: QAst[] = [];
-    const dynamicOptions: QAst[] = [];
-    for (const child of node.children) {
-      if (isOption(child)) {
-        staticOptions.push(child);
-      } else if (isOptions(child)) {
-        dynamicOptions.push(child);
-      }
-      // Other children are passed through as-is (e.g. code nodes for setup)
-    }
-
-    const staticCount = staticOptions.length;
-
-    // 4a. Static options: <if when="__choice__ == N+1"> option_body
+    // 5a. Static options: <if when="__choice__ == N"> option_body
     for (let i = 0; i < staticOptions.length; i++) {
       const opt = staticOptions[i]!;
       const optGoto = opt.attrs.get("goto") as string | undefined;
