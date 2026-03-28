@@ -4420,3 +4420,43 @@ Completion status: 107/203 tasks passing
 Verification:
 - npm run check: 1717 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 108 fix — evalSeq isAst guard bug + expand phase fixes
+Date: 2026-03-28
+
+Bug fixed:
+- evalSeq had `if (isAst(node)) return { value: node, ctx }` guard that
+  incorrectly short-circuited evaluation for ALL QAST nodes. isAst checks for
+  QAST nodes (has id/kind/head/attrs/children/meta), which matches ALL input
+  nodes to evalSeq. This caused 99 eval tests to fail (nodes returned as-is
+  instead of being evaluated).
+- Fix: removed the guard entirely. VAst values returned from evaluate()
+  are not fed back into evalSeq's input nodes.
+
+Pipeline fixes (Task 108 implementation continuation):
+- pipeline: macro invocation now evaluates ALL body children individually (not
+  just last value via evalSeq) to capture all AST values for splice-in
+- pipeline: SCRIPT nodes now expand only CALL children inline; runtime nodes
+  (TEXT, INPUT, etc.) are preserved as-is for runtime execution
+- pipeline: non-macro calls now return unchanged (was returning empty array)
+- Removed unused evalSeq import from pipeline
+
+Test fixes:
+- "expand phase runs AFTER compile evaluation": rewritten to test forward macro
+  reference works (two-phase registration means all defs registered before body
+  execution, so forward refs work correctly)
+- "macro with unquote argument": fixed to use <temp> and <script> (not <var> in
+  compile_block, not <call> in compile_block)
+- "non-macro call": fixed to use <script> for call (not <call> in compile_block)
+
+Result:
+- All 1724 tests passing (up from 1625 before fixes)
+- Task 108 marked as passing in feature_list.json
+- Completion status: 108/204 tasks passing (94 remaining)
+- npm run check: clean (lint, format, test all pass)
+- npm run build: clean
+
+Verification:
+- npm run check: 1724 tests, 0 lint errors, 0 format errors
+- npm run build: clean
