@@ -5295,3 +5295,42 @@ Verification:
 Next task: Task 137 (first unfinished task after 136)
 
 Completion status: 137/208 tasks passing
+
+Session 3: Task 137 completion
+Date: 2026-03-28
+
+What I accomplished:
+- Implemented Task 137: stdlib macro module now loaded through normal require resolution
+- Made stdlib macro registration conditional in expandAst: only registers stdlib macros
+  when <require module="stdlib"> is present in the source (checked via getRequiredModules)
+- Added getRequiredModules import to pipeline/index.ts
+- Added two new Task 137 tests:
+  1. "stdlib loaded via require enables choice surface form expansion" - positive test
+     demonstrating that with <require module="stdlib">, <choice> expands correctly
+  2. "without require, choice surface form does NOT expand" - negative test
+     demonstrating that stdlib macros are NOT always available (must be required)
+- Updated ALL existing choice-related tests to include <require module="stdlib"/>:
+  - Task 127: 12 tests updated
+  - Task 128: 5 tests updated  
+  - Task 129: 11 tests updated
+  - Task 130: 6 tests updated
+  - Task 132: 3 tests updated
+  - Task 135: 2 tests updated (surface+direct comparison)
+  Total: ~39 tests updated with <require module="stdlib"/>
+
+Key design decision:
+- registerStdlibMacros(compileEnv) is now only called when stdlib is in the
+  __required set (from <require module="stdlib"> processed during compile evaluation)
+- This means stdlib macros are loaded through the NORMAL macro resolution path
+  (user writes <require module="stdlib">, macros are registered, choice expands)
+- Without the require, CHOICE→stdlib.choice CALL node remains unexpanded in AST
+  (demonstrating the macros are NOT always auto-registered)
+
+Verification:
+- npm run check: 1864 tests pass (was 1862, +2 new Task 137 tests)
+- npm run build: passed
+- No regressions
+
+Next task: Task 138 (first unfinished task after 137)
+
+Completion status: 138/208 tasks passing
