@@ -4692,3 +4692,26 @@ Completion status: 115/203 tasks passing
 Verification:
 - npm run check: 1762 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 114 — unquote inside quote for single-node and subtree insertion
+Date: 2026-03-28
+
+Task 114: Implement unquote inside quote for single-node or subtree insertion
+into quoted AST.
+
+Implementation:
+- <unquote> already fully implemented via lowerQuoteNode (recursive evaluation
+  at any nesting depth) and __arg_N__ binding system.
+- Added 4 pipeline-level tests explicitly naming Task 114 behavior:
+  1. Single-node argument spliced into quote output
+  2. Subtree (GROUP with multiple children) spliced into quote output
+  3. Multiple unquote nodes each splice independently
+  4. Compile-time env-bound value spliced via unquote(code)
+
+Tests: 1766 passing (up from 1762)
+Completion status: 116/203 tasks passing
+
+Verification:
+- npm run check: 1766 tests, 0 lint errors, 0 format errors
+- npm run build: clean
