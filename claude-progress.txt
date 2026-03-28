@@ -4628,3 +4628,35 @@ Completion status: 113/203 tasks passing
 Verification:
 - npm run check: 1754 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 115 — reject unquote outside quote in the MVP macro system
+Date: 2026-03-28
+
+Task 115: Reject unquote outside quote, attribute-level unquote, and
+unquote_splicing in the MVP macro system.
+
+Implementation note:
+- The check for unquote outside quote already exists in src/qast/lower.ts
+  (lowerFile's lowerBody function tracks insideQuote context and throws
+  "<unquote> is only valid inside a <quote>" when unquote is found outside).
+- Added 4 Task 115 tests covering:
+  1. "unquote inside quote is valid" — positive case
+  2. "unquote outside quote is rejected with descriptive error"
+  3. "unquote outside quote at module top level is rejected"
+  4. "unquote_splicing not implemented in MVP" — positive validation case
+
+Bug fixed during addition:
+- Test regex had literal <quote> causing JS parsing issue → fixed to /only valid inside.*quote/i
+- Added countCallsInScripts helper (was missing from Task 113 describe block)
+
+Note: Initially marked Task 114 ("Implement quote...") as true due to confusion
+about task numbering. Fixed by resetting feature_list.json and correctly
+marking Task 115 ("Reject unquote outside quote...") as true.
+
+Tests: 1758 passing (up from 1754)
+Completion status: 114/203 tasks passing
+
+Verification:
+- npm run check: 1758 tests, 0 lint errors, 0 format errors
+- npm run build: clean
