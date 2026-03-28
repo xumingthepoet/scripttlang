@@ -1915,6 +1915,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies support alias directives that map lexical short names to absolute module names."
     ],
+    "implementation_approach": "Build on the existing alias map and resolveModule path so aliases are registered in compile/expand, chained deterministically, and consumed by remote/module resolution without surviving into normalized artifacts.",
+    "cautions": "Do not implement alias as naive string replacement, do not let it mutate runtime state, and do not let alias names collide with value or callable namespaces by accident.",
     "passes": false
   },
   {
@@ -1933,6 +1935,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Extend the current import handling by resolving the provider module first and then registering imported functions into lexical compile env frames only, so bare code lookup sees them while runtime state stays unchanged.",
+    "cautions": "Do not import scripts, macros, vars, or attrs; do not make import behave like require/use; and do not leave import nodes in normalized AST or IR.",
     "passes": false
   },
   {
@@ -1944,6 +1948,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies support require directives that enable macro resolution without importing runtime callables."
     ],
+    "implementation_approach": "Keep require as compile-time module activation only: it should make macro modules resolvable through the compile env and builtin-module registry without exposing bare runtime callables.",
+    "cautions": "Do not turn require into an implicit import, do not attach runtime semantics to it, and do not special-case stdlib differently from other builtin modules once the registry path is in place.",
     "passes": false
   },
   {
@@ -1955,6 +1961,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies resolve remote function refs like #m.f and validate their existence in the validate pass."
     ],
+    "implementation_approach": "Carry #m.f as an explicit remote function reference through parse/expand and validate it against the module graph after alias resolution and module registration are complete.",
+    "cautions": "Do not eagerly execute or import the target during parsing, and do not resolve explicit remote refs against nearby bare lexical names.",
     "passes": false
   },
   {
@@ -1966,6 +1974,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies resolve remote script refs like @m.s and validate their existence in the validate pass."
     ],
+    "implementation_approach": "Treat @m.s the same way as remote function refs: preserve the explicit remote script symbol until validate, then check the resolved module and script namespace deterministically.",
+    "cautions": "Do not route remote script validation through callable lookup, and do not silently accept missing scripts just because lowering or runtime has not started yet.",
     "passes": false
   },
   {
@@ -1977,6 +1987,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies allow forward references for remote function and script calls across modules before validate checks run."
     ],
+    "implementation_approach": "Let remote refs survive parse and expansion unresolved, then validate them only after the full module graph has been built so cross-module forward references work regardless of file or declaration order.",
+    "cautions": "Do not reintroduce order-sensitive early failures in lower/expand, and do not make validate depend on runtime artifacts being emitted first.",
     "passes": false
   },
   {
@@ -1988,6 +2000,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies reject missing imported functions, missing macro modules, and missing use targets with compile errors."
     ],
+    "implementation_approach": "Centralize compile-time resolution failures for import, require, and use into distinct compile diagnostics so missing provider functions, macro modules, and use targets fail before runtime.",
+    "cautions": "Do not collapse all of these into generic undefined-name errors, and do not silently skip broken directives to keep compilation moving.",
     "passes": false
   },
   {
@@ -2006,6 +2020,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Apply duplicate-definition checks against the correct namespace in the correct module scope, reusing the current callable/script/module separation and nested-module context instead of a flat global check.",
+    "cautions": "Do not reject legal same-name cases across different namespaces, and do not miss nested-module duplicates by only checking the file-level frame.",
     "passes": false
   },
   {
@@ -2017,6 +2033,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies compile persist attrs into module metadata that reflection APIs can read after normalization."
     ],
+    "implementation_approach": "Continue using normalize-time __meta plus moduleMeta collection, then expose that metadata through reflection APIs instead of keeping raw persist attrs around at runtime.",
+    "cautions": "Do not include inline or compile attrs, and do not bubble nested-module metadata into the parent module entry.",
     "passes": false
   },
   {
@@ -2028,6 +2046,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies inline inline attrs into later compile or runtime expressions before normalized AST snapshots are taken."
     ],
+    "implementation_approach": "Resolve mode=inline attrs before normalized snapshots are frozen so later compile/runtime expressions see substituted values while normalized AST and moduleMeta only contain the post-inline result.",
+    "cautions": "Do not leave mode=inline attrs in normalized AST, and do not accidentally inline persist or compile attrs which have different lifetime rules.",
     "passes": false
   },
   {
@@ -2039,6 +2059,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies drop compile attrs after compilation while preserving their compile-time effects."
     ],
+    "implementation_approach": "Keep compile attrs available only in compile env long enough for macros, validation, and reflection to consume them, then strip them before normalized AST, IR, and runtime artifacts are finalized.",
+    "cautions": "Do not leak compile attrs into runtime metadata, and do not erase their already-applied compile-time effects when dropping the nodes.",
     "passes": false
   },
   {
@@ -2050,6 +2072,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies keep alias, import, require, and use out of normalized AST and core IR."
     ],
+    "implementation_approach": "Finish this at the artifact boundary: after expansion, alias/import/require/use should have mutated compile env or injected output, and downstream normalized AST plus IR should assert that none of those directive nodes remain.",
+    "cautions": "Do not defer directive handling into runtime or IR lowering, and do not keep placeholder directive nodes around for tooling convenience.",
     "passes": false
   },
   {
@@ -2061,6 +2085,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies support nested submodule lookup through absolute names and alias chains."
     ],
+    "implementation_approach": "Represent nested modules with stable absolute names and resolve alias chains against that module graph so both direct absolute lookups and aliased lookups converge on the same target.",
+    "cautions": "Do not flatten nested modules into ambiguous sibling names, and do not allow alias cycles or partially resolved chains to pass silently.",
     "passes": false
   },
   {
@@ -2072,6 +2098,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies resolve local function, macro, and script names within nested module scopes correctly."
     ],
+    "implementation_approach": "Resolve bare local function, macro, and script names against the current nested module scope first, then outward only where the language actually allows, using current module context rather than a flat global namespace.",
+    "cautions": "Do not treat child modules and parent modules as mutually bare-visible, and do not reuse remote lookup rules for local names.",
     "passes": false
   },
   {
@@ -2083,6 +2111,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body."
     ],
+    "implementation_approach": "Extend the existing use-expansion path so injected attrs, helpers, functions, macros, and scripts are inserted into the consumer module body in lexical order and then go through the same shared expand/validate pipeline as handwritten nodes.",
+    "cautions": "Do not mutate the provider module in place, and do not bypass duplicate/conflict checks just because definitions came from use expansion.",
     "passes": false
   },
   {
@@ -2094,6 +2124,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies detect ambiguous use-injected definitions from multiple sources when local code does not shadow them."
     ],
+    "implementation_approach": "Track provenance of use-injected definitions and raise a deterministic compile error when multiple injected sources contribute the same effective definition into one consumer scope without a local override.",
+    "cautions": "Do not reject cases where local code intentionally shadows injected names, and do not report conflicts across different namespaces as if they were the same symbol.",
     "passes": false
   },
   {
@@ -2112,6 +2144,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Collect contract metadata emitted by templates during expand/normalize and validate it after the full consumer module body is known, so later handwritten or injected definitions can satisfy the contract.",
+    "cautions": "Do not validate too early before later module items exist, and do not conflate contract mismatch diagnostics with ordinary missing-name resolution errors.",
     "passes": false
   },
   {
@@ -2123,6 +2157,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies keep runtime globals isolated per module while allowing remote references across module boundaries."
     ],
+    "implementation_approach": "Model runtime globals per module unit in IR and VM state, and resolve cross-module access only through explicit remote refs so local writes stay isolated while remote reads/writes still work by design.",
+    "cautions": "Do not collapse globals into one flat process-wide map, and do not let bare local assignments mutate another module's state accidentally.",
     "passes": false
   },
   {
@@ -2134,6 +2170,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies expose module metadata and exported symbols to REPL inspection commands."
     ],
+    "implementation_approach": "Reuse compileEnv, normalizedAst, and moduleMeta as read-only data sources for REPL inspection so symbol and metadata introspection reflects exactly what the compiler already knows.",
+    "cautions": "Do not trigger hidden recompilation side effects just to inspect, and do not expose runtime-only mutable state as if it were compile-time metadata.",
     "passes": false
   },
   {
@@ -2145,6 +2183,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies build a deterministic module graph for validation without requiring runtime artifact emission first."
     ],
+    "implementation_approach": "Build a stable module graph directly from parsed/expanded module artifacts and directive effects, with deterministic ordering and source provenance, before any runtime lowering is required.",
+    "cautions": "Do not make validation depend on IR emission or VM construction, and do not rely on filesystem traversal order without normalizing it.",
     "passes": false
   },
   {
@@ -2156,6 +2196,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies support compile-time reflection queries over current-module attrs and definitions."
     ],
+    "implementation_approach": "Implement compile-time reflection as evaluator helpers over the current module's compile env, metadata, and registered definitions so macros and use templates can query the current scope without special one-off hooks.",
+    "cautions": "Do not let reflection see future lexical items that are not yet in scope, and do not allow reflection helpers to mutate compile env as a side effect.",
     "passes": false
   },
   {
@@ -2167,6 +2209,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies compile multiple source files with stable module resolution and source-aware diagnostics."
     ],
+    "implementation_approach": "Add a multi-file compile entry that merges per-file parsed/expanded artifacts into one deterministic module graph while preserving each node's source file for diagnostics and later tooling.",
+    "cautions": "Do not discard source-file information, and do not make module resolution depend on incidental file ordering from the host OS.",
     "passes": false
   },
   {
@@ -2178,6 +2222,8 @@
       "Step 2: Execute the relevant module resolution and validation pipeline and inspect the resulting module graph or resolution result.",
       "Step 3: Assert that the observed result verifies keep module-system behavior aligned between normal builds and REPL load-file operations."
     ],
+    "implementation_approach": "Drive REPL load-file and normal builds through the same multi-file compile and module-resolution path so module-system semantics stay identical across both entrypoints.",
+    "cautions": "Do not fork a second resolver just for REPL convenience, and do not preload extra modules in REPL that normal builds would not see.",
     "passes": false
   },
   {
@@ -2189,6 +2235,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies lower normalized scripts into linear core IR where pc always points at the next instruction to execute."
     ],
+    "implementation_approach": "Complete the IR/VM handoff around a linear instruction stream where pc always points to the next instruction after commit, with scripts lowered once and then executed by the VM instead of tree-walking QAST.",
+    "cautions": "Do not keep parallel runtime semantics split between AST walking and VM execution, and do not leave pc pointing at the current instruction ambiguously.",
     "passes": false
   },
   {
@@ -2200,6 +2248,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering."
     ],
+    "implementation_approach": "Finish lowering helpers for text, input, call, goto, return, end, if, while, and group so each construct emits a deterministic instruction sequence with stable labels and spans.",
+    "cautions": "Do not hide construct semantics in ad-hoc runtime branches after lowering, and do not let label naming or instruction ordering vary between equivalent builds.",
     "passes": false
   },
   {
@@ -2211,6 +2261,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies compile literal text segments and interpolation segments into runtime-ready output instructions."
     ],
+    "implementation_approach": "Lower normalized text and interpolation segments into runtime-ready output instructions that preserve segment order and keep enough source mapping for interpolation diagnostics.",
+    "cautions": "Do not defer text segmentation back to runtime XML parsing, and do not lose span/source attribution for interpolation failures.",
     "passes": false
   },
   {
@@ -2229,6 +2281,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Define a strict save schema from VM state that serializes only script_id, pc, stack, globals, temps, and rng_state in a stable layout that resumed execution can consume directly.",
+    "cautions": "Do not include host payloads, transient waiting state, or non-persistable values, and do not let serializer field order drift if golden tests will depend on it.",
     "passes": false
   },
   {
@@ -2240,6 +2294,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies exclude waiting, input_context, host payload, function values, script values, and Ast values from save state."
     ],
+    "implementation_approach": "Enforce save-state exclusions at the serializer boundary with explicit allow/deny tests, so waiting/input host context and function/script/Ast values never enter persisted state.",
+    "cautions": "Do not silently stringify unsupported values, and do not keep extra runtime payloads just because they are convenient during debugging.",
     "passes": false
   },
   {
@@ -2251,6 +2307,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng."
     ],
+    "implementation_approach": "Implement restore as the inverse of serialization, reconstructing VM frames, pc, globals, temps, and rng so resumed execution re-enters the shared VM loop in place.",
+    "cautions": "Do not restart the script from the beginning, and do not rebuild state by replaying old instructions because that breaks determinism and side-effect boundaries.",
     "passes": false
   },
   {
@@ -2262,6 +2320,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced."
     ],
+    "implementation_approach": "Make autosave trigger at the committed runtime boundary after the autosave text side effect has been emitted and the pc has advanced, not at parse or lowering time.",
+    "cautions": "Do not snapshot before side effects commit, and do not treat the presence of autosave text syntax as an immediate save event by itself.",
     "passes": false
   },
   {
@@ -2273,6 +2333,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies expose only Text, Input, and End runtime events to the host adapter."
     ],
+    "implementation_approach": "Keep the host adapter surface intentionally small by exposing only Text, Input, and End events from the VM, with all richer narrative constructs already macro-expanded away before runtime.",
+    "cautions": "Do not leak internal instruction traces or choice-specific events to the host adapter, and do not let host callbacks depend on non-core runtime nodes.",
     "passes": false
   },
   {
@@ -2284,6 +2346,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies resume input by feeding host text back through the stored input transform and runtime frame binding."
     ],
+    "implementation_approach": "Persist the minimal input continuation context in runtime state and resume by feeding host text back through the stored transform/bind path inside the same VM semantics used for normal input.",
+    "cautions": "Do not rerun earlier script instructions when resuming input, and do not drop the original bind target or transform source.",
     "passes": false
   },
   {
@@ -2302,6 +2366,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Keep enforcing that choice, options, and similar narrative sugar are fully gone before IR/VM by adding artifact-level assertions and lowering only the macro-expanded core constructs.",
+    "cautions": "Do not add runtime choice opcodes, host events, or save-state branches for high-level sugar that should have been expanded away already.",
     "passes": false
   },
   {
@@ -2313,6 +2379,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies capture and restore deterministic RNG state so saved games resume reproducibly."
     ],
+    "implementation_approach": "Thread a deterministic RNG state object through the VM and save payload so every random operation consumes serialized state rather than host-global randomness.",
+    "cautions": "Do not rely on Math.random or process-global RNG, and do not store only an initial seed if resumed games must continue mid-stream reproducibly.",
     "passes": false
   },
   {
@@ -2324,6 +2392,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies reject save attempts when runtime state contains non-persistable values and report the responsible location."
     ],
+    "implementation_approach": "At save time, walk the candidate persisted state, detect the first non-persistable value, and report a diagnostic with source/script context so authors can fix the actual binding.",
+    "cautions": "Do not silently drop bad values, and do not return a vague save failed message without identifying the responsible location or binding.",
     "passes": false
   },
   {
@@ -2335,6 +2405,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger."
     ],
+    "implementation_approach": "Add optional runtime tracing hooks around VM step transitions, emitted instructions, and key state changes so debugging can piggyback on stable IR labels and spans without a full debugger.",
+    "cautions": "Do not entangle tracing with core semantics, and do not require tracing to be enabled for normal execution or save/resume correctness.",
     "passes": false
   },
   {
@@ -2346,6 +2418,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies keep IR and runtime serialization formats stable enough for golden-file regression tests."
     ],
+    "implementation_approach": "Stabilize IR and runtime serialization printers around deterministic field order, explicit versioned shapes, and normalized labels so golden files can compare artifacts directly.",
+    "cautions": "Do not include ephemeral IDs, host-specific paths, or nondeterministic map iteration order in serialized artifacts.",
     "passes": false
   },
   {
@@ -2357,6 +2431,8 @@
       "Step 2: Execute the relevant IR lowering, VM execution, and save-resume pipeline and inspect the resulting IR, runtime event, or save-state result.",
       "Step 3: Assert that the observed result verifies share runtime semantics across normal execution, resumed execution, and REPL script execution."
     ],
+    "implementation_approach": "Run normal execution, resumed execution, and REPL script execution through the same VM/state model, varying only the host adapter and entrypoint wiring.",
+    "cautions": "Do not fork separate semantics for REPL or resume paths, and do not bypass the shared VM loop just because one entrypoint seems simpler.",
     "passes": false
   },
   {
@@ -2368,6 +2444,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report XML syntax errors with concise primary messages and exact source spans."
     ],
+    "implementation_approach": "Keep XML syntax diagnostics parser-owned with one concise primary message, exact span, and source file, then stop before later phases try to reinterpret malformed input.",
+    "cautions": "Do not emit a noisy cascade of follow-up diagnostics for one syntax break, and do not sacrifice exact span information for generic messaging.",
     "passes": false
   },
   {
@@ -2379,6 +2457,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint."
     ],
+    "implementation_approach": "Extend validator placement checks so file/module/script/quote context errors report the shortest useful repair hint based on the current node kind and allowed parent set.",
+    "cautions": "Do not dump giant allowlists into user-facing text, and do not let placement failures survive until lowering or runtime.",
     "passes": false
   },
   {
@@ -2390,6 +2470,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report illegal attribute names and missing required attributes with node-aware messages."
     ],
+    "implementation_approach": "Drive illegal-attribute and missing-required-attribute diagnostics from the per-node attribute schema so messages stay deterministic and node-aware across all phases.",
+    "cautions": "Do not rely on parser-level fallback for semantic attribute errors, and do not emit duplicate diagnostics for the same missing or illegal attribute.",
     "passes": false
   },
   {
@@ -2401,6 +2483,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report unresolved variable, function, macro, script, and module names with lookup-context details."
     ],
+    "implementation_approach": "Unify unresolved-name reporting across value, callable, script, macro, and module lookups so diagnostics preserve namespace and scope/module context instead of surfacing raw JS failures.",
+    "cautions": "Do not leak plain ReferenceError text as the final diagnostic, and do not merge all unresolved cases into one context-free message.",
     "passes": false
   },
   {
@@ -2419,6 +2503,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Give alias, import, require, and use resolution failures their own diagnostic classes and deterministic wording paths so tooling and tests can distinguish them cleanly.",
+    "cautions": "Do not reuse the generic unresolved-name class for directive failures, and do not let wording depend on whichever internal helper failed first.",
     "passes": false
   },
   {
@@ -2430,6 +2516,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report macro expansion failures with call-site spans, expansion chains, and one primary cause."
     ],
+    "implementation_approach": "Build on the existing expansion-chain machinery so macro failures always report the outer call site, the chain of expansions, and one primary cause in a deterministic format.",
+    "cautions": "Do not print nested duplicate causes or raw JS stacks as the primary message, and do not blame only the provider macro definition span when the call site is what matters most.",
     "passes": false
   },
   {
@@ -2441,6 +2529,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies report runtime failures with script stack, pc or source mapping, and a single actionable message."
     ],
+    "implementation_approach": "Enrich runtime diagnostics from VM execution with script stack plus pc-to-source mapping so a failure points to one actionable location and state context.",
+    "cautions": "Do not emit multiple competing runtime messages, and do not expose raw host-language stack traces as the primary user-facing diagnostic.",
     "passes": false
   },
   {
@@ -2452,6 +2542,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues."
     ],
+    "implementation_approach": "Add a separate lint pass over normalized AST, code surface, and simple control-flow patterns so handwritten group, unreachable code, suspicious goto/end, and style issues become warnings not compile errors.",
+    "cautions": "Do not make lint block successful compilation by default, and do not duplicate existing hard compile/runtime errors as lint warnings.",
     "passes": false
   },
   {
@@ -2463,6 +2555,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint."
     ],
+    "implementation_approach": "Introduce a stable diagnostic class/tag layer over syntax, compile, runtime, lint, and style diagnostics so CLI/tooling output can group and filter them without relying on message text.",
+    "cautions": "Do not overload severity alone to mean class, and do not let the same underlying failure map to different classes in different entrypoints.",
     "passes": false
   },
   {
@@ -2474,6 +2568,8 @@
       "Step 2: Execute the relevant diagnostic and lint pipeline and inspect the resulting diagnostic output.",
       "Step 3: Assert that the observed result verifies pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs."
     ],
+    "implementation_approach": "Add deterministic pretty-printers for expanded AST, normalized AST, and IR that traverse artifacts in stable order and omit ephemeral fields so debug diffs stay useful.",
+    "cautions": "Do not rely on raw JSON.stringify over Maps or unstable internal node IDs, and do not let printer output vary across runs for the same artifact.",
     "passes": false
   },
   {
@@ -2485,6 +2581,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures."
     ],
+    "implementation_approach": "Create a representative golden-fixture corpus and snapshot parser, expander, normalizer, and IR outputs separately so each stage can regress independently.",
+    "cautions": "Do not snapshot unstable fields such as transient IDs or nondeterministic ordering, and do not cover only tiny micro-cases while missing representative language programs.",
     "passes": false
   },
   {
@@ -2496,6 +2594,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add a formatter command that rewrites source XML into one stable canonical style without semantic change."
     ],
+    "implementation_approach": "Build the formatter over parsed/normalized structure and a stable XML printer so rewriting source yields one canonical style without changing semantics.",
+    "cautions": "Do not implement formatter behavior with regex-only rewrites, and do not rewrite embedded JavaScript or XML escaping in ways that change meaning.",
     "passes": false
   },
   {
@@ -2507,6 +2607,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add a lint command that prints diagnostics directly against source locations and diagnostic classes."
     ],
+    "implementation_approach": "Expose lint diagnostics through a CLI that prints source locations, diagnostic classes, and stable exit codes using the same validator/lint pipeline as the library API.",
+    "cautions": "Do not execute runtime code or host adapters during lint, and do not print diagnostics in nondeterministic order.",
     "passes": false
   },
   {
@@ -2518,6 +2620,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand."
     ],
+    "implementation_approach": "Add a compile CLI that wraps the existing compile pipeline and deterministic printers, selecting expanded AST, normalized AST, or IR outputs from one shared implementation path.",
+    "cautions": "Do not create a second compile pipeline just for CLI output, and do not make CLI artifact formatting diverge from the library-side debug printers.",
     "passes": false
   },
   {
@@ -2529,6 +2633,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add a run command that executes scripts against a thin host adapter and feeds text input sequences."
     ],
+    "implementation_approach": "Implement the run command as a thin CLI host adapter over the shared VM, feeding scripted text input sequences back into the runtime input event path.",
+    "cautions": "Do not bypass the VM by walking AST directly, and do not add CLI-only runtime semantics that normal hosts would never observe.",
     "passes": false
   },
   {
@@ -2547,6 +2653,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Layer REPL commands on top of the shared compile/runtime services, keeping session state explicit so load/eval/run/inspect/continue all reuse the same artifacts and VM state model.",
+    "cautions": "Do not fork evaluator semantics for REPL convenience, and do not implicitly merge compile env and runtime state in ways normal builds cannot reproduce.",
     "passes": false
   },
   {
@@ -2558,6 +2666,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules."
     ],
+    "implementation_approach": "Expose already-loaded parsed, expanded, normalized, and IR artifacts through REPL inspection commands that simply pretty-print the current session state.",
+    "cautions": "Do not trigger hidden recompilation or host execution during inspection, and do not print unstable internal node data that will make REPL output noisy.",
     "passes": false
   },
   {
@@ -2569,6 +2679,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies keep formatter output stable and predictable for both humans and LLM agents."
     ],
+    "implementation_approach": "Treat formatter stability as an idempotence problem: one canonical layout, formatter(formatter(source)) == formatter(source), and deterministic attribute/order decisions friendly to both humans and LLMs.",
+    "cautions": "Do not let formatter decisions depend on incidental input trivia or nondeterministic traversal order, and do not optimize for preserving arbitrary original formatting.",
     "passes": false
   },
   {
@@ -2580,6 +2692,8 @@
       "Step 2: Execute the relevant CLI, fixture, formatter, or REPL tooling path and inspect the resulting command output or generated artifact.",
       "Step 3: Assert that the observed result verifies keep lint and formatter aligned on XML-friendly LT, LTE, AND compatibility and explicit vars conventions."
     ],
+    "implementation_approach": "Share one code-surface normalization and declaration-rule source between lint and formatter so XML-friendly LT/LTE/AND handling and explicit vars/funcs conventions stay aligned.",
+    "cautions": "Do not let formatter erase explicit declaration intent, and do not let lint disagree with the normalize rules already applied elsewhere in the pipeline.",
     "passes": false
   },
   {
@@ -2598,6 +2712,8 @@
       "Step 9: Run the narrowest repository-native test command that covers the new assertions.",
       "Step 10: Run npm run check to confirm the behavior integrates cleanly with the full baseline."
     ],
+    "implementation_approach": "Build representative narrative fixtures that run through parse, expand, normalize, IR, run, save, and resume as one end-to-end harness, asserting both artifact stability and runtime continuity.",
+    "cautions": "Do not rely only on unit-level coverage for cross-stage behavior, and do not snapshot outputs containing unstable IDs, timestamps, host paths, or nondeterministic RNG state.",
     "passes": false
   }
 ]
