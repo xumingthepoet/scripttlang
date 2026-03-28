@@ -5105,3 +5105,30 @@ Completion status: 131/203 tasks passing
 Verification:
 - npm run check: 1844 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 131 — reject non-list from expressions in for_each
+Date: 2026-03-28
+
+Task 131: Reject options from expressions that do not produce lists where the choice expansion logic expects them.
+
+Implementation:
+- Added runtime validation in for_each evaluator: when the `from` expression evaluates
+  to a non-list value (int, float, string, bool, null, map, function_ref, script_ref,
+  or ast), throw a descriptive EvalCodeError instead of silently treating it as [].
+- The error message clearly states: "for_each 'from' expression must be a list; got: {type}"
+- Added getValueType import to eval/index.ts for human-readable type names.
+- Fixed 2 pipeline test fixtures that had bare `<for_each from="items">` at module
+  level (compiled and evaluated at compile time where evalCode returns null) — moved
+  them inside script bodies so they're evaluated at runtime only.
+
+Tests:
+- 11 new tests in eval/index.test.ts covering all non-list type rejections (int,
+  float, string, bool, null, map, function_ref, script_ref) plus positive cases
+  (plain JS array, VList, empty list all accepted).
+- 2 pipeline test fixtures updated (for_each moved into script body).
+Tests: 1855 passing (up from 1844)
+Completion status: 132/203 tasks passing
+
+Verification:
+- npm run check: 1855 tests, 0 lint errors, 0 format errors
+- npm run build: clean
