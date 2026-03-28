@@ -4460,3 +4460,37 @@ Result:
 Verification:
 - npm run check: 1724 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 109 — Add integration tests for parse→QAST→expand→normalize→IR flow
+Date: 2026-03-28
+
+Task 109 (index 108) was already marked as passing (same description as Task 108).
+The pipeline already implements the complete flow:
+  parse → QAST → validate → compile_eval (register defs)
+  → expand (to fixpoint in QAST) → normalize → IR
+
+This session added 14 integration tests in src/pipeline/pipeline.test.ts that verify:
+1. All five pipeline artifacts are produced for minimal and macro sources
+2. expandedAst is a QAST node (has id/kind/attrs/children/meta)
+3. expandedAst has no quote/unquote nodes after macro expansion to fixpoint
+4. expandedAst may contain directive nodes (removed by normalize, not expand)
+5. normalizedAst has no directive nodes or quote/unquote nodes
+6. Macro calls are replaced in expandedAst at fixpoint
+7. Nested macro calls are fully expanded
+8. IR is produced from normalizedAst with macro output
+9. IR has no macro-specific constructs (only core IR instructions)
+10. Pipeline is deterministic
+11. Compile errors returned as diagnostics without blocking artifact production
+
+Bug fixes during testing:
+- Unquote test XML had missing </quote> — fixed
+- IR ScriptUnit uses 'name' not 'scriptName' — fixed
+
+Tests: 1738 passing (up from 1724)
+Completion status: 109/203 tasks passing
+
+Verification:
+- npm run check: 1738 tests, 0 lint errors, 0 format errors
+- npm run build: clean
+
