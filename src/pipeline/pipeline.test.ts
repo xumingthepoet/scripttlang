@@ -2840,6 +2840,40 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
     return count;
   }
 
+  // Helper: collect all script nodes from a QAST tree.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  // Helper: count quote nodes within script bodies only (excludes macro definitions).
+  // Per Task 111: macro bodies (quote/unquote) are evaluated at invoke time, so
+  // quote nodes survive in macro definitions. The test should check script bodies.
+  function countQuotesInScripts(root: QAst): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    return scripts.reduce((sum, s) => sum + countQuoteNodes(s), 0);
+  }
+
+  // Helper: count call nodes within script bodies only.
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
   it("macro is invoked during expand phase — call node replaced by macro output", async () => {
     // A macro `greeting` is defined and then invoked via <call script="greeting">.
     // The expand phase should replace the call with the macro's quoted output.
@@ -2897,9 +2931,9 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
     ).toHaveLength(0);
     const expanded = result.expandedAst as QAst;
 
-    // Both outer and inner calls should be expanded.
-    expect(countCallNodes(expanded, "outer")).toBe(0);
-    expect(countCallNodes(expanded, "inner")).toBe(0);
+    // Both outer and inner calls should be expanded in script bodies.
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
     // The final output should be TEXT nodes from both macros.
     let textCount = 0;
     const walk = (n: QAst) => {
@@ -2931,15 +2965,20 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
     ).toHaveLength(0);
     const expanded = result.expandedAst as QAst;
 
-    // After expansion, no quote nodes should remain.
-    expect(countQuoteNodes(expanded)).toBe(0);
-    // No remaining macro calls.
+    // After expansion, no quote nodes should remain in script bodies.
+    // (Quote survives in macro definitions — evaluated at invoke time, Task 111.)
+    expect(countQuotesInScripts(expanded)).toBe(0);
+    // No remaining macro calls in scripts.
     let remainingCalls = 0;
-    const walk = (n: QAst) => {
-      if (n.kind === "call") remainingCalls++;
-      for (const c of n.children as QAst[]) walk(c);
-    };
-    walk(expanded);
+    const scripts: QAst[] = [];
+    collectScripts(expanded, scripts);
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (n.kind === "call") remainingCalls++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
     expect(remainingCalls).toBe(0);
   });
 
@@ -2963,14 +3002,14 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
     ).toHaveLength(0);
     const expanded = result.expandedAst as QAst;
 
-    // After fixpoint: no macro calls should remain.
-    expect(countCallNodes(expanded, "a")).toBe(0);
-    expect(countCallNodes(expanded, "b")).toBe(0);
-    // Normalized AST should also be clean (no calls, no quotes).
+    // After fixpoint: no macro calls should remain in script bodies.
+    expect(countCallsInScripts(expanded, "a")).toBe(0);
+    expect(countCallsInScripts(expanded, "b")).toBe(0);
+    // Normalized AST should also be clean (no calls, no quotes in scripts).
     const normalized = result.normalizedAst as QAst;
-    expect(countCallNodes(normalized, "a")).toBe(0);
-    expect(countCallNodes(normalized, "b")).toBe(0);
-    expect(countQuoteNodes(normalized)).toBe(0);
+    expect(countCallsInScripts(normalized, "a")).toBe(0);
+    expect(countCallsInScripts(normalized, "b")).toBe(0);
+    expect(countQuotesInScripts(normalized)).toBe(0);
   });
 
   it("expand phase runs AFTER compile evaluation — macro defined after call site still expands", async () => {
@@ -2996,7 +3035,7 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
     expect(errors.length).toBe(0);
     // The call to "late_macro" is expanded to its quoted output.
     const expanded = result.expandedAst as QAst;
-    expect(countCallNodes(expanded, "late_macro")).toBe(0);
+    expect(countCallsInScripts(expanded, "late_macro")).toBe(0);
     // The macro output (TEXT) is present.
     let hasText = false;
     const walk = (n: QAst) => {
@@ -3029,9 +3068,9 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
     const expanded = result.expandedAst as QAst;
-    // No remaining calls or quotes.
-    expect(countCallNodes(expanded, "wrap")).toBe(0);
-    expect(countQuoteNodes(expanded)).toBe(0);
+    // No remaining calls or quotes in script bodies.
+    expect(countCallsInScripts(expanded, "wrap")).toBe(0);
+    expect(countQuotesInScripts(expanded)).toBe(0);
   });
 
   it("non-macro call (script) is NOT expanded during expand phase", async () => {
@@ -3060,8 +3099,284 @@ describe("Task 108: macro expansion to fixpoint — QAST stays QAST until stable
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Task 109: Implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so
-// expansion always stays in QAST until fixpoint.
+// Task 111: Resolve and invoke macros in the compile VM with AST or Value
+// inputs and AST outputs.
+//
+// Per goal.txt §8.4: macro is a compile-phase AST transformer.
+//   - Inputs: AST / Value (call children = AST inputs; unquote via env = Value inputs)
+//   - Compile VM execution: evaluate() in macro phase
+//   - Outputs: AST (via quote/unquote)
+//
+// Implementation:
+//   - AST inputs: macro invocation extracts call children as VAst values,
+//     binds them to __arg_N__ in the macro context, <unquote code="__arg_N__">
+//     splices them into the quoted output
+//   - Value inputs: <unquote code="name"> evaluates the variable in the macro
+//     context (via lowerQuote's direct VAst env lookup before evalCode fallback)
+//   - AST outputs: quote/unquote produces VAst children, which are spliced into
+//     the expanded output (returning AST nodes from a macro transformer)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 111: macro receives and returns AST inputs/outputs via compile VM", () => {
+  function countCallNodes(node: QAst, scriptName: string): number {
+    let count = 0;
+    if (node.kind === "call") {
+      if ((node.attrs.get("script") as string) === scriptName) count++;
+    }
+    for (const child of node.children as QAst[]) {
+      count += countCallNodes(child, scriptName);
+    }
+    return count;
+  }
+
+  function countQuoteNodes(node: QAst): number {
+    let count = node.kind === "quote" ? 1 : 0;
+    for (const child of node.children as QAst[]) {
+      count += countQuoteNodes(child);
+    }
+    return count;
+  }
+
+  function walk(node: QAst, visit: (n: QAst) => void): void {
+    visit(node);
+    for (const c of node.children as QAst[]) walk(c, visit);
+  }
+
+  // Helper: collect all script nodes from a QAST tree.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  // Helper: count quote nodes within script bodies only.
+  function countQuotesInScripts(root: QAst): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    return scripts.reduce((sum, s) => sum + countQuoteNodes(s), 0);
+  }
+
+  // Helper: count call nodes within script bodies only.
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walkC = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walkC(c);
+      };
+      for (const c of s.children) walkC(c);
+    }
+    return count;
+  }
+
+  // ── AST inputs: call children passed as VAst arguments ──────────────────
+
+  it("macro receives AST input via call children — single argument", async () => {
+    // Call children are extracted as VAst and bound to __arg_0__, __arg_1__, etc.
+    // <unquote code="__arg_0__"> splices the first argument into the output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block>
+            <quote><text>got: </text><unquote code="__arg_0__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><text>hello</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Macro call is resolved.
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "echo")).toBe(0);
+    // The argument TEXT node is spliced into the output.
+    const texts: string[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+    });
+    expect(texts).toContain("got: ");
+    expect(texts).toContain("hello");
+  });
+
+  it("macro receives multiple AST inputs via call children", async () => {
+    // Each call child maps to __arg_0__, __arg_1__, etc.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="concat">
+          <compile_block>
+            <quote><unquote code="__arg_0__"/><text> + </text><unquote code="__arg_1__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="concat"><text>a</text><text>b</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "concat")).toBe(0);
+    // Both arguments are present in the output.
+    const texts: string[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+    });
+    expect(texts).toContain("a");
+    expect(texts).toContain("b");
+    expect(texts).toContain(" + ");
+  });
+
+  it("macro argument can be any QAST node kind (code node)", async () => {
+    // Arguments are VAst (any QAST node), not just TEXT.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="wrap_code">
+          <compile_block>
+            <quote><text>code: </text><unquote code="__arg_0__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="wrap_code"><code text="42 + 1"/></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "wrap_code")).toBe(0);
+    const codes: string[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "code") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) codes.push(t);
+      }
+    });
+    expect(codes).toContain("42 + 1");
+  });
+
+  // ── AST outputs: quote/unquote produces VAst children spliced into output ──
+
+  it("macro outputs AST — quote/unquote produces spliced VAst children", async () => {
+    // The macro body is <quote><text>out</text></quote>.
+    // This produces a VAst whose children [text] are spliced into the output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="static"><compile_block><quote><text>static output</text></quote></compile_block></macro>
+        <script name="main"><call script="static"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "static")).toBe(0);
+    // Quote survives in macro definitions (evaluated at invoke time, Task 111),
+    // but script bodies should have no quotes.
+    expect(countQuotesInScripts(expanded)).toBe(0);
+    const texts: string[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+    });
+    expect(texts).toContain("static output");
+  });
+
+  // ── Nested macro calls with arguments ──────────────────────────────────
+
+  it("nested macro calls pass arguments through correctly", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <compile_block><quote><text>inner(</text><unquote code="__arg_0__"/><text>)</text></quote></compile_block>
+        </macro>
+        <macro name="outer">
+          <compile_block><quote><call script="inner"><unquote code="__arg_0__"/></call></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="outer"><text>x</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Both macro calls are resolved.
+    // Both macro calls are resolved in script bodies.
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
+    // The argument is correctly passed through both macro levels.
+    // The outer macro's body <quote><call script="inner"><unquote code="__arg_0__"/></call></quote>
+    // expands to call(inner) with TEXT("x") as child. Then inner's body produces
+    // TEXT("inner(") + TEXT("x") + TEXT(")").
+    const texts: string[] = [];
+    walk(expanded, (n) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+    });
+    expect(texts).toContain("inner(");
+    expect(texts).toContain("x");
+    expect(texts).toContain(")");
+  });
+
+  // ── Empty call (no arguments) ──────────────────────────────────────────
+
+  it("macro call with no arguments works (no __arg bindings)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="greet"><compile_block><quote><text>hello</text></quote></compile_block></macro>
+        <script name="main"><call script="greet"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "greet")).toBe(0);
+    // Quote survives in macro definitions (evaluated at invoke time).
+    expect(countQuotesInScripts(expanded)).toBe(0);
+  });
+
+  // ── compileEnv retains macro definition ─────────────────────────────────
+
+  it("macro is registered in compileEnv during compile evaluation", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="m"><compile_block><quote><text>x</text></quote></compile_block></macro>
+        <script name="s"><call script="m"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // The macro should be callable (registered during compile evaluation).
+    const expanded = result.expandedAst as QAst;
+    expect(countCallNodes(expanded, "m")).toBe(0);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
@@ -3122,6 +3437,63 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     for (const c of node.children as QAst[]) walk(c, visit);
   }
 
+  // Helper: collect all script nodes from a QAST tree.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  // Helper: count quote nodes within script bodies only.
+  function countQuotesInScripts(root: QAst): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const w = (n: QAst) => {
+        if (n.kind === "quote") count++;
+        for (const c of n.children as QAst[]) w(c);
+      };
+      for (const c of s.children) w(c);
+    }
+    return count;
+  }
+
+  // Helper: count call nodes within script bodies only (excludes macro definitions).
+  // Per Task 111: macro definitions survive in expandedAst with quote deferred to
+  // invoke time, so calls inside macro definitions are not counted here.
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // Helper: count unquote nodes within script bodies only.
+  function countUnquotesInScripts(root: QAst): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const w = (n: QAst) => {
+        if (n.kind === "unquote") count++;
+        for (const c of n.children as QAst[]) w(c);
+      };
+      for (const c of s.children) w(c);
+    }
+    return count;
+  }
+
   // ── Artifacts produced ─────────────────────────────────────────────────────
 
   it("all five pipeline artifacts are produced for a minimal source", async () => {
@@ -3177,7 +3549,7 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
       </module>`,
     );
     const expanded = result.expandedAst as QAst;
-    expect(countQuoteNodes(expanded)).toBe(0);
+    expect(countQuotesInScripts(expanded)).toBe(0);
   });
 
   it("directive nodes are removed during expand phase — treated as compile-env mutations", async () => {
@@ -3203,11 +3575,9 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
       </module>`,
     );
     const expanded = result.expandedAst as QAst;
-    let unquoteCount = 0;
-    walk(expanded, (n) => {
-      if (n.kind === "unquote") unquoteCount++;
-    });
-    expect(unquoteCount).toBe(0);
+    // Unquote survives in macro definitions (evaluated at invoke time).
+    // Script bodies should have no unquote nodes.
+    expect(countUnquotesInScripts(expanded)).toBe(0);
   });
 
   // ── Normalize cleans up after expansion ──────────────────────────────────
@@ -3267,9 +3637,11 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
       </module>`,
     );
     const expanded = result.expandedAst as QAst;
-    // Both macro calls are resolved.
-    expect(countCallNodes(expanded, "outer")).toBe(0);
-    expect(countCallNodes(expanded, "inner")).toBe(0);
+    // Both macro calls are resolved in script bodies.
+    // Macro definitions survive in expandedAst with quote deferred to invoke time
+    // (Task 111), so calls inside macro definitions are not counted here.
+    expect(countCallsInScripts(expanded, "outer")).toBe(0);
+    expect(countCallsInScripts(expanded, "inner")).toBe(0);
   });
 
   // ── IR is produced from normalizedAst (lowering only after normalize) ─────

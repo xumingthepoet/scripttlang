@@ -1310,7 +1310,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies resolve and invoke macros in the compile VM with AST or Value inputs and AST outputs."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

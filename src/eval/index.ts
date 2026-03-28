@@ -76,6 +76,7 @@ import {
   isModuleBound,
   isCallableBound,
   getCallable,
+  getValue,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -85,6 +86,7 @@ import {
   vAst,
   vFunctionRef,
   vScriptRef,
+  isAst,
 } from "../value/types.js";
 import {
   isFRef,
@@ -835,8 +837,17 @@ export async function evaluate(
 
     const callableEnv = registerMacro(ctx.env, name, node);
     const macCtx = { ...ctx, env: callableEnv };
+    // Task 111: Evaluate macro body during registration EXCEPT for <quote> nodes.
+    // Quote nodes contain <unquote> which require macro arguments (bound to __arg_N__
+    // at invoke time). Evaluating quote during registration would process unquote
+    // with no args bound → null.  Quote/unquote are correctly handled when the
+    // macro is invoked during the expand phase.
+    // Other body elements (<code>, <if>, <temp>, etc.) are still evaluated here.
+    const nonQuoteChildren = node.children.filter(
+      (c) => !isQuote(c) && !isUnquote(c),
+    );
     const { value: lv, ctx: macResultCtx } = await evalSeq(
-      node.children,
+      nonQuoteChildren,
       macCtx,
     );
     return { value: lv, ctx: macResultCtx };
@@ -1353,7 +1364,20 @@ export async function evalSeq(
   let last: Value | EvalSignal = vNull();
   for (const node of nodes) {
     const { value: nv, ctx: nextCtx } = await evaluate(node, ctx);
-    last = nv;
+    // Unwrap VAst: <quote> returns a GROUP as a VAst value.  Returning
+    // VAst(GROUP) here would cause expandNode to skip GROUP's children
+    // (VAst.children = [], so expandChildren([]) = []).  By returning the
+    // inner GROUP directly, the macro invocation result correctly expands
+    // GROUP's children in the expand phase.
+    if (
+      typeof nv === "object" &&
+      nv !== null &&
+      (nv as { _tag?: string })._tag === "Ast"
+    ) {
+      last = (nv as { value: Value }).value;
+    } else {
+      last = nv;
+    }
     ctx = nextCtx;
     if (isSignal(last)) return { value: last, ctx };
   }
@@ -1415,22 +1439,13 @@ export async function lowerQuote(
   const callSite = extractCallSite(quoteMeta);
 
   for (const child of children) {
-    if (isUnquote(child)) {
-      // Evaluate the unquote expression in the current context.
-      const code = (child.attrs.get("code") as string | undefined) ?? "null";
-      const value = await evalCodeWithSpan(code, ctx, child);
-      // Splice the evaluated result into the quoted AST.
-      // Pass callSite so the unquote result's origin points to the <quote> source.
-      const astNodes = escapeToAst(value, child.meta, nextId, callSite);
-      nextId += astNodes.length;
-      result.push(...(astNodes as QAst[]));
-    } else {
-      // Regular child: clone with a fresh ID and process its own children.
-      // Pass callSite so the cloned node's origin points to the <quote> source.
-      const cloned = cloneWithFreshIds(child, child.meta, nextId, callSite);
-      nextId = cloned.id + 1;
-      result.push(cloned);
-    }
+    // Process each child recursively, handling unquote at any nesting depth.
+    // Task 111: This ensures unquote inside nested structures (e.g.,
+    // <quote><call script="inner"><unquote code="__arg_0__"/></call></quote>)
+    // is correctly evaluated and spliced.
+    const processed = await lowerQuoteNode(child, ctx, nextId, callSite);
+    nextId = processed.nextId;
+    result.push(...processed.nodes);
   }
 
   // Wrap the quoted children in a synthetic group node (the "quoted AST").
@@ -1458,52 +1473,84 @@ export async function lowerQuote(
 }
 
 /**
- * Clone a QAST node with fresh IDs, recursively processing its children.
- * This preserves the tree structure of quoted content while assigning
- * new IDs that won't conflict with IDs in the original program AST.
+ * Recursively process a node in the quote context, evaluating any <unquote>
+ * expressions at any nesting depth and returning one or more output nodes.
  *
- * Task 41: All cloned nodes carry `callSite` in their origin pointing to the
- * <quote> block's source location, enabling diagnostics to trace back.
+ * Handles:
+ *   - `unquote`: evaluate the code expression, splice result nodes
+ *   - Other nodes: clone with fresh IDs, recursively process children
  *
- * @param node      The node to clone.
- * @param meta      The node's own QMeta (provides span and sourceFile).
- * @param startId   The starting ID for this subtree.
- * @param callSite  The <quote> block's source location (extracted from quoteMeta).
+ * Returns { nodes, nextId } where nextId is the ID to use for the next sibling.
+ *
+ * Task 111: This recursive approach ensures that unquote inside nested
+ * structures (call, script, etc.) is correctly handled.
  */
-function cloneWithFreshIds(
+async function lowerQuoteNode(
   node: QAst,
-  meta: {
-    span: {
-      start: { line: number; col: number };
-      end: { line: number; col: number };
-      offsets: { start: number; end: number };
-    };
-    sourceFile?: string;
-  },
+  ctx: EvalCtx,
   startId: number,
   callSite: { line: number; col: number; offset: number } | undefined,
-): QAst {
-  const newId = startId + 1; // Assign a fresh ID, not the original node's ID
-  let nextId = newId + 1;
-
-  const newChildren: QAst[] = [];
-  for (const child of node.children) {
-    newChildren.push(cloneWithFreshIds(child, meta, nextId, callSite));
-    nextId = newChildren[newChildren.length - 1]!.id + 1;
+): Promise<{ nodes: readonly QAst[]; nextId: number }> {
+  if (isUnquote(node)) {
+    // Evaluate the unquote expression.
+    // Per goal.txt §20.4 and Task 111: macro inputs arrive as VAst bindings
+    // in the env (bound to __arg_N__ during macro invocation).  We look them
+    // up directly here so that <unquote code="__arg_0__"> splices the AST
+    // argument without needing a working Rhai evalCode (which is a no-op in
+    // the expand phase).
+    const code = (node.attrs.get("code") as string | undefined) ?? "null";
+    let value: Value;
+    const argMatch = code.match(/^__arg_(\d+)__$/);
+    if (argMatch !== null) {
+      const argName = code as string;
+      const bound = getValue(ctx.env, argName);
+      if (bound !== undefined && isAst(bound)) {
+        value = bound;
+      } else {
+        value = vNull();
+      }
+    } else {
+      const bound = getValue(ctx.env, code);
+      if (bound !== undefined && isAst(bound)) {
+        value = bound;
+      } else {
+        value = await evalCodeWithSpan(code, ctx, node);
+      }
+    }
+    const astNodes = escapeToAst(value, node.meta, startId, callSite);
+    return {
+      nodes: Object.freeze(astNodes as QAst[]),
+      nextId: startId + astNodes.length,
+    };
   }
 
-  return Object.freeze({
-    id: newId,
-    kind: node.kind,
-    head: node.head,
-    attrs: node.attrs,
-    children: Object.freeze(newChildren) as readonly QAst[],
-    meta: Object.freeze({
-      span: meta.span,
-      sourceFile: meta.sourceFile,
-      origin: { _tag: "compiler" as const, reason: "quote", callSite },
-    }),
-  }) as QAst;
+  // Non-unquote node: clone with fresh ID and recursively process children.
+  const newId = startId + 1;
+  const childResults: QAst[] = [];
+  let nextId = newId + 1;
+  for (const child of node.children) {
+    const childProcessed = await lowerQuoteNode(child, ctx, nextId, callSite);
+    childResults.push(...childProcessed.nodes);
+    nextId = childProcessed.nextId;
+  }
+
+  return {
+    nodes: Object.freeze([
+      Object.freeze({
+        id: newId,
+        kind: node.kind,
+        head: node.head,
+        attrs: node.attrs,
+        children: Object.freeze(childResults),
+        meta: Object.freeze({
+          span: node.meta.span,
+          sourceFile: node.meta.sourceFile,
+          origin: { _tag: "compiler" as const, reason: "quote", callSite },
+        }),
+      }) as QAst,
+    ]),
+    nextId,
+  };
 }
 
 /**

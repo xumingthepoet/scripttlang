@@ -57,6 +57,7 @@ import {
   registerImportedFunction,
   requireModule,
   recordUse,
+  setTemp,
   type Env,
 } from "../env/index.js";
 import {
@@ -67,7 +68,7 @@ import {
   EvalCodeError,
 } from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
-import { vNull } from "../value/types.js";
+import { vAst, vNull } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
@@ -132,6 +133,28 @@ function astEqual(a: QAst, b: QAst): boolean {
 }
 
 /**
+ * Propagate outer __arg_N__ bindings from one context to another.
+ *
+ * When a macro is invoked inside another macro's body (nested macro call),
+ * the inner macro should still have access to the original caller's arguments.
+ * This function copies all __arg_N__ bindings from `fromCtx` into `toCtx`.
+ *
+ * Per goal.txt §8.4: macro = compile-phase AST transformer.  Macro arguments
+ * are part of the compile-time state that should flow through nested expansions.
+ *
+ * Task 111: Required for nested macro calls with arguments to work correctly.
+ */
+function propagateOuterArgs(fromCtx: EvalCtx, toCtx: EvalCtx): EvalCtx {
+  let result = toCtx;
+  for (const [name, val] of fromCtx.env.compileTemps) {
+    if (name.startsWith("__arg_")) {
+      result = { ...result, env: setTemp(result.env, name, val) };
+    }
+  }
+  return result;
+}
+
+/**
  * Create the evaluation context used during the expand phase.
  * Uses compile capabilities (quote/unquote allowed) with no-op code evaluation
  * (unquote results are escaped as null/code nodes in the no-op case).
@@ -185,7 +208,32 @@ async function expandNode(
       if (entry?.variant === "macro") {
         // Task 108: macro invocation during expand phase.
         // Per goal.txt §20: macro = compile-phase AST transformer.
+        // Task 111: macro receives AST inputs (call children) and Value inputs.
         const macroNode = entry.node;
+
+        // ── Task 111: Extract and bind macro arguments ─────────────────────────
+        // Per goal.txt §8.4: macro receives AST / Value inputs.
+        // Call children are passed as AST inputs: each child is wrapped as a VAst
+        // and bound to __arg_N__ in the macro context.  The macro body uses
+        // <unquote code="__arg_N__"> to splice the Nth argument into the output.
+        const callChildren = node.children;
+        let macroCtx = makeMacroCtx(ctx.env, ctx.handlers);
+
+        // Task 111: Propagate outer __arg_N__ bindings so that nested macro
+        // calls can access the original caller's arguments.  Without this, a
+        // macro invoked inside another macro's body would lose access to the
+        // caller's __arg_N__ bindings.
+        macroCtx = propagateOuterArgs(ctx, macroCtx);
+
+        for (let i = 0; i < callChildren.length; i++) {
+          const argNode = callChildren[i]!;
+          const argName = `__arg_${i}__` as string;
+          macroCtx = {
+            ...macroCtx,
+            env: setTemp(macroCtx.env, argName, vAst(argNode)),
+          };
+        }
+
         // Determine macro body: unwrap COMPILE_BLOCK if present.
         const bodyChildren =
           macroNode.children.length > 0 &&
@@ -194,7 +242,6 @@ async function expandNode(
             : macroNode.children;
         // Use current ctx.env (macros are registered in compileEnv during
         // the compile evaluation phase that ran before expand).
-        const macroCtx = makeMacroCtx(ctx.env, ctx.handlers);
         // Evaluate all body children in sequence, threading the context.
         // Each evaluate() call returns an updated ctx for the next child.
         // We evaluate each child individually to capture all AST values
@@ -261,6 +308,24 @@ async function expandNode(
       children: Object.freeze(result),
     }) as QAst;
     return { nodes: [newScript], ctx: currentCtx };
+  }
+
+  // ── MACRO: expand children but skip quote/unquote (evaluated at invoke time)
+  // Per goal.txt §8.4: macro = compile-phase AST transformer.  The macro body
+  // (quote/unquote) must be evaluated when the macro is invoked, not when the
+  // macro definition is encountered during expand.  Evaluating quote during expand
+  // would process <unquote code="__arg_N__"> with no arguments bound (→ null),
+  // corrupting the macro body.  Task 111.
+  // We still process directive children (alias/import/require/use) but skip
+  // quote/unquote so they are preserved for invoke-time evaluation.
+  if (node.kind === QAST_KIND.MACRO) {
+    const { nodes: expandedChildren, ctx: childCtx } =
+      await expandMacroChildren(node.children, ctx);
+    const newMacro = Object.freeze({
+      ...node,
+      children: Object.freeze(expandedChildren),
+    }) as QAst;
+    return { nodes: [newMacro], ctx: childCtx };
   }
 
   // ── alias: compile-time module alias — mutate env, remove from output ─────
@@ -361,6 +426,44 @@ async function expandChildren(
   const result: QAst[] = [];
   let currentCtx = ctx;
   for (const child of children) {
+    const { nodes, ctx: childCtx } = await expandNode(child, currentCtx);
+    result.push(...nodes);
+    currentCtx = childCtx;
+  }
+  return { nodes: Object.freeze(result), ctx: currentCtx };
+}
+
+/**
+ * Expand macro definition children, skipping quote/unquote and their containing
+ * compile_block nodes.
+ *
+ * Per goal.txt §8.4 and Task 111: macro bodies (quote/unquote) must be evaluated
+ * at invoke time, not during expand.  The COMPILE_BLOCK wrapping the body would
+ * trigger recursive processing of the quote via expandChildren → expandNode → lowerQuote,
+ * which would evaluate unquote with no arguments bound (→ null).  By returning
+ * COMPILE_BLOCK as-is, the quote stays unprocessed until invoke time.
+ *
+ * Directive children (alias/import/require/use) are still processed via expandNode.
+ */
+async function expandMacroChildren(
+  children: readonly QAst[],
+  ctx: EvalCtx,
+): Promise<{ nodes: readonly QAst[]; ctx: EvalCtx }> {
+  const result: QAst[] = [];
+  let currentCtx = ctx;
+  for (const child of children) {
+    // Skip quote/unquote directly (quote evaluation deferred to invoke time).
+    if (child.kind === QAST_KIND.QUOTE || child.kind === QAST_KIND.UNQUOTE) {
+      result.push(child);
+      continue;
+    }
+    // Skip compile_block: it wraps quote/unquote which must not be processed here.
+    // Returning it as-is preserves the body for invoke-time evaluation.
+    if (child.kind === QAST_KIND.COMPILE_BLOCK) {
+      result.push(child);
+      continue;
+    }
+    // For other children (alias/import/require/use), use expandNode.
     const { nodes, ctx: childCtx } = await expandNode(child, currentCtx);
     result.push(...nodes);
     currentCtx = childCtx;
