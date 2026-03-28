@@ -5210,3 +5210,42 @@ Completion status: 135/208 tasks passing
 Verification:
 - npm run check: 1861 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Recovery session: Task 135 overflow recovery
+Date: 2026-03-28
+
+Intervention level: small
+Reason:
+- The frontier ordering was still correct and Claude had targeted the right task,
+  but the dirty patch drifted into a brittle fake macro body, debug logging,
+  and unrelated fixpoint edits. A clean completion of the current task was enough.
+- Dirty state inspected first: `git status --short`, `git diff --stat`, targeted
+  diff of `src/pipeline/index.ts`, and untracked `debug-expand.mjs`.
+- After inspection, reset to clean `HEAD` with `git reset --hard HEAD` and
+  `git clean -fd`.
+
+feature_list.json changed: yes
+Completed task: Task 135 — replace builtin choice expansion with the ordinary macro invocation route
+
+Implementation:
+- Injected a builtin `stdlib.choice` macro entry into the expand-phase env.
+- Rewrote surface `choice` nodes to ordinary macro calls instead of expanding
+  core nodes directly in the `isChoice` branch.
+- Kept the existing expanded core-node behavior in a dedicated macro helper so
+  static options, dynamic options, numbering, visible text, and origin metadata
+  remain unchanged.
+- Added a regression in `src/pipeline/pipeline.test.ts` that compares surface
+  `<choice>` expansion against a direct `call script="stdlib.choice"` route for
+  mixed static and dynamic options, and asserts the macro call is fully expanded away.
+
+Next Claude direction:
+- Task 136: replace the injected builtin macro entry with a minimal kernel or
+  standard-library macro module loaded through normal macro resolution so the
+  route is no longer implementation-only.
+
+Verification:
+- Baseline before edits: `npm run check` passed; `npm run build` passed
+- Targeted verification: `npx vitest run src/pipeline/pipeline.test.ts` passed
+- Final verification: `npm run build` passed; `npm run check` passed
+
+Completion status: 136/208 tasks passing

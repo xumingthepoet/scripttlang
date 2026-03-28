@@ -1596,7 +1596,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST and normalized output.",
       "Step 3: Assert that choice sugar reaches the same core nodes without relying on compiler-reserved expansion branches."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

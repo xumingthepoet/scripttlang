@@ -7167,3 +7167,85 @@ describe("Task 130: unified choice numbering across static and dynamic options",
     expect(input!.attrs.get("bind" as const)).toBe("__choice__");
   });
 });
+
+describe("Task 135: choice uses the ordinary macro invocation route", () => {
+  function findFirstGroup(node: QAst): QAst | undefined {
+    if (node.kind === "group") return node;
+    for (const child of node.children as QAst[]) {
+      const found = findFirstGroup(child);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  function countScriptCalls(node: QAst, scriptName: string): number {
+    let count = 0;
+    const walkScriptBody = (inner: QAst) => {
+      if (
+        inner.kind === "call" &&
+        (inner.attrs.get("script" as const) as string | undefined) ===
+          scriptName
+      ) {
+        count++;
+      }
+      for (const child of inner.children as QAst[]) walkScriptBody(child);
+    };
+    const walk = (inner: QAst) => {
+      if (inner.kind === "script") {
+        for (const child of inner.children as QAst[]) walkScriptBody(child);
+      }
+      for (const child of inner.children as QAst[]) walk(child);
+    };
+    walk(node);
+    return count;
+  }
+
+  function summarizeNode(node: QAst): unknown {
+    const attrs = [...node.attrs.entries()]
+      .map(([name, value]) => [String(name), value] as const)
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return {
+      kind: node.kind,
+      attrs,
+      children: node.children.map((child) => summarizeNode(child as QAst)),
+    };
+  }
+
+  it("surface <choice> matches direct stdlib.choice expansion for static and dynamic options", async () => {
+    const choiceMarkup = `
+      <choice prompt="Select:">
+        <option text="Stay"><goto script="@M.stay"/></option>
+        <options from="items" as="item" text="item.name">
+          <goto script="@M.item"/>
+        </options>
+        <option text="Leave"><goto script="@M.leave"/></option>
+      </choice>
+    `;
+
+    const surfaceResult = await compileSource(
+      `<module name="M"><script name="main">${choiceMarkup}</script></module>`,
+    );
+    const directResult = await compileSource(
+      `<module name="M"><script name="main"><call script="stdlib.choice">${choiceMarkup}</call></script></module>`,
+    );
+
+    expect(
+      surfaceResult.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(
+      directResult.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const surfaceExpanded = surfaceResult.expandedAst as QAst;
+    const directExpanded = directResult.expandedAst as QAst;
+
+    expect(countScriptCalls(surfaceExpanded, "stdlib.choice")).toBe(0);
+    expect(countScriptCalls(directExpanded, "stdlib.choice")).toBe(0);
+
+    const surfaceGroup = findFirstGroup(surfaceExpanded);
+    const directGroup = findFirstGroup(directExpanded);
+    expect(surfaceGroup).toBeDefined();
+    expect(directGroup).toBeDefined();
+    expect(summarizeNode(surfaceGroup!)).toEqual(summarizeNode(directGroup!));
+  });
+});
