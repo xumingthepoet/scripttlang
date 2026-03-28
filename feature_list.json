@@ -1917,7 +1917,7 @@
     ],
     "implementation_approach": "Build on the existing alias map and resolveModule path so aliases are registered in compile/expand, chained deterministically, and consumed by remote/module resolution without surviving into normalized artifacts.",
     "cautions": "Do not implement alias as naive string replacement, do not let it mutate runtime state, and do not let alias names collide with value or callable namespaces by accident.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 152,
@@ -1937,7 +1937,7 @@
     ],
     "implementation_approach": "Extend the current import handling by resolving the provider module first and then registering imported functions into lexical compile env frames only, so bare code lookup sees them while runtime state stays unchanged.",
     "cautions": "Do not import scripts, macros, vars, or attrs; do not make import behave like require/use; and do not leave import nodes in normalized AST or IR.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 153,

@@ -7928,3 +7928,269 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     ).toBe(true);
   });
 });
+
+describe("Task 151: support alias directives that map lexical short names to absolute module names", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §17.1 and §12.4: alias maps a lexical short name to an absolute
+  // module name. Aliases are registered in the compile env during expand, chained
+  // deterministically, consumed by remote/module resolution, and must not survive
+  // into normalized artifacts or affect runtime state.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node, kind) {
+    const out = [];
+    const walk = (n) => {
+      if (n.kind === kind) out.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(node);
+    return out;
+  }
+
+  it("registers an alias in the compile env and removes it from the expanded output", async () => {
+    const result = await compileSource(
+      `<alias as="G" from="Game"/>
+       <module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+
+    // No compile errors
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // Alias node must not appear in the expanded AST
+    expect(findAll(result.expandedAst as QAst, "alias")).toHaveLength(0);
+
+    // Alias must be registered in the compile env's FILE frame (frames[0])
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    const rootFrame = env.frames[0]!;
+    expect(rootFrame.modules.has("G")).toBe(true);
+    const entry = rootFrame.modules.get("G") as { as: string; from: string };
+    expect(entry.as).toBe("G");
+    expect(entry.from).toBe("Game");
+  });
+
+  it("consumes an alias in remote function resolution (#M.f where M is an alias)", async () => {
+    // G is an alias for Game; the remote call #G.hello() must resolve via the alias
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code vars="x">"hello world"</code></function>
+       </module>
+       <alias as="G" from="Game"/>
+       <module name="Consumer">
+         <script name="start">
+           <code vars="x,hello">x = #G.hello()</code>
+         </script>
+       </module>`,
+    );
+
+    // No compile errors — alias must enable #G.hello() to find Game.hello
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("chained aliases resolve deterministically (alias → alias → absolute)", async () => {
+    // G → GL → Game: two-step alias chain must resolve to "Game"
+    const result = await compileSource(
+      `<alias as="GL" from="Game"/>
+       <alias as="G" from="GL"/>
+       <module name="Game">
+         <function name="hi"><code>"hi"</code></function>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // Both aliases registered in the FILE frame
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown> }[];
+    };
+    const rootFrame = env.frames[0]!;
+    expect(rootFrame.modules.has("G")).toBe(true);
+    expect(rootFrame.modules.has("GL")).toBe(true);
+  });
+
+  it("alias does not survive into normalized AST", async () => {
+    const result = await compileSource(
+      `<alias as="G" from="Game"/>
+       <module name="Game"><script name="start"><text>ok</text></script></module>`,
+    );
+
+    expect(result.normalizedAst).toBeDefined();
+    expect(findAll(result.normalizedAst as QAst, "alias")).toHaveLength(0);
+  });
+
+  it("alias registered at file top is visible to all modules in source order", async () => {
+    // Alias defined before all modules must be visible to each module
+    const result = await compileSource(
+      `<alias as="Utils" from="Util"/>
+       <module name="Util">
+         <function name="add"><code>"42"</code></function>
+       </module>
+       <module name="Consumer">
+         <script name="start">
+           <code vars="result">result = #Utils.add()</code>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("alias inside a module is scoped to that module and its children", async () => {
+    // Alias inside M1 must not be visible at file top or in M2
+    const result = await compileSource(
+      `<alias as="Outside" from="External"/>
+       <module name="M1">
+         <alias as="Inside" from="Internal"/>
+         <function name="local_fn"><code>"fn"</code></function>
+       </module>
+       <module name="M2">
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // Both aliases registered in their respective scopes
+    const env = result.compileEnv as {
+      frames: readonly { modules: Map<string, unknown>; name?: string }[];
+    };
+    const fileFrame = env.frames.find((f) => f.name === undefined);
+    const m1Frame = env.frames.find((f) => f.name === "M1");
+    expect(fileFrame!.modules.has("Outside")).toBe(true);
+    expect(m1Frame!.modules.has("Inside")).toBe(true);
+    // M2 must not see Inside
+    const m2Frame = env.frames.find((f) => f.name === "M2");
+    expect(m2Frame!.modules.has("Inside")).toBe(false);
+  });
+
+  it("duplicate alias in the same scope produces a compile error", async () => {
+    const result = await compileSource(
+      `<alias as="G" from="Game"/>
+       <alias as="G" from="Gaming"/>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("already exists");
+  });
+});
+
+describe("Task 152: support import directives that expose selected functions to code lookup without changing runtime state", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §17.2: import exposes selected functions to code lookup without
+  // changing runtime state. Import must not survive into normalized artifacts.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node, kind) {
+    const out = [];
+    const walk = (n) => {
+      if (n.kind === kind) out.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(node);
+    return out;
+  }
+
+  it("imports a function into the compile env callable namespace and removes the import node", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="add"><code>"42"</code></function>
+       </module>
+       <module name="Consumer">
+         <import function="add" from="Utils"/>
+         <script name="start">
+           <code vars="result">result = add()</code>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // import node must not survive into expanded AST
+    expect(findAll(result.expandedAst as QAst, "import")).toHaveLength(0);
+
+    // import node must not survive into normalized AST
+    expect(findAll(result.normalizedAst as QAst, "import")).toHaveLength(0);
+
+    // The function add should be registered as imported in Consumer's module frame
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; imports: Map<string, unknown> }[];
+    };
+    const consumerFrame = env.frames.find((f) => f.name === "Consumer");
+    expect(consumerFrame).toBeDefined();
+    expect(consumerFrame!.imports.has("add")).toBe(true);
+  });
+
+  it("imported function is visible to code lookup in the importing module", async () => {
+    const result = await compileSource(
+      `<module name="Math">
+         <function name="inc"><code>"42"</code></function>
+       </module>
+       <module name="User">
+         <import function="inc" from="Math"/>
+         <script name="start">
+           <code vars="y">y = inc()</code>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("import does not survive into normalized AST", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="fn"><code>"fn"</code></function>
+       </module>
+       <import function="fn" from="Utils"/>`,
+    );
+
+    expect(findAll(result.normalizedAst as QAst, "import")).toHaveLength(0);
+  });
+
+  it("import inside a module is scoped to that module's frame", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="fn"><code>"fn"</code></function>
+       </module>
+       <module name="M1">
+         <import function="fn" from="Utils"/>
+         <script name="s1"><code vars="r">r = fn()</code></script>
+       </module>
+       <module name="M2">
+         <script name="s2"><code vars="r">r = fn()</code></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    // fn should be imported in M1's frame, not in M2's frame
+    const env = result.compileEnv as {
+      frames: readonly { name?: string; imports: Map<string, unknown> }[];
+    };
+    const m1Frame = env.frames.find((f) => f.name === "M1");
+    const m2Frame = env.frames.find((f) => f.name === "M2");
+    expect(m1Frame!.imports.has("fn")).toBe(true);
+    expect(m2Frame!.imports.has("fn")).toBe(false);
+  });
+});
