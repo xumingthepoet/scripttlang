@@ -4897,3 +4897,28 @@ Completion status: 123/203 tasks passing
 Verification:
 - npm run check: 1788 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 123 — detect conflicting injected definitions from multiple use expansions
+Date: 2026-03-28
+
+Task 123: Detect conflicting injected definitions from multiple use expansions when local code does not override them.
+
+Implementation: Added MODULE handler in expandNode (pipeline/index.ts) that tracks names
+injected by USE expansions and detects conflicts. Key implementation insight: local definitions
+must be tracked from the original source children (before expanding USE), not from the result
+(after expanding USE), because the result includes injected nodes which would incorrectly
+shadow the conflict check.
+
+Algorithm:
+1. Before expanding module children, collect preExpandedLocalNames from original source children
+2. As each USE is expanded, record its module name and span for each injected definition
+3. After all children are expanded, check: if any name has >1 injections and is NOT in
+   preExpandedLocalNames → throw a conflict error with span at the second injection
+
+6 new tests covering positive cases, negative cases, and edge cases.
+Tests: 1794 passing (up from 1788)
+Completion status: 124/203 tasks passing
+
+Verification:
+- npm run check: 1794 tests, 0 lint errors, 0 format errors
+- npm run build: clean
