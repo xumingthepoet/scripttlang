@@ -4762,6 +4762,193 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
   });
 });
 
+describe("Task 122: inject the AST returned from use expansion at the call site in lexical source order", () => {
+  // Per goal.txt §17.4: use M, opts expands to require M + M.__using__(opts),
+  // and the AST returned by __using__ is injected at the use site.  Multiple uses
+  // in the same module must inject their __using__ output in the same lexical
+  // order as the use statements appear in the source.
+
+  it("two use statements from the same module inject __using__ output in lexical source order", async () => {
+    // Both use statements target the same module M.  Module M's __using__ uses
+    // <unquote code="__arg_0__"/> to splice opts into the output text.  When
+    // called with opts='"1"' it produces text containing "marker_1"; when called
+    // with opts='"2"' it produces text containing "marker_2".  marker_1 must
+    // appear before marker_2 in the expanded output (lexical source order).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>prefix_<unquote code="__arg_0__"/>_suffix</text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M" opts='"1"'/>
+        <use module="M" opts='"2"'/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Collect all text/code string values in pre-order traversal.
+    // When __using__ output contains unquote, lowerQuote produces a TEXT node
+    // with empty text attr and CODE children (the unquote results).
+    // We look for "1" and "2" in both TEXT attrs and CODE children.
+    const values: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string" && t.length > 0) values.push(t);
+        // Recurse into children (CODE nodes from unquote).
+        for (const c of n.children as QAst[]) walk(c);
+      } else if (n.kind === "code") {
+        const c = n.attrs.get("text" as unknown as symbol);
+        if (typeof c === "string") values.push(c);
+      } else {
+        for (const c of n.children as QAst[]) walk(c);
+      }
+    };
+    walk(result.expandedAst as QAst);
+    // "1" (from first use opts) must appear before "2" (from second use opts).
+    // The CODE node stores JSON representation of the Rhai string: "1" → CODE("\"1\"")
+    const idx1 = values.indexOf('"\\"1\\""');
+    const idx2 = values.indexOf('"\\"2\\""');
+    expect(idx1).toBeGreaterThanOrEqual(0);
+    expect(idx2).toBeGreaterThanOrEqual(0);
+    expect(idx1).toBeLessThan(idx2);
+  });
+
+  it("use output is interleaved correctly with surrounding module children", async () => {
+    // Module M produces "m".  Order in source: use M → script → use M → script
+    // Expanded order must be: "m" → script → "m" → script
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text>m</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <script name="s1">
+          <text>script1</text>
+        </script>
+        <use module="M"/>
+        <script name="s2">
+          <text>script2</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Collect all TEXT nodes in order.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string") texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    // First "m" must come before script1; script1 before second "m"; second "m" before script2.
+    const firstM = texts.indexOf("m");
+    const s1Idx = texts.indexOf("script1");
+    const secondM = texts.lastIndexOf("m");
+    const s2Idx = texts.indexOf("script2");
+    expect(firstM).toBeGreaterThanOrEqual(0);
+    expect(s1Idx).toBeGreaterThanOrEqual(0);
+    expect(secondM).toBeGreaterThanOrEqual(0);
+    expect(s2Idx).toBeGreaterThanOrEqual(0);
+    expect(firstM).toBeLessThan(s1Idx);
+    expect(s1Idx).toBeLessThan(secondM);
+    expect(secondM).toBeLessThan(s2Idx);
+  });
+
+  it("use output appears before following code in lexical source order", async () => {
+    // <use M/> at top of module must inject __using__ output before any
+    // subsequent module-level items.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text>injected</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M"/>
+        <temp name="x"><code>42</code></temp>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // "injected" from __using__ must appear before "done" from the script.
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string") texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    const injectedIdx = texts.indexOf("injected");
+    const doneIdx = texts.indexOf("done");
+    expect(injectedIdx).toBeGreaterThanOrEqual(0);
+    expect(doneIdx).toBeGreaterThanOrEqual(0);
+    expect(injectedIdx).toBeLessThan(doneIdx);
+  });
+
+  it("use at end of module injects __using__ output as last content", async () => {
+    // <use M/> as the last item in a module must inject __using__ output
+    // after all preceding content.  The pre-order walk visits the provider module
+    // definition first, so we use lastIndexOf to find the injected occurrence.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text>end_marker</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Main">
+        <script name="main">
+          <text>first</text>
+        </script>
+        <use module="M"/>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string") texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    // "first" must appear before "end_marker" (from use at end of module).
+    // Use lastIndexOf because the pre-order walk visits the provider module's
+    // __using__ body before the consumer module's injected output.
+    const firstIdx = texts.indexOf("first");
+    const endIdx = texts.lastIndexOf("end_marker");
+    expect(firstIdx).toBeGreaterThanOrEqual(0);
+    expect(endIdx).toBeGreaterThanOrEqual(0);
+    expect(firstIdx).toBeLessThan(endIdx);
+  });
+});
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
