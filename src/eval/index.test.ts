@@ -41,7 +41,6 @@ import { normalizeQast, normalizeCodeSurface } from "../normalize/index.js";
 import {
   emptyEnv,
   pushFrame,
-  setValue,
   setTemp,
   setAttr,
   setVar,
@@ -460,7 +459,7 @@ describe("eval — code", () => {
   });
 
   it("passes the current env to evalCode", async () => {
-    const env = setValue(emptyEnv(), "x", vString("hello"));
+    const env = setTemp(emptyEnv(), "x", vString("hello"));
     let receivedEnv: unknown;
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (_code: string, env) => {
@@ -3208,8 +3207,8 @@ describe("Task 28: escapeToAst — primitive values to AST literal nodes", () =>
     ).toEqual({ line: 5, col: 3, offset: 42 });
   });
 
-  it("escapeToAst without callSite leaves callSite undefined (backward compat)", async () => {
-    // Existing callers that don't pass callSite should still work.
+  it("escapeToAst without callSite leaves callSite undefined", async () => {
+    // callSite is optional when escape metadata does not carry source offsets.
     const result = escapeToAst(vInt(99), ESCAPE_META, 0);
     expect(result).toHaveLength(1);
     const node = result[0]!;
@@ -3390,7 +3389,7 @@ describe("Task 41: preserve original source metadata on quoted nodes", () => {
     const ctx = makeCompileCtx(emptyEnv(), makeNoopHandlers());
     const textChild = node(QAST_KIND.TEXT, {}, []);
     const quote = node(QAST_KIND.QUOTE, {}, [textChild], 0);
-    // META does not have offsets (legacy test structure)
+    // META does not have offsets in this synthetic fixture.
     const quoteWithMeta = Object.freeze({
       ...quote,
       meta: META as QAst["meta"],
@@ -3992,8 +3991,8 @@ describe("Task 60 — hygienic identities in eval", () => {
       const hygienicKey = hygieneKey({ name: "x", context: "ctx", counter: 0 });
       const env = emptyEnv(PHASE.COMPILE);
       const env2 = setTemp(env, hygienicKey, vInt(1));
-      // Bare name: setValue with plain string
-      const env3 = setValue(env2, "y", vInt(2));
+      // Bare name: setTemp with plain string
+      const env3 = setTemp(env2, "y", vInt(2));
       expect(isHygienicKey(hygienicKey)).toBe(true);
       expect(isHygienicKey("y")).toBe(false);
       expect(getValue(env3, hygienicKey)).toBe(1);
@@ -4016,7 +4015,7 @@ describe("Task 60 — hygienic identities in eval", () => {
       // Simulate: a macro binding its args under hygiene keys.
       const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), makeNoopHandlers());
       const key = hygieneKey({ name: "arg1", context: "my_macro", counter: 0 });
-      const envWithArg = setValue(ctx.env, key, vString("hello"));
+      const envWithArg = setTemp(ctx.env, key, vString("hello"));
       const pushed = pushFrame(envWithArg, FRAME_TYPE.MACRO);
       // The arg is still reachable after pushing a new frame (lookup walks the chain)
       expect(getValue(pushed, key)).toBe("hello");
@@ -7202,26 +7201,6 @@ describe("Task 73: callable body evaluation semantics", () => {
     expect(value).toBe(42);
   });
 
-  it("function body ignores compile-block-shaped legacy children", async () => {
-    const handlers: EvalHandlers = Object.freeze({
-      evalCode: (code: string) => {
-        if (code === "42") return vInt(42);
-        return vNull();
-      },
-      lookupCallable: () => undefined,
-      resolveModule: () => undefined,
-    });
-    const ctx = makeCompileCtx(emptyEnv(), handlers);
-
-    const fnBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
-      node(QAST_KIND.CODE, { text: "42" }),
-    ]);
-    const fn = node(QAST_KIND.FUNCTION, { name: "legacyShape" }, [fnBody]);
-    const { value } = await evaluate(fn, ctx);
-
-    expect(value).toBeNull();
-  });
-
   // ── macro body ──────────────────────────────────────────────────────────
 
   it("macro body: <code> returns last expression value", async () => {
@@ -7541,7 +7520,7 @@ describe("Task 76: code nodes share the Value and Env model in both phases", () 
     // In runtime context, code nodes still pass the current Env to evalCode.
     // This proves the same Value/Env model is used in both phases.
     let receivedEnv: unknown = null;
-    const env = setValue(emptyEnv(), "score", vInt(42));
+    const env = setTemp(emptyEnv(), "score", vInt(42));
     const handlers: EvalHandlers = Object.freeze({
       evalCode: (_code: string, env: unknown) => {
         receivedEnv = env;
@@ -7996,7 +7975,7 @@ describe("Task 81: setTemp routes to compileTemps or frame.temps based on phase"
 // The implementation:
 //   1. Looks up the script's QAST node from the callable entry
 //   2. Pushes a SCRIPT frame (preserving call stack)
-//   3. Evaluates the script body (compile_block children)
+//   3. Evaluates the script body children
 //   4. Returns the script's last value
 //
 // Note: Task 75's "script isolation from group last-value semantics" tests
@@ -9743,7 +9722,7 @@ describe("Task 88: emitInput — input suspend/resume with host-provided text", 
     expect(value).toBe("Bob");
   });
 
-  it("INPUT without emitInput and no children returns null (backward compat)", async () => {
+  it("INPUT without emitInput and no children returns null", async () => {
     const handlers: EvalHandlers = Object.freeze({
       evalCode: () => vNull(),
       lookupCallable: () => undefined,
@@ -9756,7 +9735,7 @@ describe("Task 88: emitInput — input suspend/resume with host-provided text", 
     const inputNode = node(QAST_KIND.INPUT, { bind: "name", prompt: "Name:" });
     const { value } = await evaluate(inputNode, ctx);
 
-    // No emitInput, no children: null (backward compatible with old behavior).
+    // No emitInput and no fallback transform body: null.
     expect(value).toBeNull();
   });
 

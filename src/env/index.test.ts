@@ -39,7 +39,6 @@ import {
   pushFrame,
   popFrame,
   currentFrame,
-  setValue,
   setTemp,
   setRuntimePersistableTemp,
   setAttr,
@@ -357,10 +356,9 @@ describe("value namespace — vars map", () => {
     expect(getValue(env1, "global_var")).toBe(42);
   });
 
-  it("setValue (→ setTemp) does NOT set in vars map", () => {
-    // setValue delegates to setTemp: in COMPILE phase, binding goes to compileTemps
+  it("setTemp does NOT set in vars map", () => {
     const env0 = emptyEnv();
-    const env1 = setValue(env0, "x", 1 as Value);
+    const env1 = setTemp(env0, "x", 1 as Value);
     // The binding IS found via getValue (temps are searched first)
     expect(getValue(env1, "x")).toBe(1);
     // But it is NOT in the vars map directly
@@ -1093,9 +1091,9 @@ describe("immutability", () => {
     expect(env0.frames).toHaveLength(1);
   });
 
-  it("setValue result is frozen and does not mutate original", () => {
+  it("setTemp result is frozen and does not mutate original", () => {
     const env0 = emptyEnv();
-    const env1 = setValue(env0, "x", 1 as Value);
+    const env1 = setTemp(env0, "x", 1 as Value);
     expect(isEnvFrozen(env1)).toBe(true);
     expect(getValue(env0, "x")).toBeUndefined();
   });
@@ -1154,7 +1152,7 @@ describe("cross-namespace integration", () => {
     const env0 = enterModule(emptyEnv(), gameRef);
     const env1 = registerFunction(env0, "init", fnNode);
     const env2 = enterFunction(env1, "init");
-    const env3 = setValue(env2, "count", 0 as Value);
+    const env3 = setTemp(env2, "count", 0 as Value);
 
     // Value binding is in function scope
     expect(getValue(env3, "count")).toBe(0);
@@ -1179,7 +1177,7 @@ describe("cross-namespace integration", () => {
   it("shadowing: inner value shadows outer callable with same name", () => {
     const env0 = registerFunction(emptyEnv(), "x", fnNode);
     const env1 = pushFrame(env0, FRAME_TYPE.COMPILE_BLOCK);
-    const env2 = setValue(env1, "x", 42 as Value);
+    const env2 = setTemp(env1, "x", 42 as Value);
     // Value lookup finds the inner shadowing binding
     expect(getValue(env2, "x")).toBe(42);
     // Callable lookup skips the shadowed frame and finds the function
@@ -1201,10 +1199,10 @@ describe("cross-namespace integration", () => {
 // Verifies that the Env model provides distinct lexical frames for:
 //   - file top level   (emptyEnv → FILE frame)
 //   - module bodies    (enterModule → MODULE frame)
-//   - function args    (enterFunction → FUNCTION frame; setValue for args)
-//   - macro args       (enterMacro → MACRO frame; setValue for args)
-//   - compile temps    (enterCompileBlock → COMPILE_BLOCK frame; setValue)
-//   - runtime temps    (enterScript → SCRIPT frame; setValue)
+//   - function args    (enterFunction → FUNCTION frame; setArg for args)
+//   - macro args       (enterMacro → MACRO frame; setArg for args)
+//   - compile temps    (enterCompileBlock → COMPILE_BLOCK frame; setTemp)
+//   - runtime temps    (enterScript → SCRIPT frame; setTemp)
 //
 // Each frame type creates an independent lexical scope; bindings are isolated
 // unless explicitly declared in an outer scope.  The test walks a realistic
@@ -1291,7 +1289,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     // Compile block at file level (e.g. top-level <code>)
     env = enterCompileBlock(env);
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.COMPILE_BLOCK);
-    const withTemp = setValue(env, "compile_cache", "abc" as Value);
+    const withTemp = setTemp(env, "compile_cache", "abc" as Value);
     expect(getValue(withTemp, "compile_cache")).toBe("abc");
     // Temp is discarded when block exits
     const afterBlock = leaveCompileBlock(withTemp);
@@ -1307,10 +1305,10 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     env = enterScript(env, "start");
     expect(currentFrame(env).frameType).toBe(FRAME_TYPE.SCRIPT);
     // Runtime temp
-    const withTemp = setValue(env, "player_score", 0 as Value);
+    const withTemp = setTemp(env, "player_score", 0 as Value);
     expect(getValue(withTemp, "player_score")).toBe(0);
     // Runtime temp persists until script ends (not auto-discarded like compile temps)
-    const withUpdate = setValue(withTemp, "player_score", 42 as Value);
+    const withUpdate = setTemp(withTemp, "player_score", 42 as Value);
     expect(getValue(withUpdate, "player_score")).toBe(42);
   });
 
@@ -1326,7 +1324,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
 
     // Module-level compile block with a compile temp
     env = enterCompileBlock(env);
-    const withCompileTemp = setValue(
+    const withCompileTemp = setTemp(
       env,
       "compile_cache_key",
       "key123" as Value,
@@ -1340,7 +1338,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     // Register and enter function — separate frame
     const withFn = registerFunction(afterBlock, "run", fnNode);
     const inFn = enterFunction(withFn, "run");
-    const withArg = setValue(inFn, "count", 0 as Value);
+    const withArg = setArg(inFn, "count", 0 as Value);
     expect(getValue(withArg, "count")).toBe(0);
     // compile temp was not leaked into function frame
     expect(getValue(withArg, "compile_cache_key")).toBeUndefined();
@@ -1365,7 +1363,7 @@ describe("Task 51 — lexical Env frames for all scope types", () => {
     expect(frameDepth(env)).toBe(4);
 
     // Bindings visible from innermost
-    const withTemp = setValue(env, "hp", 100 as Value);
+    const withTemp = setTemp(env, "hp", 100 as Value);
     expect(getValue(withTemp, "hp")).toBe(100);
     // Module still accessible
     expect(getModuleContext(withTemp)).toBe(gameRef);

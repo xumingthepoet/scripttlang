@@ -429,15 +429,6 @@ export function setVar(env: Env, name: string, value: Value): Env {
 }
 
 /**
- * Legacy generic setter: sets a temp binding in the current frame.
- * Prefer setTemp / setArg / setAttr / setVar for explicit semantics.
- * @deprecated Use setTemp, setArg, setAttr, or setVar for clarity.
- */
-export function setValue(env: Env, name: string, value: Value): Env {
-  return setTemp(env, name, value);
-}
-
-/**
  * Check whether a value name is bound in any visible frame.
  * (Short-hand for getValue(env, name) !== undefined.)
  */

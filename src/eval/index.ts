@@ -597,18 +597,6 @@ function currentScriptId(env: Env): string | undefined {
   return undefined;
 }
 
-function getScriptBodyChildren(scriptNode: QAst): readonly QAst[] {
-  if (
-    scriptNode.children.length === 1 &&
-    scriptNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
-  ) {
-    // Lowered source now keeps script bodies directly on the script node. This
-    // narrow unwrap only preserves compatibility for older hand-crafted tests.
-    return scriptNode.children[0]!.children;
-  }
-  return scriptNode.children;
-}
-
 function shouldCollapseCompileCodeError(
   ctx: EvalCtx,
   node: QAst,
@@ -1561,7 +1549,7 @@ export async function evaluate(
     // Path 2 — Transform fallback (evalSeq):
     //   If emitInput is not provided, fall back to evaluating children via evalSeq.
     //   The children represent the transform expression (e.g. <input>name.to_upper()</input>).
-    //   This maintains backward compatibility with existing tests.
+    //   This provides a synchronous transform path when no host input handler exists.
     let inputValue: Value;
     if (ctx.handlers.emitInput != null) {
       const transform =
@@ -1581,7 +1569,7 @@ export async function evaluate(
         inputValue = transformed;
         ctx = inputCtx;
       } else {
-        // No children and no emitInput: return null (backward compatible).
+        // No children and no emitInput: return null.
         inputValue = vNull();
       }
     }
@@ -1625,7 +1613,7 @@ export async function evaluate(
     const callEnv = enterScript(ctx.env, script);
     const callCtx = { ...ctx, env: callEnv };
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
-      getScriptBodyChildren(scriptNode),
+      scriptNode.children,
       callCtx,
     );
     return { value: callResult, ctx: callResultCtx };
@@ -2524,5 +2512,5 @@ export async function executeScript(
 
   // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
   // commit side effects, and propagate signals (return/end/goto/break/continue).
-  return await evalSeq(getScriptBodyChildren(scriptNode), runtimeCtx);
+  return await evalSeq(scriptNode.children, runtimeCtx);
 }
