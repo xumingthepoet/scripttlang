@@ -1298,9 +1298,30 @@ export async function evaluate(
   // Inside the quoted AST, <unquote> nodes splice in evaluated expressions.
   if (isQuote(node)) {
     requireCapability(ctx, node.kind);
-    // Pass the quote node's meta so lowerQuote can preserve the <quote> block's
-    // source location as the callSite for all produced nodes (Task 41).
-    const quoted = await lowerQuote(node.children, ctx, node.meta);
+    // Task 118: Prefer __CALLER_SITE__ (outermost call site, preserved across
+    // nested macro expansions) over __CALL_SITE__ (immediate call site).
+    // This ensures that when macro A expands to a <call> of macro B, the TEXT
+    // nodes from B are attributed to the original outer call site (A's call site).
+    const callerSiteBinding = ctx.env.compileTemps.get("__CALLER_SITE__");
+    const immediateSiteBinding = ctx.env.compileTemps.get("__CALL_SITE__");
+    let effectiveMeta: QMeta;
+    const siteBinding =
+      callerSiteBinding !== undefined && callerSiteBinding !== null
+        ? callerSiteBinding
+        : immediateSiteBinding;
+    if (
+      siteBinding !== undefined &&
+      siteBinding !== null &&
+      typeof siteBinding === "object" &&
+      "meta" in (siteBinding as object)
+    ) {
+      // Use the call node's meta as the effective meta (call site attribution).
+      effectiveMeta = (siteBinding as QAst).meta;
+    } else {
+      // Normal case: use the quote node's own meta.
+      effectiveMeta = node.meta;
+    }
+    const quoted = await lowerQuote(node.children, ctx, effectiveMeta);
     return { value: vAst(quoted), ctx };
   }
 

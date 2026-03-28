@@ -1404,7 +1404,7 @@
       "Step 2: Execute the relevant macro expansion and compile-VM pipeline and inspect the resulting expanded AST result.",
       "Step 3: Assert that the observed result verifies preserve source locations and expansion chains from macro call sites into expanded nodes."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "macro",

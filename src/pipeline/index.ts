@@ -114,7 +114,7 @@ async function expandAst(root: QAst, compileEnv: Env): Promise<QAst> {
 
 /**
  * Check structural equality of two QAST nodes for fixpoint detection.
- * Two nodes are equal if they have the same kind, attrs, and children.
+ * Two nodes are equal if they have the same kind, attrs, children, and span.
  */
 function astEqual(a: QAst, b: QAst): boolean {
   if (a === b) return true;
@@ -125,6 +125,9 @@ function astEqual(a: QAst, b: QAst): boolean {
   for (const [k, av] of a.attrs) {
     if (b.attrs.get(k) !== av) return false;
   }
+  // Compare span for fixpoint accuracy: meta.origin may be set during expansion
+  // (changing the meta object), so we compare the stable span field.
+  if (a.meta.span !== b.meta.span) return false;
   // Recurse on children.
   for (let i = 0; i < a.children.length; i++) {
     if (!astEqual(a.children[i]!, b.children[i]!)) return false;
@@ -147,7 +150,11 @@ function astEqual(a: QAst, b: QAst): boolean {
 function propagateOuterArgs(fromCtx: EvalCtx, toCtx: EvalCtx): EvalCtx {
   let result = toCtx;
   for (const [name, val] of fromCtx.env.compileTemps) {
-    if (name.startsWith("__arg_")) {
+    if (
+      name.startsWith("__arg_") ||
+      name === "__CALL_SITE__" ||
+      name === "__CALLER_SITE__"
+    ) {
       result = { ...result, env: setTemp(result.env, name, val) };
     }
   }
@@ -233,6 +240,25 @@ async function expandNode(
             env: setTemp(macroCtx.env, argName, vAst(argNode)),
           };
         }
+
+        // Task 118: Set up call site attribution for macro body evaluation.
+        // __CALLER_SITE__ = outermost call site (never overwritten in nested expansions).
+        //   Set only when not already established by an outer macro invocation.
+        // __CALL_SITE__   = immediate call site (always updated for each macro call).
+        // This dual-binding approach ensures that TEXT nodes from nested macro expansions
+        // (e.g., macro A → call macro B → TEXT) are attributed to A's call site, not B's.
+        const callerSiteExists =
+          macroCtx.env.compileTemps.get("__CALLER_SITE__") !== undefined;
+        if (!callerSiteExists) {
+          macroCtx = {
+            ...macroCtx,
+            env: setTemp(macroCtx.env, "__CALLER_SITE__", vAst(node)),
+          };
+        }
+        macroCtx = {
+          ...macroCtx,
+          env: setTemp(macroCtx.env, "__CALL_SITE__", vAst(node)),
+        };
 
         // Determine macro body: unwrap COMPILE_BLOCK if present.
         const bodyChildren =
