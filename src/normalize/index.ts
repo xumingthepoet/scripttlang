@@ -602,6 +602,33 @@ function normalizeNode(node: QAst): QAst {
       return SKIP;
     }
     case QAST_KIND.SCRIPT_REF: {
+      // Task 155: validate that the referenced script exists in the target module.
+      if (_normalizeEnv !== undefined) {
+        const name = (node.attrs.get("name") as string | undefined) ?? "";
+        const dot = name.indexOf(".");
+        const rawModule = dot >= 0 ? name.slice(0, dot) : "";
+        const scriptName = dot >= 0 ? name.slice(dot + 1) : name;
+        if (rawModule && scriptName) {
+          const resolvedModule =
+            resolveModule(_normalizeEnv, rawModule) ?? rawModule;
+          // Check if a script with this name exists in the target module's frame.
+          let found = false;
+          for (let i = _normalizeEnv.frames.length - 1; i >= 0; i--) {
+            const frame = _normalizeEnv.frames[i]!;
+            if (frame.frameType === "module" && frame.name === resolvedModule) {
+              if (frame.scripts.has(scriptName)) {
+                found = true;
+              }
+              break;
+            }
+          }
+          if (!found) {
+            throw new Error(
+              `[normalize] undefined script "@${rawModule}.${scriptName}"`,
+            );
+          }
+        }
+      }
       return SKIP;
     }
 

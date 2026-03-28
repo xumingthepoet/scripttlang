@@ -1976,7 +1976,7 @@
     ],
     "implementation_approach": "Treat @m.s the same way as remote function refs: preserve the explicit remote script symbol until validate, then check the resolved module and script namespace deterministically.",
     "cautions": "Do not route remote script validation through callable lookup, and do not silently accept missing scripts just because lowering or runtime has not started yet.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 156,

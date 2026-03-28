@@ -8514,3 +8514,162 @@ describe("Task 154: resolve remote function refs like #m.f and validate their ex
     expect(errors[0]!.message).toContain("NonExistent.Fn");
   });
 });
+
+describe("Task 155: resolve remote script refs like @m.s and validate their existence", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §11.6 and Task 155: QScriptRef nodes (produced by
+  // __ast_op__("escape") on vScriptRef) represent remote script references.
+  // They are validated during the normalize pass: the referenced script must
+  // exist in the target module (resolved through alias chain), or a compile
+  // error is produced.  Valid QScriptRef nodes are stripped by normalize.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  it("valid @Module.script reference compiles without errors", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>
+       <module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "Game.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("@undefined.module produces a compile error naming the unresolved target", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>
+       <module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "Game.missing" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("undefined script");
+    expect(errors[0]!.message).toContain("Game.missing");
+  });
+
+  it("@alias.script resolves through the alias chain before validation", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>
+       <alias as="G" from="Game"/>
+       <module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "G.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("@alias.missing_script through alias produces error with alias name", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>
+       <alias as="G" from="Game"/>
+       <module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "G.missing" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("G.missing");
+  });
+
+  it("QScriptRef is stripped from the normalized AST (not a runtime node)", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>
+       <module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "Game.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    function findAll(node, kind) {
+      const out = [];
+      const walk = (n) => {
+        if (n.kind === kind) out.push(n);
+        for (const c of n.children || []) walk(c);
+      };
+      walk(node);
+      return out;
+    }
+    expect(
+      findAll(
+        result.normalizedAst as object as import("../qast/types.js").QAst,
+        "script_ref",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("@undefined_module.script produces an error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "NonExistent.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("undefined script");
+    expect(errors[0]!.message).toContain("NonExistent.start");
+  });
+});
