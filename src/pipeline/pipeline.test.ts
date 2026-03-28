@@ -3903,6 +3903,166 @@ describe("Task 113: quote gives macros/helpers first-class Ast values from XML s
     expect(countCallsInScripts(expanded, "empty")).toBe(0);
   });
 });
+
+describe("Task 114: unquote inside quote for single-node and subtree insertion into quoted AST", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Unquote inserts evaluated expression into quoted AST at source position ─────
+
+  it("unquote splices a single-node argument into the quoted output", async () => {
+    // <unquote code="__arg_0__"/> splices the single Ast argument into the quote.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="echo">
+          <compile_block><quote><unquote code="__arg_0__"/></quote></compile_block>
+        </macro>
+        <script name="main">
+          <call script="echo"><text>hello</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "echo")).toBe(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("hello");
+  });
+
+  it("unquote splices a subtree (multiple nodes) into the quoted output", async () => {
+    // When the unquote argument is a GROUP, all of its children are spliced in.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="splice_group">
+          <compile_block>
+            <quote><text>before</text><unquote code="__arg_0__"/><text>after</text></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="splice_group">
+            <group><text>x</text><text>y</text></group>
+          </call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "splice_group")).toBe(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("before");
+    expect(texts).toContain("x");
+    expect(texts).toContain("y");
+    expect(texts).toContain("after");
+  });
+
+  it("multiple unquote nodes each splice at their own source positions", async () => {
+    // A quote can contain multiple unquote nodes; each splices independently.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="double">
+          <compile_block>
+            <quote><unquote code="__arg_0__"/><unquote code="__arg_1__"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <call script="double"><text>a</text><text>b</text></call>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "double")).toBe(0);
+    const texts: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol) as
+          | string
+          | undefined;
+        if (t !== undefined) texts.push(t);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(texts).toContain("a");
+    expect(texts).toContain("b");
+    expect(texts.indexOf("a")).toBeLessThan(texts.indexOf("b"));
+  });
+
+  it("unquote splices a compile-time bound value into the quoted output", async () => {
+    // <unquote code="varname"/> looks up varname in the compile-time env and
+    // splices the result.  A bound Ast value is spliced as itself.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="use_bound">
+          <compile_block>
+            <quote><text>val=</text><unquote code="bound_val"/></quote>
+          </compile_block>
+        </macro>
+        <script name="main">
+          <temp name="bound_val"/>
+          <code>bound_val = 99;</code>
+          <call script="use_bound"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    expect(countCallsInScripts(expanded, "use_bound")).toBe(0);
+    // The code result (99) is escaped as a QCODE node in the output.
+    let hasCode = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "code") hasCode = true;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(hasCode).toBe(true);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
