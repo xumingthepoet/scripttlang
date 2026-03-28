@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-stdlib.mjs",
     "check": "npm run lint && npm run format && npm run test",
     "coverage": "vitest run --coverage",
     "format": "prettier . --check",
@@ -20,11 +20,13 @@
   "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^25.5.0",
     "@vitest/coverage-v8": "^4.1.2",
     "eslint": "^10.1.0",
     "globals": "^17.4.0",
     "prettier": "^3.8.1",
     "typescript": "^5.9.3",
+    "@types/node": "^24.7.2",
     "typescript-eslint": "^8.57.2",
     "vitest": "^4.1.2"
   }

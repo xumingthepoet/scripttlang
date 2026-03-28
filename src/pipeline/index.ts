@@ -49,7 +49,7 @@ import {
   isOption,
   isOptions,
 } from "../qast/types.js";
-import { STDLIB_SOURCE } from "../stdlib.js";
+import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
