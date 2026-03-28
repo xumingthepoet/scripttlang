@@ -2022,7 +2022,7 @@
     ],
     "implementation_approach": "Apply duplicate-definition checks against the correct namespace in the correct module scope, reusing the current callable/script/module separation and nested-module context instead of a flat global check.",
     "cautions": "Do not reject legal same-name cases across different namespaces, and do not miss nested-module duplicates by only checking the file-level frame.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 159,

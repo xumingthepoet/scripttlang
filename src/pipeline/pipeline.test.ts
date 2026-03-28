@@ -8926,3 +8926,231 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     ).toHaveLength(0);
   });
 });
+
+describe("Task 158: validate duplicate function, macro, script, and var definitions within the correct module namespaces", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §12.1 and Task 158: duplicate definitions of function, macro,
+  // script, and var must produce compile errors, checked within the correct
+  // module scope. Same-name definitions across different namespaces (e.g. a
+  // function named "x" and a var named "x") are allowed.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  // ── Duplicate var ─────────────────────────────────────────────────────────
+
+  it("duplicate var in the same module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <var name="score"/>
+         <var name="score"/>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define var");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  it("var in nested module shadows var in outer module (FILE frame, not per-module)", async () => {
+    // Vars are stored in the FILE frame (not per-module), so defining the same
+    // var in both outer and inner modules produces a duplicate error.
+    const result = await compileSource(
+      `<module name="M">
+         <var name="x"/>
+         <module name="Inner">
+           <var name="x"/>
+         </module>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define var");
+  });
+
+  it("duplicate var at file top level produces a compile error", async () => {
+    const result = await compileSource(
+      `<var name="score"/>
+       <var name="score"/>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define var");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  it("var name same as existing temp produces namespace collision error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <temp name="x"><code>1</code></temp>
+         <var name="x"/>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define var");
+    expect(errors[0]!.message).toContain(
+      "a value with this name already exists",
+    );
+  });
+
+  it("var name same as existing attr produces namespace collision error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <attr name="threshold" mode="persist" value="0"/>
+         <var name="threshold"/>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define var");
+    expect(errors[0]!.message).toContain(
+      "a value with this name already exists",
+    );
+  });
+
+  // ── Duplicate function ─────────────────────────────────────────────────────
+
+  it("duplicate function in the same module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <function name="fn"><code>"a"</code></function>
+         <function name="fn"><code>"b"</code></function>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define function");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  it("duplicate function across nested modules are independent", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <function name="fn"><code>"outer"</code></function>
+         <module name="Inner">
+           <function name="fn"><code>"inner"</code></function>
+         </module>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("function and var with the same name is allowed (different namespaces)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <var name="counter"/>
+         <function name="counter"><code>"fn"</code></function>
+       </module>`,
+    );
+    // Different namespaces: var in value namespace, function in callable namespace
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Duplicate macro ────────────────────────────────────────────────────────
+
+  it("duplicate macro in the same module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="m"><compile_block><code>"a"</code></compile_block></macro>
+         <macro name="m"><compile_block><code>"b"</code></compile_block></macro>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define macro");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  it("duplicate macro across nested modules are independent", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="m"><compile_block><code>"outer"</code></compile_block></macro>
+         <module name="Inner">
+           <macro name="m"><compile_block><code>"inner"</code></compile_block></macro>
+         </module>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Duplicate script ──────────────────────────────────────────────────────
+
+  it("duplicate script in the same module produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="start"><text>a</text></script>
+         <script name="start"><text>b</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define script");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  it("duplicate script across nested modules are independent", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="start"><text>outer</text></script>
+         <module name="Inner">
+           <script name="start"><text>inner</text></script>
+         </module>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── Duplicate module ──────────────────────────────────────────────────────
+
+  it("duplicate module in the same parent produces a compile error", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <module name="Inner"/>
+         <module name="Inner"/>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("cannot define module");
+    expect(errors[0]!.message).toContain("already exists");
+  });
+
+  // ── Mixed namespace (same name, different kinds — all allowed) ─────────────
+
+  it("function and var with same name are allowed (distinct namespaces)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <function name="helper"><code>"fn"</code></function>
+         <var name="helper"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("script and var with same name are allowed (distinct namespaces)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <var name="data"/>
+         <script name="data"><text>d</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("macro and var with same name are allowed (distinct namespaces)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="setup"><compile_block><code>"m"</code></compile_block></macro>
+         <var name="setup"/>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+});

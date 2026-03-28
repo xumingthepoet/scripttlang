@@ -76,6 +76,7 @@ import {
   envForPhase,
   FRAME_TYPE,
   isValueBound,
+  currentFrame,
   isModuleBound,
   isCallableBound,
   getFunctionLikeCallable,
@@ -655,6 +656,39 @@ function hasVisibleScript(env: Env, name: string): boolean {
   return false;
 }
 
+/** True when a name is bound as a value but NOT as a var (temps / args / attrs only).
+ *  Used to detect namespace collisions between var declarations and other value bindings. */
+function hasNonVarValueBound(env: Env, name: string): boolean {
+  // Check temps
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.temps.has(name)) return true;
+  }
+  // Check compileTemps (compile/macro phase only)
+  if (env.phase !== PHASE.RUNTIME) {
+    if (env.compileTemps.has(name)) return true;
+    for (const outer of env.compileTempsStack) {
+      if (outer.has(name)) return true;
+    }
+  }
+  // Check args
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.args.has(name)) return true;
+  }
+  // Check attrs (FILE/MODULE frames only)
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (
+      (frame.frameType === FRAME_TYPE.FILE ||
+        frame.frameType === FRAME_TYPE.MODULE) &&
+      frame.attrs.has(name)
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * Extract the source span from a QAst node for use in error context.
  *
@@ -1160,9 +1194,14 @@ export async function evaluate(
     // Namespace separation (goal.txt §12.1, Task 63): script names must not
     // collide with value names in the same scope to avoid author confusion.
     if (isValueBound(ctx.env, name)) {
-      throw new Error(
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
         `[eval] cannot define script "${name}"; a value with this name ` +
           `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
       );
     }
 
@@ -1322,6 +1361,37 @@ export async function evaluate(
     requireCapability(ctx, node.kind);
     const name = node.attrs.get("name") as string | undefined;
     if (!name) throw new Error("[eval] <var> missing name attribute");
+
+    // Namespace separation (goal.txt §12.1, Task 63): var names must not
+    // collide with value names (temp / args / attr) in the same scope.
+    // isValueBound includes vars, so we check temps/args/attrs separately.
+    if (hasNonVarValueBound(ctx.env, name)) {
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
+        `[eval] cannot define var "${name}"; a value with this name ` +
+          `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
+      );
+    }
+
+    // Per goal.txt and Task 158: report duplicate var definitions with
+    // namespace-aware errors. Check if a var with this name already exists
+    // in the current module frame.
+    if (currentFrame(ctx.env).vars.has(name)) {
+      const span = nodeSpan(node);
+      throw new EvalCodeError(
+        `[eval] cannot define var "${name}"; a var with this name ` +
+          `already exists in the current scope`,
+        span,
+        node.meta.sourceFile,
+        currentScriptId(ctx.env),
+        buildCallStack(ctx.env),
+      );
+    }
+
     const newEnv = setVar(ctx.env, name, vNull());
     return { value: vNull(), ctx: { ...ctx, env: newEnv } };
   }
