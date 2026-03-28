@@ -1527,7 +1527,10 @@ async function lowerQuoteNode(
     if (argMatch !== null) {
       const argName = code as string;
       const bound = getValue(ctx.env, argName);
-      if (bound !== undefined && isAst(bound)) {
+      if (bound !== undefined && bound !== null) {
+        // Use the bound value directly.  For normal macro calls, this is a VAst
+        // (AST argument).  For use M, opts, this is a vString (opts value).
+        // In both cases, escapeToAst handles the value appropriately.
         value = bound;
       } else {
         value = vNull();

@@ -385,12 +385,23 @@ function lowerElement(
       // attr; the normalization phase (normalizeQast) splits it into literal and
       // code chunks with precise spans.  This keeps lowering simple and lets
       // normalization do the precise-span work.
+      // Children are only preserved when inside a <quote> (insideQuote=true), so that
+      // unquote elements in quoted TEXT (e.g. in __using__ macro output) survive
+      // macro expansion.  For normal TEXT nodes, calling lowerBody would create
+      // spurious TEXT children from XML text content that should only live in the
+      // `text` attr, breaking normalize tests that expect children.length == 0.
       const bodyText = extractTextContent(el);
       const finalAttrs: Record<Symbol, AttrValue> = { ...attrs };
       if (bodyText !== undefined && bodyText.length > 0) {
         finalAttrs["text" as Symbol] = bodyText;
       }
-      return makeNode(qkind, qkind, finalAttrs, [], span, sourceFile);
+      // Only preserve children when inside a <quote> (for __using__ and similar macros).
+      // Outside quotes, TEXT elements have no children — text content goes in `text` attr.
+      const children =
+        insideQuote && el.children.length > 0
+          ? lowerBody(el.children, sourceFile, insideQuote)
+          : [];
+      return makeNode(qkind, qkind, finalAttrs, children, span, sourceFile);
     }
     case QAST_KIND.INPUT: {
       // Per goal.txt §15: input body is a result transformation.

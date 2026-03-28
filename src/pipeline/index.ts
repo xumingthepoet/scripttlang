@@ -41,6 +41,7 @@ import {
   isImport,
   isRequire,
   isUse,
+  isText,
 } from "../qast/types.js";
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
@@ -69,7 +70,8 @@ import {
   EvalCodeError,
 } from "../eval/index.js";
 import type { EvalCtx } from "../eval/types.js";
-import { vAst, vNull } from "../value/types.js";
+import type { Value } from "../value/types.js";
+import { vAst, vNull, vString } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
@@ -147,19 +149,41 @@ function astEqual(a: QAst, b: QAst): boolean {
  * are part of the compile-time state that should flow through nested expansions.
  *
  * Task 111: Required for nested macro calls with arguments to work correctly.
+ *
+ * IMPORTANT: outer bindings are written to compileTempsStack (NOT compileTemps).
+ * getValue searches compileTemps first, then compileTempsStack in order.
+ * Writing to compileTemps would put outer bindings in the same map as local
+ * macro bindings, causing local bindings to shadow outer ones incorrectly
+ * (the outer binding would be found first by getValue's search order).
  */
 function propagateOuterArgs(fromCtx: EvalCtx, toCtx: EvalCtx): EvalCtx {
-  let result = toCtx;
+  // Collect outer special bindings (__arg_N__, __CALL_SITE__, __CALLER_SITE__).
+  const outerBindings: [string, Value][] = [];
   for (const [name, val] of fromCtx.env.compileTemps) {
     if (
       name.startsWith("__arg_") ||
       name === "__CALL_SITE__" ||
       name === "__CALLER_SITE__"
     ) {
-      result = { ...result, env: setTemp(result.env, name, val) };
+      outerBindings.push([name, val]);
     }
   }
-  return result;
+  if (outerBindings.length === 0) return toCtx;
+
+  // Write outer bindings to compileTempsStack (above the macro's hygienic map).
+  // getValue searches: compileTemps (local), then compileTempsStack[last-1..0].
+  // By writing to the stack, local macro bindings in compileTemps are found first.
+  const newStack: readonly ReadonlyMap<string, Value>[] = [
+    new Map(outerBindings) as ReadonlyMap<string, Value>,
+    ...toCtx.env.compileTempsStack,
+  ];
+  return {
+    ...toCtx,
+    env: Object.freeze({
+      ...toCtx.env,
+      compileTempsStack: Object.freeze(newStack),
+    }),
+  };
 }
 
 /**
@@ -433,18 +457,92 @@ async function expandNode(
     return { nodes: [], ctx };
   }
 
-  // ── use: compile-time module use — mutate env, remove from output ──────────
-  // Per goal.txt §20.7 and Task 110: use is a compile-env mutation during
-  // expansion.  It records the used module in the env and disappears.  The
-  // __using__ macro invocation is handled by the expand phase separately.
+  // ── use: expand use M, opts as require M + M.__using__(opts) ───────────────
+  // Per goal.txt §17.4 and Task 120: use M, opts expands to:
+  //   1. require M        → registers module M in the env
+  //   2. M.__using__(opts) → invokes the __using__ macro with opts
+  // The AST returned by __using__ is injected at the use site.
   if (isUse(node)) {
     const moduleName = node.attrs.get("module") as string | undefined;
-    if (moduleName) {
-      ctx.handlers.resolveModule?.(moduleName, ctx.env);
-      const newEnv = recordUse(ctx.env, moduleName);
+    if (!moduleName) {
+      return { nodes: [], ctx };
+    }
+
+    // Step 1: require M — register module M in the env.
+    const afterRequire = requireModule(ctx.env, moduleName);
+
+    // Step 2: look up __using__ in the env (searches all frames).
+    const macroEntry = getCallable(afterRequire, "__using__");
+    if (!macroEntry || macroEntry.variant !== "macro") {
+      // __using__ not found or not a macro — this is handled by Task 121.
+      // For now, just record the use and remove the node.
+      const newEnv = recordUse(afterRequire, moduleName);
       return { nodes: [], ctx: { ...ctx, env: newEnv } };
     }
-    return { nodes: [], ctx };
+
+    const optsValue = (node.attrs.get("opts") as string | undefined) ?? "null";
+
+    // Step 3: set up macro context with __arg_0__ = opts string value.
+    // makeMacroCtx creates a hygienic context; propagateOuterArgs copies
+    // __arg_0__ from ctx into macroCtx so the macro can read it.
+    let macroCtx = makeMacroCtx(afterRequire, ctx.handlers);
+    macroCtx = propagateOuterArgs(ctx, macroCtx);
+    macroCtx = {
+      ...macroCtx,
+      env: setTemp(macroCtx.env, "__arg_0__", vString(optsValue)),
+    };
+
+    // __using__ should see the caller as the current module (where use appears).
+    macroCtx = {
+      ...macroCtx,
+      env: setCallerContext(macroCtx.env, ctx.env.currentModule),
+    };
+
+    // Step 5: invoke the __using__ macro by evaluating its body.
+    const macroNode = macroEntry.node;
+    const bodyChildren =
+      macroNode.children.length > 0 &&
+      macroNode.children[0]!.kind === QAST_KIND.COMPILE_BLOCK
+        ? (macroNode.children[0] as QAst).children
+        : macroNode.children;
+
+    const nonQuoteChildren = bodyChildren.filter(
+      (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
+    );
+    if (nonQuoteChildren.length > 0) {
+      throw new Error(
+        `__using__ macro must only produce AST via <quote>; ` +
+          `found ${nonQuoteChildren.length} non-quote children`,
+      );
+    }
+
+    let currentCtx = macroCtx;
+    const allNodes: QAst[] = [];
+    for (const child of bodyChildren) {
+      const { value: childVal, ctx: childCtx } = await evaluate(
+        child,
+        currentCtx,
+      );
+      currentCtx = childCtx;
+      if (
+        typeof childVal === "object" &&
+        childVal !== null &&
+        "id" in childVal &&
+        "kind" in childVal
+      ) {
+        const childAst = childVal as unknown as QAst;
+        const { nodes: childNodes, ctx: childCtx2 } = await expandChildren(
+          childAst.children,
+          childCtx,
+        );
+        allNodes.push(...childNodes);
+        currentCtx = childCtx2;
+      }
+    }
+
+    // Step 6: record the use and return the __using__ output at the use site.
+    const newEnv = recordUse(afterRequire, moduleName);
+    return { nodes: Object.freeze(allNodes), ctx: { ...ctx, env: newEnv } };
   }
 
   // ── FILE: expand compile block child ─────────────────────────────────────
@@ -460,6 +558,30 @@ async function expandNode(
   }
 
   // ── default: expand children ─────────────────────────────────────────────
+  // ── TEXT: expand children (quote/unquote inside TEXT from macro expansion) ─
+  // Normal TEXT nodes have no children (lowering discards them).  But during
+  // macro expansion, a TEXT node can have QUOTE/UNQUOTE children (from the
+  // macro output).  We must expand them here so that <text><unquote code="__arg_0__"/></text>
+  // inside __using__ produces the correct output.
+  if (isText(node)) {
+    const { nodes: expandedChildren, ctx: childCtx } = await expandChildren(
+      node.children,
+      ctx,
+    );
+    // If children are unchanged (same references), return the node as-is.
+    if (
+      expandedChildren.length === node.children.length &&
+      expandedChildren.every((c, i) => c === node.children[i])
+    ) {
+      return { nodes: [node], ctx };
+    }
+    const newNode = Object.freeze({
+      ...node,
+      children: Object.freeze([...expandedChildren]),
+    }) as QAst;
+    return { nodes: [newNode], ctx: childCtx };
+  }
+
   const { nodes: expandedChildren, ctx: childCtx } = await expandChildren(
     node.children,
     ctx,

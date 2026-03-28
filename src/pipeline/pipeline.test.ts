@@ -4568,6 +4568,148 @@ describe("Task 119: expose alias, import, and require state from __CALLER__ to m
     expect(codeAttrs.some((c) => c.includes("Client"))).toBe(true);
   });
 });
+
+describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in the compile VM", () => {
+  // Per goal.txt §17.4: use M, opts = require M + M.__using__(opts).
+  // The __using__ macro is invoked during the expand phase. Its output AST
+  // is injected at the use site.  opts is passed as a string value bound to
+  // __arg_0__, which __using__ reads via <unquote code="__arg_0__"/>.
+
+  it("use M, opts expands by invoking M.__using__(opts)", async () => {
+    // Module M defines __using__ which returns a TEXT node.
+    // <use M, opts="foo"/> should produce the TEXT node at the use site.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>from __using__: <unquote code="__arg_0__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="A">
+        <use module="M" opts="hello"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Walk expanded AST for TEXT and CODE nodes from __using__ output.
+    // The __using__ output has TEXT with QUOTE-unquote children that get
+    // expanded into: TEXT(empty) + QCODE("\"hello\"") children.
+    const codes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string" && t.length > 0) codes.push(t);
+      }
+      if (n.kind === "code") {
+        const c = n.attrs.get("text" as unknown as symbol);
+        if (typeof c === "string") codes.push(c);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    // __using__ output should contain the opts value "hello".
+    expect(codes.some((c) => c.includes("hello"))).toBe(true);
+  });
+
+  it("use M, opts with null opts invokes __using__ with null", async () => {
+    // When opts is not specified, it defaults to null.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>opts=<unquote code="__arg_0__"/></text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="A">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const codes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string" && t.length > 0) codes.push(t);
+      }
+      if (n.kind === "code") {
+        const c = n.attrs.get("text" as unknown as symbol);
+        if (typeof c === "string") codes.push(c);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    // __using__ was invoked with null opts.
+    expect(codes.some((c) => c.includes("null"))).toBe(true);
+  });
+
+  it("use node is removed from expanded output after __using__ expansion", async () => {
+    // Per goal.txt §20.7: use is a compile-env mutation — removed from output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <text>injected</text>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="A">
+        <use module="M" opts="x"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    // Count use nodes in expanded AST — should be 0 (removed after expansion).
+    let useCount = 0;
+    const walk = (n: QAst) => {
+      if (n.kind === "use") useCount++;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(result.expandedAst as QAst);
+    expect(useCount).toBe(0);
+  });
+
+  it("use M without __using__ does not crash — __using__ not found handled by Task 121", async () => {
+    // When __using__ is not defined, the use still records (handled by Task 121 error).
+    const result = await compileSource(
+      `<module name="M">
+        <script name="helper">
+          <text>helper</text>
+        </script>
+      </module>
+      <module name="A">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    // No compile error for the use itself (Task 121 handles the __using__ requirement).
+    const useErrors = result.diagnostics.filter(
+      (d) =>
+        d.severity === "error" &&
+        (d.message.includes("__using__") || d.message.includes("use")),
+    );
+    expect(useErrors).toHaveLength(0);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
