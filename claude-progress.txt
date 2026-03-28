@@ -4715,3 +4715,29 @@ Completion status: 116/203 tasks passing
 Verification:
 - npm run check: 1766 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 116 — escape so ordinary values become AST literals in quote output
+Date: 2026-03-28
+
+Task 116: Implement escape so ordinary values can become AST literals that
+macro code can splice into quote output.
+
+Implementation:
+- escapeToAst already fully implemented in src/eval/index.ts (50 eval tests).
+- Added 4 pipeline-level tests:
+  1. Unquote with no bound arg → QCODE('null')
+  2. Integer argument → QCODE('42')
+  3. String argument → QCODE('"hello"')
+  4. Multiple unquote results → multiple escaped literal nodes
+
+Key insight: evalCode is a no-op in expand phase, so tests use __arg_N__
+binding (vAst bypasses evalCode) and null values (always available).
+The actual escape-from-Rhai-code behavior is tested at the eval level.
+
+Tests: 1770 passing (up from 1766)
+Completion status: 117/203 tasks passing
+
+Verification:
+- npm run check: 1770 tests, 0 lint errors, 0 format errors
+- npm run build: clean
