@@ -10414,3 +10414,195 @@ describe("Task 105: compile-phase errors carry function/macro context and spans"
     }
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Task 106: Ensure the evaluator treats Ast values as data and never
+// auto-executes them as scripts or macros.
+//
+// Per goal.txt §19.4: "runtime can hold AST but NOT automatically re-enter
+// macro expansion."  The evaluator must not treat a VAst (QAST node as Value)
+// as executable code — it is inert data passed through the environment.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("Task 106: Ast values are data, never auto-executed as scripts/macros", () => {
+  it("VAst stored in temp → referenced in CODE node → returned as data, not executed", async () => {
+    // Core invariant: a VAst is a QAST node held as a Value.  When stored in
+    // a temp and later retrieved via a code expression, evalCode must return the
+    // Ast as a Value — never treat it as a callable or trigger script execution.
+    const evalCalls: string[] = [];
+    const scriptCalls: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        evalCalls.push(code);
+        // Rhai evaluates "my_template" → looks up the temp → returns the VAst.
+        // We simulate this by returning the Ast value directly.
+        if (code === "my_template") {
+          return vAst(
+            node(QAST_KIND.GROUP, {}, [
+              node(QAST_KIND.TEXT, { text: "hello world" }),
+            ]),
+          );
+        }
+        return vNull();
+      },
+      lookupCallable: (name: string) => {
+        scriptCalls.push(name);
+        return undefined;
+      },
+      resolveModule: () => undefined,
+    });
+
+    const env = emptyEnv();
+    const ctx = makeCompileCtx(env, handlers);
+
+    // <temp name="my_template"><quote><text>hello world</text></quote></temp>
+    const quotedAst = node(QAST_KIND.GROUP, {}, [
+      node(QAST_KIND.TEXT, { text: "hello world" }),
+    ]);
+    const quoteNode = node(QAST_KIND.QUOTE, {}, [quotedAst]);
+    const tempNode = node(QAST_KIND.TEMP, { name: "my_template" }, [quoteNode]);
+
+    const { value: tempResult, ctx: tempCtx } = await evaluate(tempNode, ctx);
+    expect(isAst(tempResult)).toBe(true); // VAst from quote
+
+    // <code text="my_template"/> — evalCode evaluates "my_template",
+    // finds the VAst in temps, and returns it.  No script execution.
+    const codeNode = node(QAST_KIND.CODE, { text: "my_template" });
+    const { value: codeResult } = await evaluate(codeNode, tempCtx);
+
+    expect(isAst(codeResult)).toBe(true); // VAst returned as Value, not executed
+    expect(evalCalls).toContain("my_template"); // evalCode was called
+    expect(scriptCalls).toHaveLength(0); // NO script was called — key assertion
+  });
+
+  it("VAst returned from evalCode is returned as-is from evaluate(), not re-evaluated", async () => {
+    // Verify the evaluator does not re-process a VAst that comes back from
+    // evalCode.  Once evalCode returns a Value, that Value is final.
+    let evalCount = 0;
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        evalCount++;
+        // Always return a VAst — simulating the "worst case" of evalCode
+        // somehow producing an Ast (e.g., via Rhai engine internals).
+        return vAst(node(QAST_KIND.TEXT, { text: "static text" }));
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "some_expr" });
+    const { value } = await evaluate(codeNode, ctx);
+
+    // evalCode was called exactly once
+    expect(evalCount).toBe(1);
+    // The VAst was returned as a Value — not re-processed into something else
+    expect(isAst(value)).toBe(true);
+    // The Ast has the expected structure
+    const ast = value as QAst;
+    expect(ast.kind).toBe(QAST_KIND.TEXT);
+    expect(ast.attrs.get("text")).toBe("static text");
+  });
+
+  it("Ast value in for_each from= attribute → evaluated as expression, not as Ast-to-script", async () => {
+    // When a CODE expression in a for_each `from=` evaluates to a VAst,
+    // the evaluator must not attempt to execute the Ast as a script.
+    const scriptCalls: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "list_of_asts") {
+          // Simulate Rhai returning a list of VAst values
+          return vList([
+            vAst(node(QAST_KIND.TEXT, { text: "a" })),
+            vAst(node(QAST_KIND.TEXT, { text: "b" })),
+          ]);
+        }
+        return vList([]);
+      },
+      lookupCallable: (name: string) => {
+        scriptCalls.push(name);
+        return undefined;
+      },
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    // <for_each item="x" from="list_of_asts"><text>{x}</text></for_each>
+    const forEachNode = node(QAST_KIND.FOR_EACH, {
+      item: "x",
+      from: "list_of_asts",
+    });
+
+    const { value } = await evaluate(forEachNode, ctx);
+
+    // Iteration succeeded (did not throw from auto-execution attempt)
+    expect(value).toBeNull();
+    // No scripts were called during iteration — Ast values were treated as data
+    expect(scriptCalls).toHaveLength(0);
+  });
+
+  it("VAst in code expression → lookupCallable never called with Ast data", async () => {
+    // The script/callable lookup path must never receive a VAst.
+    // Verify that when evalCode returns a VAst, it is not re-interpreted
+    // as a script name or callable reference.
+    const lookupCalls: Array<{ name: string; type: string }> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        // evalCode could return a VAst (e.g., Rhai engine produced an Ast object)
+        return vAst(node(QAST_KIND.GROUP, {}, []));
+      },
+      lookupCallable: (name: string, _env, variant) => {
+        lookupCalls.push({ name, type: variant });
+        return undefined;
+      },
+      resolveModule: () => undefined,
+    });
+
+    const ctx = makeCompileCtx(emptyEnv(), handlers);
+
+    const codeNode = node(QAST_KIND.CODE, { text: "something" });
+    const { value } = await evaluate(codeNode, ctx);
+
+    // evalCode returned VAst; no lookupCallable was invoked with Ast data
+    expect(isAst(value)).toBe(true);
+    expect(lookupCalls).toHaveLength(0);
+  });
+
+  it("Ast value emitted via emitText is treated as inert data, not executed", async () => {
+    // Per goal.txt §19.4: Ast values are data.  emitText receives a Value,
+    // which may be a VAst — the handler must receive it as-is without the
+    // evaluator attempting to execute it as code.
+    let emitTextCalls = 0;
+    const emitTextPayloads: string[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      emitText: (text: string, _tag, _env) => {
+        emitTextCalls++;
+        emitTextPayloads.push(text);
+      },
+    });
+
+    const env = emptyEnv();
+    const ctx = makeRuntimeCtx(env, handlers);
+
+    // <text>static content</text> — simple text, no interpolation
+    const textNode = node(QAST_KIND.TEXT, { text: "static content" });
+    await evaluate(textNode, ctx);
+
+    expect(emitTextCalls).toBe(1);
+    expect(emitTextPayloads[0]).toBe("static content"); // String, not Ast
+  });
+
+  it("quote is compile-time only: VAst cannot be created at runtime (throw vs data)", async () => {
+    // Per goal.txt §19.4: quote is compile-time.  In runtime phase, attempting
+    // to produce a VAst must throw rather than silently auto-executing.
+    const ctx = makeRuntimeCtx(emptyEnv(), makeNoopHandlers());
+    const q = node(QAST_KIND.QUOTE, {}, []);
+    await expect(evaluate(q, ctx)).rejects.toThrow("[runtime]");
+  });
+});

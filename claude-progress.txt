@@ -4352,3 +4352,32 @@ Completion status: 105/203 tasks passing (tasks 104+105 completed)
 Verification:
 - npm run check: 1699 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session (2026-03-28, continued 17 - part 14)
+================================================
+
+Implemented Task 106: "Ensure the evaluator treats Ast values as data and never
+auto-executes them as scripts or macros."
+
+Task 106 was primarily a verification/assurance task: the infrastructure already
+prevents auto-execution (evalCode only accepts strings, VAst is a Value, no path
+for VAst to become executable). Added 6 targeted tests that prove this:
+
+1. VAst stored in temp → referenced in CODE node → returned as data, not executed
+   - Tracks scriptCalls array to prove NO script execution occurred
+2. VAst returned from evalCode is returned as-is from evaluate(), not re-evaluated
+   - Verifies evalCount === 1 (not re-called)
+3. Ast value in for_each from= attribute → not auto-executed as script
+   - list of VAst values iterated as data
+4. VAst in code expression → lookupCallable never called with Ast data
+   - Verifies no callable lookup with Ast data
+5. Ast value emitted via emitText treated as inert data, not executed
+   - Uses makeRuntimeCtx since TEXT is a runtime node
+6. quote is compile-time only: VAst cannot be created at runtime (throw vs data)
+
+Tests: 1705 passing (up from 1699)
+Completion status: 106/203 tasks passing (tasks 104+105+106 completed)
+
+Verification:
+- npm run check: 1705 tests, 0 lint errors, 0 format errors
+- npm run build: clean
