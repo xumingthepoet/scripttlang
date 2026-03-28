@@ -1,5 +1,6 @@
 [
   {
+    "id": 1,
     "category": "core_model",
     "description": "Parse a full XML source file into a CST that preserves top-level item order and source spans.",
     "steps": [
@@ -17,6 +18,7 @@
     "passes": true
   },
   {
+    "id": 2,
     "category": "core_model",
     "description": "Lower allowed file-top nodes into a file-level compile block QAST and reject runtime-only nodes at file top.",
     "steps": [
@@ -34,6 +36,7 @@
     "passes": true
   },
   {
+    "id": 3,
     "category": "core_model",
     "description": "Represent every syntax node with a canonical QAST shape of head, attrs, children, and meta.",
     "steps": [
@@ -44,6 +47,7 @@
     "passes": true
   },
   {
+    "id": 4,
     "category": "core_model",
     "description": "Represent the canonical Value union as Null, Bool, Int, Float, String, List, Map, FunctionRef, ScriptRef, and Ast.",
     "steps": [
@@ -54,6 +58,7 @@
     "passes": true
   },
   {
+    "id": 5,
     "category": "core_model",
     "description": "Represent compile, macro, and runtime lexical scopes with one canonical Env model instead of phase-specific objects.",
     "steps": [
@@ -71,6 +76,7 @@
     "passes": true
   },
   {
+    "id": 6,
     "category": "core_model",
     "description": "Provide phase-aware context objects so compile and runtime entrypoints differ only by phase, capabilities, and handlers.",
     "steps": [
@@ -81,6 +87,7 @@
     "passes": true
   },
   {
+    "id": 7,
     "category": "core_model",
     "description": "Validate compile-block and script-block node sets against their allowed positions before evaluation begins.",
     "steps": [
@@ -91,6 +98,7 @@
     "passes": true
   },
   {
+    "id": 8,
     "category": "core_model",
     "description": "Produce stable parsed AST, expanded AST, normalized AST, and core IR artifacts for the same source program.",
     "steps": [
@@ -108,6 +116,7 @@
     "passes": true
   },
   {
+    "id": 9,
     "category": "core_model",
     "description": "Execute file top level as a compile-time lexical block with sequential visibility across items.",
     "steps": [
@@ -118,6 +127,7 @@
     "passes": true
   },
   {
+    "id": 10,
     "category": "core_model",
     "description": "Support multiple top-level module declarations in one source file while preserving source-order compile visibility.",
     "steps": [
@@ -135,6 +145,7 @@
     "passes": true
   },
   {
+    "id": 11,
     "category": "core_model",
     "description": "Make file-top attrs visible to following top-level items and following modules in the same file.",
     "steps": [
@@ -145,6 +156,7 @@
     "passes": true
   },
   {
+    "id": 12,
     "category": "core_model",
     "description": "Prevent file-top temps from leaking into later module bodies or later file-level compile scopes.",
     "steps": [
@@ -162,6 +174,7 @@
     "passes": true
   },
   {
+    "id": 13,
     "category": "core_model",
     "description": "Allow module bodies to mix submodules, directives, attrs, vars, functions, macros, scripts, and compile-block nodes.",
     "steps": [
@@ -172,6 +185,7 @@
     "passes": true
   },
   {
+    "id": 14,
     "category": "core_model",
     "description": "Restrict script bodies to runtime block nodes and reject compile-only structure where it is not legal.",
     "steps": [
@@ -182,6 +196,7 @@
     "passes": true
   },
   {
+    "id": 15,
     "category": "core_model",
     "description": "Preserve source spans and expansion-chain metadata on every QAST node through parse, expand, normalize, and IR lowering.",
     "steps": [
@@ -199,6 +214,7 @@
     "passes": true
   },
   {
+    "id": 16,
     "category": "core_model",
     "description": "Normalize code-surface replacements so LT, LTE, and AND rewrite to the canonical operator forms before evaluation.",
     "steps": [
@@ -209,6 +225,7 @@
     "passes": true
   },
   {
+    "id": 17,
     "category": "core_model",
     "description": "Treat code bodies, when attributes, return code, input transforms, and text interpolation expressions as CodeChunk leaves.",
     "steps": [
@@ -219,6 +236,7 @@
     "passes": true
   },
   {
+    "id": 18,
     "category": "core_model",
     "description": "Carry file path and origin metadata from XML nodes through every pipeline stage for downstream diagnostics and logs.",
     "steps": [
@@ -236,6 +254,7 @@
     "passes": true
   },
   {
+    "id": 19,
     "category": "core_model",
     "description": "Preserve tag strings, empty text, and pure-whitespace text without trimming or host-side interpretation in the compiler core.",
     "steps": [
@@ -246,6 +265,7 @@
     "passes": true
   },
   {
+    "id": 20,
     "category": "core_model",
     "description": "Reject char literals and normalize code-string handling to the language string rules described in the spec.",
     "steps": [
@@ -256,6 +276,7 @@
     "passes": true
   },
   {
+    "id": 21,
     "category": "ast",
     "description": "Lower a mixed file fixture with module, attr, temp, code, if, while, break, continue, group, alias, import, require, and use into canonical QAST.",
     "steps": [
@@ -273,6 +294,7 @@
     "passes": true
   },
   {
+    "id": 22,
     "category": "ast",
     "description": "Lower module bodies with nested modules, vars, attrs, functions, macros, scripts, and compile-block nodes into typed QAST views.",
     "steps": [
@@ -283,6 +305,7 @@
     "passes": true
   },
   {
+    "id": 23,
     "category": "ast",
     "description": "Lower script bodies with temp, text, code, if, while, break, continue, input, call, goto, return, end, and group nodes while preserving order.",
     "steps": [
@@ -293,6 +316,7 @@
     "passes": true
   },
   {
+    "id": 24,
     "category": "ast",
     "description": "Convert a quote subtree into first-class Ast values with canonical QAST structure and preserved nested metadata.",
     "steps": [
@@ -310,6 +334,7 @@
     "passes": true
   },
   {
+    "id": 25,
     "category": "ast",
     "description": "Reject unquote when it appears outside quote during parse or lower passes.",
     "steps": [
@@ -320,6 +345,7 @@
     "passes": true
   },
   {
+    "id": 26,
     "category": "ast",
     "description": "Insert a single-node or subtree unquote result into the quoted AST child list in source order.",
     "steps": [
@@ -330,6 +356,7 @@
     "passes": true
   },
   {
+    "id": 27,
     "category": "ast",
     "description": "Reject attribute-level unquote in the MVP quote implementation.",
     "steps": [
@@ -340,6 +367,7 @@
     "passes": true
   },
   {
+    "id": 28,
     "category": "ast",
     "description": "Escape primitive values into AST literal nodes that macros can splice back into quoted trees.",
     "steps": [
@@ -357,6 +385,7 @@
     "passes": true
   },
   {
+    "id": 29,
     "category": "ast",
     "description": "Distinguish Ast values from executable script/function references so quoted code is never auto-run.",
     "steps": [
@@ -367,6 +396,7 @@
     "passes": true
   },
   {
+    "id": 30,
     "category": "ast",
     "description": "Preserve function refs like #m.foo and script refs like @m.s1 as dedicated AST and Value forms.",
     "steps": [
@@ -377,6 +407,7 @@
     "passes": true
   },
   {
+    "id": 31,
     "category": "ast",
     "description": "Keep Rhai-derived code fragments opaque as CodeChunk leaves instead of lowering them into a second internal AST.",
     "steps": [
@@ -387,6 +418,7 @@
     "passes": true
   },
   {
+    "id": 32,
     "category": "ast",
     "description": "Split text into literal segments and ${...} interpolation chunks during normalization without losing ordering or spans.",
     "steps": [
@@ -404,6 +436,7 @@
     "passes": true
   },
   {
+    "id": 33,
     "category": "ast",
     "description": "Preserve empty text nodes and pure-whitespace text nodes as legal AST output nodes.",
     "steps": [
@@ -414,6 +447,7 @@
     "passes": true
   },
   {
+    "id": 34,
     "category": "ast",
     "description": "Preserve the text tag attribute as raw string metadata without compiler interpretation.",
     "steps": [
@@ -424,6 +458,7 @@
     "passes": true
   },
   {
+    "id": 35,
     "category": "ast",
     "description": "Parse input bind, prompt, as, and body into a canonical input node representation.",
     "steps": [
@@ -434,6 +469,7 @@
     "passes": true
   },
   {
+    "id": 36,
     "category": "ast",
     "description": "Lower if, while, group, break, and continue into consistent block forms in both compile and runtime contexts.",
     "steps": [
@@ -451,6 +487,7 @@
     "passes": true
   },
   {
+    "id": 37,
     "category": "ast",
     "description": "Keep return code as a CodeChunk leaf until the relevant evaluation or normalization stage consumes it.",
     "steps": [
@@ -461,6 +498,7 @@
     "passes": true
   },
   {
+    "id": 38,
     "category": "ast",
     "description": "Represent attr modes inline, persist, and compile distinctly in AST and normalization logic.",
     "steps": [
@@ -471,6 +509,7 @@
     "passes": true
   },
   {
+    "id": 39,
     "category": "ast",
     "description": "Represent var declarations as module-scoped runtime globals in canonical AST.",
     "steps": [
@@ -481,6 +520,7 @@
     "passes": true
   },
   {
+    "id": 40,
     "category": "ast",
     "description": "Provide a stable QAST JSON serializer suitable for golden tests, macro inspection, and REPL views.",
     "steps": [
@@ -498,6 +538,7 @@
     "passes": true
   },
   {
+    "id": 41,
     "category": "ast",
     "description": "Expose typed-view helpers over normalized core nodes without replacing QAST as the canonical representation.",
     "steps": [
@@ -508,6 +549,7 @@
     "passes": true
   },
   {
+    "id": 42,
     "category": "ast",
     "description": "Preserve original source metadata on quoted nodes so macro-originated diagnostics can still point to XML source.",
     "steps": [
@@ -518,6 +560,7 @@
     "passes": true
   },
   {
+    "id": 43,
     "category": "ast",
     "description": "Reject unknown node names with syntax errors that report the offending tag and exact span.",
     "steps": [
@@ -528,6 +571,7 @@
     "passes": true
   },
   {
+    "id": 44,
     "category": "ast",
     "description": "Reject illegal or unexpected attributes per node with deterministic diagnostics that name the node and attribute.",
     "steps": [
@@ -545,6 +589,7 @@
     "passes": true
   },
   {
+    "id": 45,
     "category": "ast",
     "description": "Represent group as a generic ordered child container that can live in compile and runtime blocks.",
     "steps": [
@@ -555,6 +600,7 @@
     "passes": true
   },
   {
+    "id": 46,
     "category": "ast",
     "description": "Parse nested modules and absolute module names without confusing alias references for real module declarations.",
     "steps": [
@@ -565,6 +611,7 @@
     "passes": true
   },
   {
+    "id": 47,
     "category": "ast",
     "description": "Preserve deterministic child ordering for file-level and module-level compile-block nodes.",
     "steps": [
@@ -575,6 +622,7 @@
     "passes": true
   },
   {
+    "id": 48,
     "category": "ast",
     "description": "Normalize expanded AST so alias, import, require, use, inline attrs, compile attrs, and macro sugar nodes are removed.",
     "steps": [
@@ -592,6 +640,7 @@
     "passes": true
   },
   {
+    "id": 49,
     "category": "ast",
     "description": "Retain persist attrs as module metadata in normalized AST and downstream IR metadata.",
     "steps": [
@@ -602,6 +651,7 @@
     "passes": true
   },
   {
+    "id": 50,
     "category": "ast",
     "description": "Guarantee that normalized AST contains only resolved names and core nodes that are ready for IR lowering.",
     "steps": [
@@ -612,6 +662,7 @@
     "passes": true
   },
   {
+    "id": 51,
     "category": "ast",
     "description": "Requirement change: lower and validate function bodies as direct inline CodeChunk leaves, rejecting temp, if, while, group, and nested code children under function.",
     "steps": [
@@ -629,6 +680,7 @@
     "passes": true
   },
   {
+    "id": 52,
     "category": "env",
     "description": "Create lexical Env frames for file top level, module bodies, function and macro args, compile temps, and runtime temps.",
     "steps": [
@@ -639,6 +691,7 @@
     "passes": true
   },
   {
+    "id": 53,
     "category": "env",
     "description": "Resolve value names by the required order temp, args, visible attr, then current-module var.",
     "steps": [
@@ -656,6 +709,7 @@
     "passes": true
   },
   {
+    "id": 54,
     "category": "env",
     "description": "Resolve callable names by the required order local function, imported function, then remote #m.f.",
     "steps": [
@@ -666,6 +720,7 @@
     "passes": true
   },
   {
+    "id": 55,
     "category": "env",
     "description": "Resolve module names by lexical alias first and absolute module name second.",
     "steps": [
@@ -676,6 +731,7 @@
     "passes": true
   },
   {
+    "id": 56,
     "category": "env",
     "description": "Register local functions and macros during the first semantic pass before body resolution begins.",
     "steps": [
@@ -686,6 +742,7 @@
     "passes": true
   },
   {
+    "id": 57,
     "category": "env",
     "description": "Record alias, import, require, and use directives in compile env so later items see the correct lexical state.",
     "steps": [
@@ -703,6 +760,7 @@
     "passes": true
   },
   {
+    "id": 58,
     "category": "env",
     "description": "Restrict attr visibility to file and module scopes and reject script-local attr declarations or lookups.",
     "steps": [
@@ -713,6 +771,7 @@
     "passes": true
   },
   {
+    "id": 59,
     "category": "env",
     "description": "Keep compile temps out of runtime state and save payloads even when the same evaluator core executes them.",
     "steps": [
@@ -723,6 +782,7 @@
     "passes": true
   },
   {
+    "id": 60,
     "category": "env",
     "description": "Keep runtime temps in script frames and mark them persistable only when their values are save-safe.",
     "steps": [
@@ -733,6 +793,7 @@
     "passes": true
   },
   {
+    "id": 61,
     "category": "env",
     "description": "Assign hygienic local identities of name, context, and counter for temps, macro locals, args, and dynamic option locals.",
     "steps": [
@@ -750,6 +811,7 @@
     "passes": true
   },
   {
+    "id": 62,
     "category": "env",
     "description": "Expose read-only __MODULE__ in module definition and macro expansion contexts.",
     "steps": [
@@ -760,6 +822,7 @@
     "passes": true
   },
   {
+    "id": 63,
     "category": "env",
     "description": "Expose read-only __CALLER__ only inside macro execution and make it reflect call-site compile env state.",
     "steps": [
@@ -770,6 +833,7 @@
     "passes": true
   },
   {
+    "id": 64,
     "category": "env",
     "description": "Keep module, function, and script names separate from the value namespace to avoid accidental collisions.",
     "steps": [
@@ -780,6 +844,7 @@
     "passes": true
   },
   {
+    "id": 65,
     "category": "env",
     "description": "Track args, vars, and funcs declarations as separate code-lookup namespaces and reject undeclared or wrong-namespace bare references.",
     "steps": [
@@ -797,6 +862,7 @@
     "passes": true
   },
   {
+    "id": 66,
     "category": "env",
     "description": "Make file-top attrs visible inside following modules while withholding file-top temps from those modules.",
     "steps": [
@@ -814,6 +880,7 @@
     "passes": true
   },
   {
+    "id": 67,
     "category": "env",
     "description": "Allow forward references for remote function and script symbols until the validate pass checks them.",
     "steps": [
@@ -824,6 +891,7 @@
     "passes": true
   },
   {
+    "id": 68,
     "category": "env",
     "description": "Require immediate resolution for use targets and direct macro invocation targets during expansion.",
     "steps": [
@@ -834,6 +902,7 @@
     "passes": true
   },
   {
+    "id": 69,
     "category": "env",
     "description": "Require immediate resolution for compile-time reflection queries that need module metadata during expansion.",
     "steps": [
@@ -844,6 +913,7 @@
     "passes": true
   },
   {
+    "id": 70,
     "category": "env",
     "description": "Preserve lexical visibility order for alias, import, and require across sequential file and module compile items.",
     "steps": [
@@ -861,6 +931,7 @@
     "passes": true
   },
   {
+    "id": 71,
     "category": "env",
     "description": "Report duplicate local definitions with namespace-aware errors rather than generic duplicate-name failures.",
     "steps": [
@@ -871,6 +942,7 @@
     "passes": true
   },
   {
+    "id": 72,
     "category": "env",
     "description": "Report undefined variable, function, module, and script lookups at the nearest relevant source span.",
     "steps": [
@@ -881,6 +953,7 @@
     "passes": true
   },
   {
+    "id": 73,
     "category": "evaluator",
     "description": "Implement one eval(node, ctx, env) core that serves compile helpers, macro bodies, input transforms, REPL snippets, and runtime scripts.",
     "steps": [
@@ -891,6 +964,7 @@
     "passes": true
   },
   {
+    "id": 74,
     "category": "evaluator",
     "description": "Evaluate compile blocks with last-value semantics for code, if, while, and group in function, macro, and helper contexts.",
     "steps": [
@@ -909,6 +983,7 @@
     "passes": true
   },
   {
+    "id": 75,
     "category": "evaluator",
     "description": "Ignore the final value of file and module compile blocks while still applying their side effects.",
     "steps": [
@@ -919,6 +994,7 @@
     "passes": true
   },
   {
+    "id": 76,
     "category": "evaluator",
     "description": "Execute runtime script blocks sequentially without exposing group last-value semantics to script authors.",
     "steps": [
@@ -929,6 +1005,7 @@
     "passes": true
   },
   {
+    "id": 77,
     "category": "evaluator",
     "description": "Execute code nodes against the shared Value and Env model in both compile and runtime phases.",
     "steps": [
@@ -939,6 +1016,7 @@
     "passes": true
   },
   {
+    "id": 78,
     "category": "evaluator",
     "description": "Evaluate single-branch if nodes with the same core semantics in compile and runtime contexts.",
     "steps": [
@@ -956,6 +1034,7 @@
     "passes": true
   },
   {
+    "id": 79,
     "category": "evaluator",
     "description": "Evaluate while nodes with shared semantics and a null result in compile-block value contexts.",
     "steps": [
@@ -966,6 +1045,7 @@
     "passes": true
   },
   {
+    "id": 80,
     "category": "evaluator",
     "description": "Implement break and continue control flow for loops without splitting compile and runtime evaluator logic.",
     "steps": [
@@ -976,6 +1056,7 @@
     "passes": true
   },
   {
+    "id": 81,
     "category": "evaluator",
     "description": "Reject break and continue when they appear outside loops with clear phase-aware diagnostics.",
     "steps": [
@@ -986,6 +1067,7 @@
     "passes": true
   },
   {
+    "id": 82,
     "category": "evaluator",
     "description": "Execute temp binding nodes against compile frames and runtime frames with the same core binding rules.",
     "steps": [
@@ -1003,6 +1085,7 @@
     "passes": true
   },
   {
+    "id": 83,
     "category": "evaluator",
     "description": "Execute function calls as Value-level computations that can be used from code, macros, and runtime expressions.",
     "steps": [
@@ -1013,6 +1096,7 @@
     "passes": true
   },
   {
+    "id": 84,
     "category": "evaluator",
     "description": "Extract the first callable name from code-like strings for callable-aware evaluation without executing the callable body yet.",
     "steps": [
@@ -1023,6 +1107,7 @@
     "passes": true
   },
   {
+    "id": 85,
     "category": "evaluator",
     "description": "Execute registered script and function bodies from code blocks, macro code, input transforms, and REPL snippets through one shared callable path.",
     "steps": [
@@ -1034,6 +1119,7 @@
     "passes": true
   },
   {
+    "id": 86,
     "category": "evaluator",
     "description": "Honor ctx.capabilities so compile evaluation can forbid runtime-only effects while reusing the same evaluator core.",
     "steps": [
@@ -1044,6 +1130,7 @@
     "passes": true
   },
   {
+    "id": 87,
     "category": "evaluator",
     "description": "Execute scripts with pc-compatible semantics for text, input, call, goto, return, and end under one runtime wrapper.",
     "steps": [
@@ -1061,6 +1148,7 @@
     "passes": true
   },
   {
+    "id": 88,
     "category": "evaluator",
     "description": "Emit text runtime events with exact text payload and tag payload preserved from normalized AST or IR.",
     "steps": [
@@ -1071,6 +1159,7 @@
     "passes": true
   },
   {
+    "id": 89,
     "category": "evaluator",
     "description": "Suspend on input events and resume after binding the host-provided text through the input transform body.",
     "steps": [
@@ -1081,6 +1170,7 @@
     "passes": true
   },
   {
+    "id": 90,
     "category": "evaluator",
     "description": "Raise runtime errors when input transform bodies fail instead of retrying implicitly in the core runtime.",
     "steps": [
@@ -1091,6 +1181,7 @@
     "passes": true
   },
   {
+    "id": 91,
     "category": "evaluator",
     "description": "Execute call by pushing a new script frame and resume the caller on return.",
     "steps": [
@@ -1101,6 +1192,7 @@
     "passes": true
   },
   {
+    "id": 92,
     "category": "evaluator",
     "description": "Execute goto by clearing the current script stack and transferring control to the target script.",
     "steps": [
@@ -1111,6 +1203,7 @@
     "passes": true
   },
   {
+    "id": 93,
     "category": "evaluator",
     "description": "Execute return by unwinding the current script frame and resuming the caller with the correct continuation.",
     "steps": [
@@ -1128,6 +1221,7 @@
     "passes": true
   },
   {
+    "id": 94,
     "category": "evaluator",
     "description": "Execute end by terminating the whole runtime program and emitting a terminal End event.",
     "steps": [
@@ -1138,6 +1232,7 @@
     "passes": true
   },
   {
+    "id": 95,
     "category": "evaluator",
     "description": "Commit side effects before advancing pc for runtime instructions, including empty autosave text.",
     "steps": [
@@ -1148,6 +1243,7 @@
     "passes": true
   },
   {
+    "id": 96,
     "category": "evaluator",
     "description": "Advance pc past autosave-tag empty text before exposing the state snapshot point to the host save hook.",
     "steps": [
@@ -1158,6 +1254,7 @@
     "passes": true
   },
   {
+    "id": 97,
     "category": "evaluator",
     "description": "Keep runtime globals module-scoped and mutable across nested script calls and resumed sessions.",
     "steps": [
@@ -1168,6 +1265,7 @@
     "passes": true
   },
   {
+    "id": 98,
     "category": "evaluator",
     "description": "Reject non-persistable values in runtime vars or temps when they would enter runtime state or save payloads.",
     "steps": [
@@ -1178,6 +1276,7 @@
     "passes": true
   },
   {
+    "id": 99,
     "category": "evaluator",
     "description": "Share evaluator semantics between REPL snippet execution and normal normalized-AST execution paths.",
     "steps": [
@@ -1195,6 +1294,7 @@
     "passes": true
   },
   {
+    "id": 100,
     "category": "evaluator",
     "description": "Evaluate list and map literals consistently across compile and runtime contexts.",
     "steps": [
@@ -1205,6 +1305,7 @@
     "passes": true
   },
   {
+    "id": 101,
     "category": "evaluator",
     "description": "Evaluate text interpolation expressions through CodeChunk execution and deterministic Value-to-string coercion.",
     "steps": [
@@ -1215,6 +1316,7 @@
     "passes": true
   },
   {
+    "id": 102,
     "category": "evaluator",
     "description": "Preserve deterministic evaluation order for list elements, map entries, and text interpolation segments.",
     "steps": [
@@ -1225,6 +1327,7 @@
     "passes": true
   },
   {
+    "id": 103,
     "category": "evaluator",
     "description": "Route runtime host events through thin handlers without embedding UI or persistence policy into the evaluator core.",
     "steps": [
@@ -1235,6 +1338,7 @@
     "passes": true
   },
   {
+    "id": 104,
     "category": "evaluator",
     "description": "Keep compile and runtime entrypoints as thin wrappers over the shared evaluator core.",
     "steps": [
@@ -1245,6 +1349,7 @@
     "passes": true
   },
   {
+    "id": 105,
     "category": "evaluator",
     "description": "Surface runtime evaluation errors with script ids, source spans, and stack context.",
     "steps": [
@@ -1255,6 +1360,7 @@
     "passes": true
   },
   {
+    "id": 106,
     "category": "evaluator",
     "description": "Surface compile-phase evaluation errors with function or macro context and source spans.",
     "steps": [
@@ -1265,6 +1371,7 @@
     "passes": true
   },
   {
+    "id": 107,
     "category": "evaluator",
     "description": "Ensure the evaluator treats Ast values as data and never auto-executes them as scripts or macros.",
     "steps": [
@@ -1275,6 +1382,7 @@
     "passes": true
   },
   {
+    "id": 108,
     "category": "evaluator",
     "description": "Expose AST read, construct, and transform operations as evaluator-visible primitives over the canonical Value model.",
     "steps": [
@@ -1285,6 +1393,7 @@
     "passes": true
   },
   {
+    "id": 109,
     "category": "macro",
     "description": "Implement the parse-to-QAST-to-expand-to-normalize-to-IR flow so expansion always stays in QAST until fixpoint.",
     "steps": [
@@ -1295,6 +1404,7 @@
     "passes": true
   },
   {
+    "id": 110,
     "category": "macro",
     "description": "Treat alias, import, and require as compile-env mutations during expansion instead of runtime-visible nodes.",
     "steps": [
@@ -1305,6 +1415,7 @@
     "passes": true
   },
   {
+    "id": 111,
     "category": "macro",
     "description": "Resolve and invoke macros in the compile VM with AST or Value inputs and AST outputs.",
     "steps": [
@@ -1315,6 +1426,7 @@
     "passes": true
   },
   {
+    "id": 112,
     "category": "macro",
     "description": "Requeue macro output into the same expansion loop until no expandable forms remain.",
     "steps": [
@@ -1325,6 +1437,7 @@
     "passes": true
   },
   {
+    "id": 113,
     "category": "macro",
     "description": "Reject macro results that are not valid QAST Ast values with compile errors that name the offending macro.",
     "steps": [
@@ -1342,6 +1455,7 @@
     "passes": true
   },
   {
+    "id": 114,
     "category": "macro",
     "description": "Implement quote so macros and helpers can obtain first-class Ast values from XML subtrees.",
     "steps": [
@@ -1352,6 +1466,7 @@
     "passes": true
   },
   {
+    "id": 115,
     "category": "macro",
     "description": "Implement unquote inside quote for single-node or subtree insertion into quoted AST.",
     "steps": [
@@ -1362,6 +1477,7 @@
     "passes": true
   },
   {
+    "id": 116,
     "category": "macro",
     "description": "Reject unquote outside quote, attribute-level unquote, and unquote_splicing in the MVP macro system.",
     "steps": [
@@ -1372,6 +1488,7 @@
     "passes": true
   },
   {
+    "id": 117,
     "category": "macro",
     "description": "Implement escape so ordinary values can become AST literals that macro code can splice into quote output.",
     "steps": [
@@ -1382,6 +1499,7 @@
     "passes": true
   },
   {
+    "id": 118,
     "category": "macro",
     "description": "Maintain hygiene for temps, macro-local bindings, args, and dynamic option locals during expansion.",
     "steps": [
@@ -1399,6 +1517,7 @@
     "passes": true
   },
   {
+    "id": 119,
     "category": "macro",
     "description": "Preserve source locations and expansion chains from macro call sites into expanded nodes.",
     "steps": [
@@ -1409,6 +1528,7 @@
     "passes": true
   },
   {
+    "id": 120,
     "category": "macro",
     "description": "Expose alias, import, and require state from __CALLER__ to macros without allowing mutation.",
     "steps": [
@@ -1419,6 +1539,7 @@
     "passes": true
   },
   {
+    "id": 121,
     "category": "macro",
     "description": "Expand use M, opts as require M plus M.__using__(opts) in the compile VM.",
     "steps": [
@@ -1429,6 +1550,7 @@
     "passes": true
   },
   {
+    "id": 122,
     "category": "macro",
     "description": "Require __using__ to exist and be a macro before a use form can expand successfully.",
     "steps": [
@@ -1439,6 +1561,7 @@
     "passes": true
   },
   {
+    "id": 123,
     "category": "macro",
     "description": "Inject the AST returned from use expansion at the call site in lexical source order.",
     "steps": [
@@ -1456,6 +1579,7 @@
     "passes": true
   },
   {
+    "id": 124,
     "category": "macro",
     "description": "Detect conflicting injected definitions from multiple use expansions when local code does not override them.",
     "steps": [
@@ -1466,6 +1590,7 @@
     "passes": true
   },
   {
+    "id": 125,
     "category": "macro",
     "description": "Keep local definitions higher priority than use-injected definitions in the same module body.",
     "steps": [
@@ -1476,6 +1601,7 @@
     "passes": true
   },
   {
+    "id": 126,
     "category": "macro",
     "description": "Support compile-time reflection over module metadata and definitions for macro and use implementations.",
     "steps": [
@@ -1486,6 +1612,7 @@
     "passes": true
   },
   {
+    "id": 127,
     "category": "macro",
     "description": "Apply alias, import, and require effects created during macro expansion to later items in lexical order.",
     "steps": [
@@ -1496,6 +1623,7 @@
     "passes": true
   },
   {
+    "id": 128,
     "category": "macro",
     "description": "Expand the high-level choice form into autosave text, menu text, input, branching, and core control nodes only.",
     "steps": [
@@ -1514,6 +1642,7 @@
     "passes": true
   },
   {
+    "id": 129,
     "category": "macro",
     "description": "Expand static option branches while preserving source order and visible option text.",
     "steps": [
@@ -1525,6 +1654,7 @@
     "passes": true
   },
   {
+    "id": 130,
     "category": "macro",
     "description": "Expand dynamic options branches from runtime list expressions with hygienic as-bindings.",
     "steps": [
@@ -1536,6 +1666,7 @@
     "passes": true
   },
   {
+    "id": 131,
     "category": "macro",
     "description": "Assign unified choice numbering across static option and dynamic options branches in source order.",
     "steps": [
@@ -1547,6 +1678,7 @@
     "passes": true
   },
   {
+    "id": 132,
     "category": "macro",
     "description": "Reject options from expressions that do not produce lists where the choice expansion logic expects them.",
     "steps": [
@@ -1558,6 +1690,7 @@
     "passes": true
   },
   {
+    "id": 133,
     "category": "macro",
     "description": "Lower choice expansion so no sugar nodes survive into normalized AST.",
     "steps": [
@@ -1569,6 +1702,7 @@
     "passes": true
   },
   {
+    "id": 134,
     "category": "evaluator",
     "description": "Separate value-level callable execution in code and function contexts from script control-flow execution so scripts are entered only by <call> or <goto>.",
     "steps": [
@@ -1579,6 +1713,7 @@
     "passes": true
   },
   {
+    "id": 135,
     "category": "evaluator",
     "description": "Remove remaining function-as-compile-block assumptions from lowering, evaluator, types, and tests so function body is treated as one inline CodeChunk.",
     "steps": [
@@ -1589,6 +1724,7 @@
     "passes": true
   },
   {
+    "id": 136,
     "category": "macro",
     "description": "Replace builtin choice expansion with ordinary macro or standard-library-driven expansion while preserving the existing expanded core-node behavior.",
     "steps": [
@@ -1599,6 +1735,7 @@
     "passes": true
   },
   {
+    "id": 137,
     "category": "macro",
     "description": "Introduce a minimal kernel or standard-library macro module that is required or used through normal macro resolution and consumed by at least one high-level surface form.",
     "steps": [
@@ -1609,6 +1746,7 @@
     "passes": true
   },
   {
+    "id": 138,
     "category": "macro",
     "description": "Add regression checks that prevent new high-level narrative sugar from being implemented as compiler-reserved pipeline or evaluator builtins instead of ordinary macro or standard-library expansion.",
     "steps": [
@@ -1619,6 +1757,7 @@
     "passes": true
   },
   {
+    "id": 139,
     "category": "macro",
     "description": "Emit hook or contract metadata from use templates for later module validation passes.",
     "steps": [
@@ -1629,6 +1768,7 @@
     "passes": false
   },
   {
+    "id": 140,
     "category": "macro",
     "description": "Let macros construct, inspect, and transform Ast values through ordinary evaluator primitives.",
     "steps": [
@@ -1639,6 +1779,7 @@
     "passes": false
   },
   {
+    "id": 141,
     "category": "macro",
     "description": "Forbid macros from lowering directly to IR or bypassing the shared QAST expansion loop.",
     "steps": [
@@ -1649,6 +1790,7 @@
     "passes": false
   },
   {
+    "id": 142,
     "category": "macro",
     "description": "Stop expansion at fixpoint and report runaway expansion with deterministic compile diagnostics.",
     "steps": [
@@ -1666,6 +1808,7 @@
     "passes": false
   },
   {
+    "id": 143,
     "category": "macro",
     "description": "Report macro failures at call-site spans with the expansion chain and one primary error cause.",
     "steps": [
@@ -1676,6 +1819,7 @@
     "passes": false
   },
   {
+    "id": 144,
     "category": "macro",
     "description": "Allow macro bodies to run compile helper blocks outside quote without creating a second evaluator model.",
     "steps": [
@@ -1686,6 +1830,7 @@
     "passes": false
   },
   {
+    "id": 145,
     "category": "macro",
     "description": "Honor lexical sequencing when macro-injected alias, import, require, and use forms affect later expansion.",
     "steps": [
@@ -1696,6 +1841,7 @@
     "passes": false
   },
   {
+    "id": 146,
     "category": "macro",
     "description": "Expose expanded AST to tooling and REPL without requiring a second compilation strategy.",
     "steps": [
@@ -1706,6 +1852,7 @@
     "passes": false
   },
   {
+    "id": 147,
     "category": "macro",
     "description": "Validate that illegal nodes do not remain after macro expansion and before normalization begins.",
     "steps": [
@@ -1716,6 +1863,7 @@
     "passes": false
   },
   {
+    "id": 148,
     "category": "macro",
     "description": "Preserve persist attrs while stripping inline and compile attrs after expansion and validation.",
     "steps": [
@@ -1726,6 +1874,7 @@
     "passes": false
   },
   {
+    "id": 149,
     "category": "module_system",
     "description": "Parse and register absolute and nested module names across one or many source files.",
     "steps": [
@@ -1736,6 +1885,7 @@
     "passes": false
   },
   {
+    "id": 150,
     "category": "module_system",
     "description": "Compile a file containing multiple top-level modules in the same source-order lexical environment.",
     "steps": [
@@ -1746,6 +1896,7 @@
     "passes": false
   },
   {
+    "id": 151,
     "category": "module_system",
     "description": "Support alias directives that map lexical short names to absolute module names.",
     "steps": [
@@ -1756,6 +1907,7 @@
     "passes": false
   },
   {
+    "id": 152,
     "category": "module_system",
     "description": "Support import directives that expose selected functions to code lookup without changing runtime state.",
     "steps": [
@@ -1773,6 +1925,7 @@
     "passes": false
   },
   {
+    "id": 153,
     "category": "module_system",
     "description": "Support require directives that enable macro resolution without importing runtime callables.",
     "steps": [
@@ -1783,6 +1936,7 @@
     "passes": false
   },
   {
+    "id": 154,
     "category": "module_system",
     "description": "Resolve remote function refs like #m.f and validate their existence in the validate pass.",
     "steps": [
@@ -1793,6 +1947,7 @@
     "passes": false
   },
   {
+    "id": 155,
     "category": "module_system",
     "description": "Resolve remote script refs like @m.s and validate their existence in the validate pass.",
     "steps": [
@@ -1803,6 +1958,7 @@
     "passes": false
   },
   {
+    "id": 156,
     "category": "module_system",
     "description": "Allow forward references for remote function and script calls across modules before validate checks run.",
     "steps": [
@@ -1813,6 +1969,7 @@
     "passes": false
   },
   {
+    "id": 157,
     "category": "module_system",
     "description": "Reject missing imported functions, missing macro modules, and missing use targets with compile errors.",
     "steps": [
@@ -1823,6 +1980,7 @@
     "passes": false
   },
   {
+    "id": 158,
     "category": "module_system",
     "description": "Validate duplicate function, macro, script, and var definitions within the correct module namespaces.",
     "steps": [
@@ -1840,6 +1998,7 @@
     "passes": false
   },
   {
+    "id": 159,
     "category": "module_system",
     "description": "Compile persist attrs into module metadata that reflection APIs can read after normalization.",
     "steps": [
@@ -1850,6 +2009,7 @@
     "passes": false
   },
   {
+    "id": 160,
     "category": "module_system",
     "description": "Inline inline attrs into later compile or runtime expressions before normalized AST snapshots are taken.",
     "steps": [
@@ -1860,6 +2020,7 @@
     "passes": false
   },
   {
+    "id": 161,
     "category": "module_system",
     "description": "Drop compile attrs after compilation while preserving their compile-time effects.",
     "steps": [
@@ -1870,6 +2031,7 @@
     "passes": false
   },
   {
+    "id": 162,
     "category": "module_system",
     "description": "Keep alias, import, require, and use out of normalized AST and core IR.",
     "steps": [
@@ -1880,6 +2042,7 @@
     "passes": false
   },
   {
+    "id": 163,
     "category": "module_system",
     "description": "Support nested submodule lookup through absolute names and alias chains.",
     "steps": [
@@ -1890,6 +2053,7 @@
     "passes": false
   },
   {
+    "id": 164,
     "category": "module_system",
     "description": "Resolve local function, macro, and script names within nested module scopes correctly.",
     "steps": [
@@ -1900,6 +2064,7 @@
     "passes": false
   },
   {
+    "id": 165,
     "category": "module_system",
     "description": "Allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body.",
     "steps": [
@@ -1910,6 +2075,7 @@
     "passes": false
   },
   {
+    "id": 166,
     "category": "module_system",
     "description": "Detect ambiguous use-injected definitions from multiple sources when local code does not shadow them.",
     "steps": [
@@ -1920,6 +2086,7 @@
     "passes": false
   },
   {
+    "id": 167,
     "category": "module_system",
     "description": "Validate hook and behaviour-like contracts emitted by templates against the module definitions that follow.",
     "steps": [
@@ -1937,6 +2104,7 @@
     "passes": false
   },
   {
+    "id": 168,
     "category": "module_system",
     "description": "Keep runtime globals isolated per module while allowing remote references across module boundaries.",
     "steps": [
@@ -1947,6 +2115,7 @@
     "passes": false
   },
   {
+    "id": 169,
     "category": "module_system",
     "description": "Expose module metadata and exported symbols to REPL inspection commands.",
     "steps": [
@@ -1957,6 +2126,7 @@
     "passes": false
   },
   {
+    "id": 170,
     "category": "module_system",
     "description": "Build a deterministic module graph for validation without requiring runtime artifact emission first.",
     "steps": [
@@ -1967,6 +2137,7 @@
     "passes": false
   },
   {
+    "id": 171,
     "category": "module_system",
     "description": "Support compile-time reflection queries over current-module attrs and definitions.",
     "steps": [
@@ -1977,6 +2148,7 @@
     "passes": false
   },
   {
+    "id": 172,
     "category": "module_system",
     "description": "Compile multiple source files with stable module resolution and source-aware diagnostics.",
     "steps": [
@@ -1987,6 +2159,7 @@
     "passes": false
   },
   {
+    "id": 173,
     "category": "module_system",
     "description": "Keep module-system behavior aligned between normal builds and REPL load-file operations.",
     "steps": [
@@ -1997,6 +2170,7 @@
     "passes": false
   },
   {
+    "id": 174,
     "category": "runtime",
     "description": "Lower normalized scripts into linear core IR where pc always points at the next instruction to execute.",
     "steps": [
@@ -2007,6 +2181,7 @@
     "passes": false
   },
   {
+    "id": 175,
     "category": "runtime",
     "description": "Emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering.",
     "steps": [
@@ -2017,6 +2192,7 @@
     "passes": false
   },
   {
+    "id": 176,
     "category": "runtime",
     "description": "Compile literal text segments and interpolation segments into runtime-ready output instructions.",
     "steps": [
@@ -2027,6 +2203,7 @@
     "passes": false
   },
   {
+    "id": 177,
     "category": "runtime",
     "description": "Serialize save state using script_id, pc, stack, globals, temps, and rng_state only.",
     "steps": [
@@ -2044,6 +2221,7 @@
     "passes": false
   },
   {
+    "id": 178,
     "category": "runtime",
     "description": "Exclude waiting, input_context, host payload, function values, script values, and Ast values from save state.",
     "steps": [
@@ -2054,6 +2232,7 @@
     "passes": false
   },
   {
+    "id": 179,
     "category": "runtime",
     "description": "Restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng.",
     "steps": [
@@ -2064,6 +2243,7 @@
     "passes": false
   },
   {
+    "id": 180,
     "category": "runtime",
     "description": "Treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced.",
     "steps": [
@@ -2074,6 +2254,7 @@
     "passes": false
   },
   {
+    "id": 181,
     "category": "runtime",
     "description": "Expose only Text, Input, and End runtime events to the host adapter.",
     "steps": [
@@ -2084,6 +2265,7 @@
     "passes": false
   },
   {
+    "id": 182,
     "category": "runtime",
     "description": "Resume input by feeding host text back through the stored input transform and runtime frame binding.",
     "steps": [
@@ -2094,6 +2276,7 @@
     "passes": false
   },
   {
+    "id": 183,
     "category": "runtime",
     "description": "Keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.",
     "steps": [
@@ -2111,6 +2294,7 @@
     "passes": false
   },
   {
+    "id": 184,
     "category": "runtime",
     "description": "Capture and restore deterministic RNG state so saved games resume reproducibly.",
     "steps": [
@@ -2121,6 +2305,7 @@
     "passes": false
   },
   {
+    "id": 185,
     "category": "runtime",
     "description": "Reject save attempts when runtime state contains non-persistable values and report the responsible location.",
     "steps": [
@@ -2131,6 +2316,7 @@
     "passes": false
   },
   {
+    "id": 186,
     "category": "runtime",
     "description": "Produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger.",
     "steps": [
@@ -2141,6 +2327,7 @@
     "passes": false
   },
   {
+    "id": 187,
     "category": "runtime",
     "description": "Keep IR and runtime serialization formats stable enough for golden-file regression tests.",
     "steps": [
@@ -2151,6 +2338,7 @@
     "passes": false
   },
   {
+    "id": 188,
     "category": "runtime",
     "description": "Share runtime semantics across normal execution, resumed execution, and REPL script execution.",
     "steps": [
@@ -2161,6 +2349,7 @@
     "passes": false
   },
   {
+    "id": 189,
     "category": "diagnostics",
     "description": "Report XML syntax errors with concise primary messages and exact source spans.",
     "steps": [
@@ -2171,6 +2360,7 @@
     "passes": false
   },
   {
+    "id": 190,
     "category": "diagnostics",
     "description": "Report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint.",
     "steps": [
@@ -2181,6 +2371,7 @@
     "passes": false
   },
   {
+    "id": 191,
     "category": "diagnostics",
     "description": "Report illegal attribute names and missing required attributes with node-aware messages.",
     "steps": [
@@ -2191,6 +2382,7 @@
     "passes": false
   },
   {
+    "id": 192,
     "category": "diagnostics",
     "description": "Report unresolved variable, function, macro, script, and module names with lookup-context details.",
     "steps": [
@@ -2201,6 +2393,7 @@
     "passes": false
   },
   {
+    "id": 193,
     "category": "diagnostics",
     "description": "Report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.",
     "steps": [
@@ -2218,6 +2411,7 @@
     "passes": false
   },
   {
+    "id": 194,
     "category": "diagnostics",
     "description": "Report macro expansion failures with call-site spans, expansion chains, and one primary cause.",
     "steps": [
@@ -2228,6 +2422,7 @@
     "passes": false
   },
   {
+    "id": 195,
     "category": "diagnostics",
     "description": "Report runtime failures with script stack, pc or source mapping, and a single actionable message.",
     "steps": [
@@ -2238,6 +2433,7 @@
     "passes": false
   },
   {
+    "id": 196,
     "category": "diagnostics",
     "description": "Emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues.",
     "steps": [
@@ -2248,6 +2444,7 @@
     "passes": false
   },
   {
+    "id": 197,
     "category": "diagnostics",
     "description": "Classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint.",
     "steps": [
@@ -2258,6 +2455,7 @@
     "passes": false
   },
   {
+    "id": 198,
     "category": "diagnostics",
     "description": "Pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs.",
     "steps": [
@@ -2268,6 +2466,7 @@
     "passes": false
   },
   {
+    "id": 199,
     "category": "tooling",
     "description": "Add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures.",
     "steps": [
@@ -2278,6 +2477,7 @@
     "passes": false
   },
   {
+    "id": 200,
     "category": "tooling",
     "description": "Add a formatter command that rewrites source XML into one stable canonical style without semantic change.",
     "steps": [
@@ -2288,6 +2488,7 @@
     "passes": false
   },
   {
+    "id": 201,
     "category": "tooling",
     "description": "Add a lint command that prints diagnostics directly against source locations and diagnostic classes.",
     "steps": [
@@ -2298,6 +2499,7 @@
     "passes": false
   },
   {
+    "id": 202,
     "category": "tooling",
     "description": "Add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand.",
     "steps": [
@@ -2308,6 +2510,7 @@
     "passes": false
   },
   {
+    "id": 203,
     "category": "tooling",
     "description": "Add a run command that executes scripts against a thin host adapter and feeds text input sequences.",
     "steps": [
@@ -2318,6 +2521,7 @@
     "passes": false
   },
   {
+    "id": 204,
     "category": "tooling",
     "description": "Add REPL commands for loading files, evaluating compile code, evaluating runtime code, running scripts, inspecting vars, and continuing input.",
     "steps": [
@@ -2335,6 +2539,7 @@
     "passes": false
   },
   {
+    "id": 205,
     "category": "tooling",
     "description": "Add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules.",
     "steps": [
@@ -2345,6 +2550,7 @@
     "passes": false
   },
   {
+    "id": 206,
     "category": "tooling",
     "description": "Keep formatter output stable and predictable for both humans and LLM agents.",
     "steps": [
@@ -2355,6 +2561,7 @@
     "passes": false
   },
   {
+    "id": 207,
     "category": "tooling",
     "description": "Keep lint and formatter aligned on LT, LTE, AND normalization and explicit vars conventions.",
     "steps": [
@@ -2365,6 +2572,7 @@
     "passes": false
   },
   {
+    "id": 208,
     "category": "tooling",
     "description": "Add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs.",
     "steps": [

@@ -5335,7 +5335,7 @@ Next task: Task 138 (first unfinished task after 137)
 
 Completion status: 138/208 tasks passing
 
-Session 4: Repair Tasks 134-137 route and semantics
+Session 4: Repair Tasks 134-138 route and semantics
 Date: 2026-03-28
 
 What I accomplished:
@@ -5354,19 +5354,20 @@ What I accomplished:
 - Added regression coverage proving a macro can inject `<require module="stdlib"/>`
   before a later <choice> and still activate stdlib expansion through the normal
   require path.
-- Completed Task 137 with regression checks that prove surface <choice> is routed
+- Completed Task 138 with regression checks that prove surface <choice> is routed
   through ordinary macro resolution and can be intercepted by a user-defined
   `stdlib.choice` macro instead of a compiler-reserved builtin path.
 
 Commits:
 - 0f57306 Fix Task 134 function inline code semantics
 - c771d4c Fix Task 135/136 choice macro routing
+- 10faf4b Complete Task 137 macro regression guardrails
 
 Verification:
 - Targeted function-body tests: `npm test -- --run src/validate/index.test.ts src/qast/lower.test.ts src/eval/index.test.ts src/normalize/index.test.ts src/pipeline/pipeline.test.ts`
 - Targeted choice/stdlib tests: `npm test -- --run src/qast/lower.test.ts src/pipeline/pipeline.test.ts`
-- Final verification pending current `npm run check`
+- Final verification: `npm run check` passed (1864 tests)
 
-Next task: Task 138 (first unfinished task after 137)
+Next task: Task 139 (first unfinished task after 138)
 
 Completion status: 138/208 tasks passing
