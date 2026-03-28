@@ -246,6 +246,25 @@ async function expandNode(
         // Each evaluate() call returns an updated ctx for the next child.
         // We evaluate each child individually to capture all AST values
         // (not just the last one from a sequence function).
+        // Task 113: Validate macro body before invocation.
+        // During macro registration (compile phase), non-quote children are evaluated.
+        // During macro invocation (expand phase), evalCode is a no-op → non-quote
+        // children return null.  This means a macro body with non-quote/non-unquote
+        // children silently produces empty output, which is almost certainly a bug.
+        // We detect this at invocation time by checking bodyChildren.
+        const nonQuoteChildren = bodyChildren.filter(
+          (c) => c.kind !== QAST_KIND.QUOTE && c.kind !== QAST_KIND.UNQUOTE,
+        );
+        if (nonQuoteChildren.length > 0) {
+          const macroName =
+            (macroNode.attrs.get("name") as string | undefined) ?? scriptName;
+          throw new Error(
+            `Macro "${macroName}" has non-<quote> body children (${nonQuoteChildren.length}). ` +
+              `Macro bodies must produce AST via <quote>. ` +
+              `Did you forget to wrap output in <quote>, or use <code> instead of <quote><code>…</quote>?`,
+          );
+        }
+
         let currentCtx = macroCtx;
         const allNodes: QAst[] = [];
         for (const child of bodyChildren) {
@@ -255,7 +274,6 @@ async function expandNode(
           );
           currentCtx = childCtx;
           // VAst values (from quote) contribute their children to the output.
-          // Scalar/non-Ast values are discarded (no AST representation).
           if (
             typeof childVal === "object" &&
             childVal !== null &&

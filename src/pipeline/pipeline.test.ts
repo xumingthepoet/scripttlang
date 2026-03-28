@@ -3530,6 +3530,154 @@ describe("Task 112: requeue macro output into the expansion loop to fixpoint", (
     expect(texts).toContain("inner-text");
   });
 });
+
+describe("Task 113: reject macro results that are not valid QAST with compile errors", () => {
+  // Helpers shared across tests.
+  function collectScripts(node: QAst, out: QAst[]): void {
+    if (node.kind === "script") out.push(node);
+    for (const child of node.children as QAst[]) collectScripts(child, out);
+  }
+
+  function countCallsInScripts(root: QAst, scriptName: string): number {
+    const scripts: QAst[] = [];
+    collectScripts(root, scripts);
+    let count = 0;
+    for (const s of scripts) {
+      const walk = (n: QAst) => {
+        if (
+          n.kind === "call" &&
+          (n.attrs.get("script") as string) === scriptName
+        )
+          count++;
+        for (const c of n.children as QAst[]) walk(c);
+      };
+      for (const c of s.children) walk(c);
+    }
+    return count;
+  }
+
+  // ── Positive case: well-formed macro with <quote> body is accepted ───────────
+
+  it("macro with <quote> body is accepted and expands correctly", async () => {
+    // A macro whose body contains <quote> is well-formed: the quote evaluates
+    // to a GROUP containing QAST children, which are spliced into the output.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="greet">
+          <compile_block><quote><text>hello</text></quote></compile_block>
+        </macro>
+        <script name="main"><call script="greet"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // Macro was expanded.
+    expect(countCallsInScripts(expanded, "greet")).toBe(0);
+    // TEXT from the quote is in the output.
+    let hasText = false;
+    const walk = (n: QAst) => {
+      if (n.kind === "text") hasText = true;
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(expanded);
+    expect(hasText).toBe(true);
+  });
+
+  // ── Negative case: macro returning a scalar is rejected with a compile error ──
+
+  it("macro returning a scalar (number) is rejected with compile error naming the macro", async () => {
+    // A macro whose body evaluates to a non-VAst scalar (e.g., <code>42</code>)
+    // is invalid: macro bodies must produce AST via <quote>.  The expansion
+    // should produce a compile error that names the offending macro.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="bad_macro">
+          <compile_block><code>42</code></compile_block>
+        </macro>
+        <script name="main"><call script="bad_macro"/></script>
+      </module>`,
+    );
+    // A compile error must be produced.
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    // The error message names the offending macro.
+    expect(errors[0]!.message).toMatch(/bad_macro/);
+  });
+
+  it("macro returning a string is rejected with compile error naming the macro", async () => {
+    // Same as above but with a string value.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="string_macro">
+          <compile_block><code>"hello"</code></compile_block>
+        </macro>
+        <script name="main"><call script="string_macro"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toMatch(/string_macro/);
+  });
+
+  it("macro with bare (non-quote) children is rejected with compile error", async () => {
+    // A macro with <code> directly (no <quote>) contains a non-quote child.
+    // During macro invocation, evalCode is a no-op (returns null), so <code>
+    // silently produces no output.  This is detected as a likely-buggy macro
+    // body (non-quote/non-unquote children → no AST output at invoke time).
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="no_quote_macro">
+          <compile_block><code>42</code></compile_block>
+        </macro>
+        <script name="main"><call script="no_quote_macro"/></script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toMatch(/no_quote_macro/);
+  });
+
+  // ── Edge cases ──────────────────────────────────────────────────────────────
+
+  it("macro producing empty output (no body) is accepted — empty is valid QAST", async () => {
+    // A macro with an empty body produces no output, which is valid QAST
+    // (equivalent to deleting the call site).  This is allowed.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="noop_macro"/>
+        <script name="main"><call script="noop_macro"/></script>
+      </module>`,
+    );
+    // No error: empty output is valid.
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(0);
+  });
+
+  it("error names the correct macro in a module with multiple macros", async () => {
+    // When multiple macros exist and one is bad, the error should name
+    // only the bad one.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="good_macro">
+          <compile_block><quote><text>good</text></quote></compile_block>
+        </macro>
+        <macro name="bad_one">
+          <compile_block><code>123</code></compile_block>
+        </macro>
+        <script name="main">
+          <call script="good_macro"/>
+          <call script="bad_one"/>
+        </script>
+      </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toMatch(/bad_one/);
+    // The good macro did not error.
+    expect(errors[0]!.message).not.toMatch(/good_macro/);
+  });
+});
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
