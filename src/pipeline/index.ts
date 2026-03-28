@@ -474,10 +474,17 @@ async function expandNode(
     // Step 2: look up __using__ in the env (searches all frames).
     const macroEntry = getCallable(afterRequire, "__using__");
     if (!macroEntry || macroEntry.variant !== "macro") {
-      // __using__ not found or not a macro — this is handled by Task 121.
-      // For now, just record the use and remove the node.
-      const newEnv = recordUse(afterRequire, moduleName);
-      return { nodes: [], ctx: { ...ctx, env: newEnv } };
+      // Per goal.txt §17.4 and Task 121: use M, opts requires M.__using__ to
+      // be a macro. Throw with the USE node's span so diagnostics point there.
+      const span = node.meta.span;
+      throw {
+        message: `use ${moduleName} requires module "${moduleName}" to define a \`__using__\` macro (via <macro name="__using__">), but none was found`,
+        span: {
+          line: span.start.line,
+          col: span.start.col,
+          offset: span.offsets.start,
+        },
+      };
     }
 
     const optsValue = (node.attrs.get("opts") as string | undefined) ?? "null";

@@ -3076,7 +3076,10 @@ describe("Task 50: normalized AST contains only core nodes and resolved names", 
 
   it("normalized AST has no directive nodes (alias/import/require/use)", async () => {
     const result = await compileSource(
-      `<module name="Game">
+      `<module name="StdLib">
+        <macro name="__using__"><compile_block><quote><text/></quote></compile_block></macro>
+      </module>
+      <module name="Game">
         <alias as="X" from="Other"/>
         <import function="foo" from="Lib"/>
         <require module="Macros"/>

@@ -416,7 +416,10 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
 
   it("use removed from normalizedAst", async () => {
     const result = await compileSource(
-      `<module name="M"><use module="Macros"/><var name="x"/></module>`,
+      `<module name="Macros">
+        <macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro>
+      </module>
+      <module name="M"><use module="Macros"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "use")).toBe(0);
@@ -2493,9 +2496,12 @@ function collectKinds(node: QAst): string[] {
 describe("Task 48: normalized AST strips forward-declared symbols", () => {
   it("normalized AST has no alias/import/require/use nodes", async () => {
     const result = await compileSource(
-      `<module name="M">
+      `<module name="Y">
+        <macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro>
+      </module>
+      <module name="M">
         <alias as="X" from="Y"/>
-        <import function="foo" from="M"/>
+        <import function="foo" from="Y"/>
         <require module="X"/>
         <use module="Y"/>
         <temp name="x"/>
@@ -4686,8 +4692,9 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
     expect(useCount).toBe(0);
   });
 
-  it("use M without __using__ does not crash — __using__ not found handled by Task 121", async () => {
-    // When __using__ is not defined, the use still records (handled by Task 121 error).
+  it("use M without __using__ produces a compile error", async () => {
+    // Per goal.txt §17.4 and Task 121: use M, opts requires M.__using__ to
+    // be a macro. When absent, a diagnostic error is emitted.
     const result = await compileSource(
       `<module name="M">
         <script name="helper">
@@ -4701,15 +4708,60 @@ describe("Task 120: expand use M, opts as require M plus M.__using__(opts) in th
         </script>
       </module>`,
     );
-    // No compile error for the use itself (Task 121 handles the __using__ requirement).
+    // Error diagnostic should mention the missing __using__ macro.
     const useErrors = result.diagnostics.filter(
       (d) =>
         d.severity === "error" &&
         (d.message.includes("__using__") || d.message.includes("use")),
     );
+    expect(useErrors.length).toBeGreaterThan(0);
+    expect(useErrors[0]!.message).toMatch(/__using__/);
+  });
+
+  it("use M where __using__ is a function (not a macro) produces a compile error", async () => {
+    // Task 121: __using__ must be a macro, not a function.
+    const result = await compileSource(
+      `<module name="M">
+        <function name="__using__"><code>42</code></function>
+      </module>
+      <module name="A">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const useErrors = result.diagnostics.filter(
+      (d) => d.severity === "error" && d.message.includes("__using__"),
+    );
+    expect(useErrors.length).toBeGreaterThan(0);
+    expect(useErrors[0]!.message).toMatch(/__using__/);
+  });
+
+  it("use M with __using__ macro succeeds without error", async () => {
+    // Positive case: __using__ is present and is a macro — no error.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="__using__">
+          <compile_block>
+            <quote><text>injected</text></quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="A">
+        <use module="M"/>
+        <script name="main">
+          <text>done</text>
+        </script>
+      </module>`,
+    );
+    const useErrors = result.diagnostics.filter(
+      (d) => d.severity === "error" && d.message.includes("__using__"),
+    );
     expect(useErrors).toHaveLength(0);
   });
 });
+
 //
 // Per goal.txt §20:
 //   - "宏展开结果必须始终是 QAST" — macro output is always QAST
@@ -4890,7 +4942,7 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
     // mutations during expansion. They are processed (mutate the env) and removed
     // from the expanded output — they never appear in expandedAst.
     const result = await compileSource(
-      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"/>`,
+      `<alias as="X" from="M"/><import function="f" from="M"/><require module="M"/><use module="M"/><module name="M"><macro name="__using__"><compile_block><quote><text>injected</text></quote></compile_block></macro></module>`,
     );
     const expanded = result.expandedAst as QAst;
     // expandedAst should have NO directive nodes (removed during expand).
