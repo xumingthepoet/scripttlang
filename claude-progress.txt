@@ -4494,3 +4494,34 @@ Verification:
 - npm run check: 1738 tests, 0 lint errors, 0 format errors
 - npm run build: clean
 
+
+──────────────────────────────────────────────────────────────────────────────
+Session: Task 110 — alias/import/require/use as compile-env mutations in expand phase
+Date: 2026-03-28
+
+Task 110: Treat alias, import, and require as compile-env mutations during
+expansion instead of runtime-visible nodes.
+
+Implementation in src/pipeline/index.ts:
+- Added directive handling in expandNode() for alias, import, require, use
+- Each directive is processed as a compile-env mutation (env register functions)
+  and removed from the expanded output (returns nodes: [])
+- Previously directives survived the expand phase and were only removed by normalize
+- Now they are removed in expand phase (as compile-time-only constructs)
+
+Handler details:
+- alias: calls registerAlias(ctx.env, as, from) → returns { nodes: [], ctx }
+- import: calls registerImportedFunction() → returns { nodes: [], ctx }
+- require: calls requireModule(ctx.env, moduleName) → returns { nodes: [], ctx }
+- use: calls recordUse(ctx.env, moduleName) → returns { nodes: [], ctx }
+
+Test update:
+- Updated Task 109 test "directive nodes survive the expand phase" to expect
+  directives are now removed in expandedAst (not just in normalizedAst)
+
+Tests: 1738 passing (stable)
+Completion status: 110/203 tasks passing
+
+Verification:
+- npm run check: 1738 tests, 0 lint errors, 0 format errors
+- npm run build: clean
