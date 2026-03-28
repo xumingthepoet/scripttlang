@@ -4945,3 +4945,25 @@ Completion status: 125/203 tasks passing
 Verification:
 - npm run check: 1799 tests, 0 lint errors, 0 format errors
 - npm run build: clean
+
+Session: Task 125 — support compile-time reflection over module metadata and definitions
+Date: 2026-03-28
+
+Task 125: Support compile-time reflection over module metadata and definitions for macro and use implementations.
+
+Implementation:
+- Added __MODULE__ special binding in lowerQuoteNode (eval/index.ts): returns the current
+  module name as a string during compile-time evaluation of unquote expressions in macros.
+- Updated USE handler in expandNode (pipeline/index.ts): also sets currentModule in the
+  macro context so __MODULE__ returns the consumer module name (where use appears), not
+  the defining module name.
+
+Key insight: In nested macro calls, __MODULE__ reflects the outermost caller's module
+(the module where the outermost macro was invoked), not the immediate caller.
+
+Tests: 1803 passing (up from 1799)
+Completion status: 126/203 tasks passing
+
+Verification:
+- npm run check: 1803 tests, 0 lint errors, 0 format errors
+- npm run build: clean
