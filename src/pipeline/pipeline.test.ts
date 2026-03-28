@@ -8673,3 +8673,130 @@ describe("Task 155: resolve remote script refs like @m.s and validate their exis
     expect(errors[0]!.message).toContain("NonExistent.start");
   });
 });
+
+describe("Task 156: allow forward references for remote function and script calls across modules", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §11.6 and Task 156: remote refs (#m.f / @m.s) survive parse and
+  // expand unresolved, then are validated only after the full module graph is built.
+  // This means forward references work: referencing Game.hello before Game is defined
+  // in source order compiles without error because compileEnv is fully populated
+  // before the normalize/validate step runs.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  it("forward function reference compiles without error (reference before definition)", async () => {
+    // M references Game.hello BEFORE Game module appears in source.
+    // This works because normalizeQast runs after all modules are registered in compileEnv.
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>
+       <module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("forward script reference compiles without error (reference before definition)", async () => {
+    // M references Game.start BEFORE Game module appears in source.
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "Game.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>
+       <module name="Game">
+         <script name="start"><text>hello</text></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("forward reference through alias chain compiles without error", async () => {
+    // Consumer uses alias G→Game, but G is defined AFTER Consumer references it.
+    const result = await compileSource(
+      `<module name="Consumer">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "G.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>
+       <module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <alias as="G" from="Game"/>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("backward reference (normal order) still compiles without error", async () => {
+    // Normal case: definition before reference also works.
+    const result = await compileSource(
+      `<module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>
+       <module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.hello" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("forward reference to truly undefined function still produces an error", async () => {
+    // Forward reference does NOT bypass existence check — missing functions still error.
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Game.missing" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>
+       <module name="Game">
+         <function name="hello"><code>"hello"</code></function>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("undefined function");
+  });
+});

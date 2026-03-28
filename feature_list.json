@@ -1989,7 +1989,7 @@
     ],
     "implementation_approach": "Let remote refs survive parse and expansion unresolved, then validate them only after the full module graph has been built so cross-module forward references work regardless of file or declaration order.",
     "cautions": "Do not reintroduce order-sensitive early failures in lower/expand, and do not make validate depend on runtime artifacts being emitted first.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 157,
