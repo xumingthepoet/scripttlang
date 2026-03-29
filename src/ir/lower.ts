@@ -37,6 +37,7 @@ import {
   type IrInstruction,
   type ScriptUnit,
   type IrText,
+  type IrTextSegment,
   type IrInput,
   type IrCall,
   type IrGoto,
@@ -210,6 +211,7 @@ function makeLabel(id: IrId, span?: IrSpan): IrLabel {
 function makeText(
   id: IrId,
   span: IrSpan,
+  segments: readonly IrTextSegment[],
   text: string,
   interpolations: readonly string[],
   tag: string | null,
@@ -218,6 +220,7 @@ function makeText(
     kind: "text",
     id,
     span,
+    segments: Object.freeze([...segments]),
     text,
     interpolations: Object.freeze([...interpolations]),
     tag,
@@ -301,31 +304,42 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     // ── Text ──────────────────────────────────────────────────────────────
     case QAST_KIND.TEXT: {
       const tag = (node.attrs.get("tag") as string | undefined) ?? null;
-      // Literal text: either from the `text` attr (non-interpolated) or from
-      // literal child TEXT nodes (interpolated case — see lowerTextSegments).
+      const segments: IrTextSegment[] = [];
       let text = (node.attrs.get("text") as string | undefined) ?? "";
-      if (text === "" && node.children.length > 0) {
-        // Interpolation case: collect literal segments from child TEXT nodes.
-        const literals: string[] = [];
-        for (const child of node.children) {
-          if (child.kind === QAST_KIND.TEXT) {
-            const lit = (child.attrs.get("text") as string | undefined) ?? "";
-            literals.push(lit);
-          }
-        }
-        text = literals.join("");
-      }
       const interpolations: string[] = [];
+      if (text.length > 0 || node.children.length === 0) {
+        segments.push({
+          kind: "literal",
+          span: emitter.spanOf(node),
+          text,
+        });
+      }
       for (const child of node.children) {
+        if (child.kind === QAST_KIND.TEXT) {
+          const lit = (child.attrs.get("text") as string | undefined) ?? "";
+          text += lit;
+          segments.push({
+            kind: "literal",
+            span: emitter.spanOf(child),
+            text: lit,
+          });
+          continue;
+        }
         if (child.kind === QAST_KIND.CODE) {
           const code = (child.attrs.get("text") as string | undefined) ?? "";
           interpolations.push(code);
+          segments.push({
+            kind: "interpolation",
+            span: emitter.spanOf(child),
+            code,
+          });
         }
       }
       emitter.emit(
         makeText(
           emitter.nextId,
           emitter.spanOf(node),
+          segments,
           text,
           interpolations,
           tag,

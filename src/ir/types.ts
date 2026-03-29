@@ -98,12 +98,28 @@ export interface IrText {
   readonly kind: "text";
   readonly id: IrId;
   readonly span: IrSpan;
+  /** Ordered literal/interpolation segments ready for runtime rendering. */
+  readonly segments: readonly IrTextSegment[];
   /** The literal text string to emit. */
   readonly text: string;
   /** Interpolation expressions (as embedded JavaScript code strings) evaluated before output. */
   readonly interpolations: readonly string[];
   /** Optional tag (e.g. "autosave") interpreted by the host. */
   readonly tag: string | null;
+}
+
+export type IrTextSegment = IrLiteralTextSegment | IrInterpolationTextSegment;
+
+export interface IrLiteralTextSegment {
+  readonly kind: "literal";
+  readonly span: IrSpan;
+  readonly text: string;
+}
+
+export interface IrInterpolationTextSegment {
+  readonly kind: "interpolation";
+  readonly span: IrSpan;
+  readonly code: string;
 }
 
 /** An input instruction. */

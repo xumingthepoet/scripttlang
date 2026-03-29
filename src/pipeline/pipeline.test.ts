@@ -1638,7 +1638,7 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
     expect(codeInstrs[1]!.code).toBe("y + 1");
   });
 
-  it("IR: text interpolation QCode children lower to IrText with interpolations array", async () => {
+  it("IR: text interpolation QCode children lower to IrText with ordered segments", async () => {
     // <text>hello ${name}</text> → QCode child for `${name}` → IrText with interpolations
     // Use \$ in template literal to produce a literal ${name} string
     const result = await compileSource(
@@ -1650,6 +1650,10 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
         kind: string;
         text?: string;
         interpolations?: string[];
+        segments?: readonly (
+          | { kind: "literal"; text: string }
+          | { kind: "interpolation"; code: string }
+        )[];
       }[];
     }[];
     const script = scriptUnits.find((u) => u.name === "s");
@@ -1657,9 +1661,14 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
       (i) => i.kind === "text",
     );
     expect(textInstrs).toHaveLength(1);
-    // The interpolation expression is stored as a string in the interpolations array
+    // The interpolation expression is stored in both the compatibility array and
+    // the ordered runtime-ready segment list.
     expect(Array.isArray(textInstrs[0]!.interpolations)).toBe(true);
     expect(textInstrs[0]!.interpolations![0]).toBe("name");
+    expect(textInstrs[0]!.segments).toEqual([
+      expect.objectContaining({ kind: "literal", text: "hello " }),
+      expect.objectContaining({ kind: "interpolation", code: "name" }),
+    ]);
   });
 
   // ── Negative: no second internal AST ──────────────────────────────────────

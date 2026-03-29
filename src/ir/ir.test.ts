@@ -301,6 +301,50 @@ describe("lowerToIr: instruction structure", () => {
     expect(textInstr?.tag).toBe("choice");
   });
 
+  it("Task 176: IrText preserves ordered literal and interpolation segments", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>Hello \${first}, \${last}!</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | {
+          segments: readonly (
+            | { kind: "literal"; text: string; span: { offset: number } }
+            | { kind: "interpolation"; code: string; span: { offset: number } }
+          )[];
+          text: string;
+          interpolations: readonly string[];
+        }
+      | undefined;
+    expect(textInstr).toBeDefined();
+    expect(textInstr?.segments).toEqual([
+      expect.objectContaining({ kind: "literal", text: "Hello " }),
+      expect.objectContaining({ kind: "interpolation", code: "first" }),
+      expect.objectContaining({ kind: "literal", text: ", " }),
+      expect.objectContaining({ kind: "interpolation", code: "last" }),
+      expect.objectContaining({ kind: "literal", text: "!" }),
+    ]);
+    expect(textInstr?.text).toBe("Hello , !");
+    expect(textInstr?.interpolations).toEqual(["first", "last"]);
+    const offsets = textInstr!.segments.map((segment) => segment.span.offset);
+    expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+  });
+
+  it("Task 176: pure literal text still lowers to one literal segment", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><text>tagged</text></script></module>`,
+    );
+    const textInstr = u.instructions.find((i) => i.kind === "text") as
+      | {
+          segments: readonly { kind: "literal"; text: string }[];
+          interpolations: readonly string[];
+        }
+      | undefined;
+    expect(textInstr?.segments).toEqual([
+      expect.objectContaining({ kind: "literal", text: "tagged" }),
+    ]);
+    expect(textInstr?.interpolations).toEqual([]);
+  });
+
   it("IrInput has bind and prompt", () => {
     const u = getScript(
       `<module name="M"><script name="s1"><input bind="name" prompt="Name?"/></script></module>`,

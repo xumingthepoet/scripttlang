@@ -2263,7 +2263,7 @@
     ],
     "implementation_approach": "Lower normalized text and interpolation segments into runtime-ready output instructions that preserve segment order and keep enough source mapping for interpolation diagnostics.",
     "cautions": "Do not defer text segmentation back to runtime XML parsing, and do not lose span/source attribution for interpolation failures.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 177,
