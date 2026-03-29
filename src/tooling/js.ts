@@ -8,9 +8,11 @@ import {
 import type { EvalHandlers } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import {
+  isAst as isAstValue,
+  isFunctionRef as isFunctionRefValue,
   isList as isListValue,
   isMap as isMapValue,
-  isRef as isValueObject,
+  isScriptRef as isScriptRefValue,
   vList,
   vMap,
   vNull,
@@ -59,7 +61,11 @@ function jsToValue(value: unknown): Value {
       ]),
     );
   }
-  if (isValueObject(value)) {
+  if (
+    isFunctionRefValue(value) ||
+    isScriptRefValue(value) ||
+    isAstValue(value)
+  ) {
     return value;
   }
   if (typeof value === "object" && value !== null) {
@@ -139,6 +145,8 @@ export function makeToolingJsHandlers(
 ): EvalHandlers {
   const seedHandlers = Object.freeze({
     evalCode: evalToolingJsCode,
+    lookupCallable: () => undefined,
+    resolveModule: () => undefined,
   });
   const seedCtx =
     phase === "compile"
