@@ -7,22 +7,30 @@ import {
   type PrintablePipelineArtifact,
 } from "../src/pipeline/index.ts";
 import { formatPipelineDiagnostic } from "../src/tooling/diagnostics.ts";
+import { runArtifactsWithInputs } from "../src/tooling/run.ts";
 
 function usage(): never {
   throw new Error(
-    'usage: npm run tool -- <fmt|lint|compile> <path> [--stdout] [--artifact <expandedAst|normalizedAst|ir>]\ncurrently supported commands: "fmt", "lint", "compile"',
+    'usage: npm run tool -- <fmt|lint|compile|run> <path> [--stdout] [--artifact <expandedAst|normalizedAst|ir>] [--script-name <name>] [--input <text> ...]\ncurrently supported commands: "fmt", "lint", "compile", "run"',
   );
 }
 
 const args = process.argv.slice(2);
 const [command, ...rest] = args;
 
-if (command !== "fmt" && command !== "lint" && command !== "compile") {
+if (
+  command !== "fmt" &&
+  command !== "lint" &&
+  command !== "compile" &&
+  command !== "run"
+) {
   usage();
 }
 
 let writeToStdout = false;
 let artifact: PrintablePipelineArtifact | undefined;
+let scriptName = "main";
+const inputs: string[] = [];
 const positional: string[] = [];
 
 for (let index = 0; index < rest.length; index += 1) {
@@ -31,6 +39,14 @@ for (let index = 0; index < rest.length; index += 1) {
     writeToStdout = true;
   } else if (arg === "--artifact") {
     artifact = rest[index + 1] as PrintablePipelineArtifact | undefined;
+    index += 1;
+  } else if (arg === "--script-name") {
+    scriptName = rest[index + 1] ?? scriptName;
+    index += 1;
+  } else if (arg === "--input") {
+    const next = rest[index + 1];
+    if (next === undefined) usage();
+    inputs.push(next);
     index += 1;
   } else {
     positional.push(arg);
@@ -63,13 +79,6 @@ if (command === "fmt") {
     process.exitCode = 1;
   }
 } else {
-  if (
-    artifact !== "expandedAst" &&
-    artifact !== "normalizedAst" &&
-    artifact !== "ir"
-  ) {
-    usage();
-  }
   const source = readFileSync(target, "utf8");
   const result = await compileSource(source, target);
   const errors = result.diagnostics.filter(
@@ -80,10 +89,29 @@ if (command === "fmt") {
       process.stderr.write(`${formatPipelineDiagnostic(diagnostic, target)}\n`);
     }
     process.exitCode = 1;
-  } else {
+  } else if (command === "compile") {
+    if (
+      artifact !== "expandedAst" &&
+      artifact !== "normalizedAst" &&
+      artifact !== "ir"
+    ) {
+      usage();
+    }
     const output = printPipelineArtifact(result, artifact);
     if (writeToStdout || command === "compile") {
       process.stdout.write(output);
+    }
+  } else {
+    const runResult = await runArtifactsWithInputs(result, {
+      scriptName,
+      inputs,
+    });
+    if (runResult.transcript.length > 0) {
+      process.stdout.write(runResult.transcript);
+    }
+    if (runResult.suspendedPrompt !== undefined) {
+      process.stderr.write(`input pending: ${runResult.suspendedPrompt}\n`);
+      process.exitCode = 1;
     }
   }
 }

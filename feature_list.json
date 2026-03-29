@@ -2635,7 +2635,7 @@
     ],
     "implementation_approach": "Implement the run command as a thin CLI host adapter over the shared VM, feeding scripted text input sequences back into the runtime input event path.",
     "cautions": "Do not bypass the VM by walking AST directly, and do not add CLI-only runtime semantics that normal hosts would never observe.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 204,
