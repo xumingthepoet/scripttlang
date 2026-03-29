@@ -6,7 +6,7 @@
     <temp name="choice_text" />
     <code vars="choice_text" funcs="format_score">choice_text = format_score();</code>
     <text>${choice_text}</text>
-    <if when='choice_text &lt; "zzz"'>
+    <if when='choice_text LT "zzz"'>
       <goto script="@Story.done" />
     </if>
     <end />

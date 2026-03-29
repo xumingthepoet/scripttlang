@@ -149,3 +149,22 @@ describe("Task 206: formatter output stays stable and predictable", () => {
     );
   });
 });
+
+describe("Task 207: formatter keeps XML-friendly code surfaces and explicit declaration lists aligned", () => {
+  it("canonicalizes code-bearing surfaces to XML-friendly aliases and trims declaration lists", () => {
+    const original =
+      '<module name="Story"><function name="check">flag &amp;&amp; value &lt; limit</function><script name="main"><if when="count &lt;= total &amp;&amp; ready"><code vars=" count , total " funcs=" double ">count = double(total &lt; limit &amp;&amp; ready);</code></if></script></module>';
+
+    const expected =
+      `<module name="Story">\n` +
+      `  <function name="check">flag AND value LT limit</function>\n` +
+      `  <script name="main">\n` +
+      `    <if when="count LTE total AND ready">\n` +
+      `      <code funcs="double" vars="count,total">count = double(total LT limit AND ready);</code>\n` +
+      `    </if>\n` +
+      `  </script>\n` +
+      `</module>\n`;
+
+    expect(formatSourceXml(original)).toBe(expected);
+  });
+});

@@ -53,7 +53,11 @@ import { isXmlSyntaxError, parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { printSerializedQast } from "../qast/serialize.js";
 import { validateQast } from "../validate/index.js";
-import { normalizeCodeSurface, normalizeQast } from "../normalize/index.js";
+import {
+  canonicalizeDeclaredNameList,
+  canonicalizeXmlFriendlyCodeSurface,
+  normalizeQast,
+} from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import { printSerializedIrProgram } from "../ir/serialize.js";
 import type { ModuleMeta } from "../ir/types.js";
@@ -1023,48 +1027,104 @@ function collectCodeStyleLintDiagnostics(
 
   const visit = (node: QAst): void => {
     if (isSourceAuthoredNode(node)) {
-      const surfaces: Array<{ label: string; text: string }> = [];
+      const surfaces: Array<{
+        text: string;
+        canonicalize: (text: string) => string;
+        message: string;
+      }> = [];
       switch (node.kind) {
         case QAST_KIND.CODE: {
           const text = node.attrs.get("text") as string | undefined;
-          if (text !== undefined) surfaces.push({ label: "text", text });
+          if (text !== undefined) {
+            surfaces.push({
+              text,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> text is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
+          }
+          const vars = node.attrs.get("vars") as string | undefined;
+          if (vars !== undefined) {
+            surfaces.push({
+              text: vars,
+              canonicalize: canonicalizeDeclaredNameList,
+              message: `[lint] <${node.kind}> vars should use canonical explicit-name formatting (comma-separated names without extra spaces)`,
+            });
+          }
+          const funcs = node.attrs.get("funcs") as string | undefined;
+          if (funcs !== undefined) {
+            surfaces.push({
+              text: funcs,
+              canonicalize: canonicalizeDeclaredNameList,
+              message: `[lint] <${node.kind}> funcs should use canonical explicit-name formatting (comma-separated names without extra spaces)`,
+            });
+          }
+          break;
+        }
+        case QAST_KIND.FUNCTION: {
+          const body = node.children[0]?.attrs.get("text") as
+            | string
+            | undefined;
+          if (body !== undefined) {
+            surfaces.push({
+              text: body,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> body is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
+          }
           break;
         }
         case QAST_KIND.IF:
         case QAST_KIND.WHILE: {
           const when = node.attrs.get("when") as string | undefined;
-          if (when !== undefined) surfaces.push({ label: "when", text: when });
+          if (when !== undefined) {
+            surfaces.push({
+              text: when,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> when is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
+          }
           break;
         }
         case QAST_KIND.FOR_EACH: {
           const from = node.attrs.get("from") as string | undefined;
-          if (from !== undefined) surfaces.push({ label: "from", text: from });
+          if (from !== undefined) {
+            surfaces.push({
+              text: from,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> from is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
+          }
           break;
         }
         case QAST_KIND.RETURN: {
           const code = node.attrs.get("code") as string | undefined;
-          if (code !== undefined) surfaces.push({ label: "code", text: code });
+          if (code !== undefined) {
+            surfaces.push({
+              text: code,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> code is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
+          }
           break;
         }
         case QAST_KIND.INPUT: {
           const transform = node.attrs.get("transform") as string | undefined;
           if (transform !== undefined) {
-            surfaces.push({ label: "transform", text: transform });
+            surfaces.push({
+              text: transform,
+              canonicalize: canonicalizeXmlFriendlyCodeSurface,
+              message: `[lint] <${node.kind}> transform is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source`,
+            });
           }
           break;
         }
       }
 
       for (const surface of surfaces) {
-        if (normalizeCodeSurface(surface.text) !== surface.text) {
+        if (surface.canonicalize(surface.text) !== surface.text) {
           diagnostics.push(
-            warningDiagnosticForNode(
-              node,
-              `[lint] <${node.kind}> ${surface.label} is not in canonical code style; normalize XML-friendly aliases and quote style before committing`,
-              "style_hint",
-            ),
+            warningDiagnosticForNode(node, surface.message, "style_hint"),
           );
-          break;
         }
       }
     }

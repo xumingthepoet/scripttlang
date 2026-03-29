@@ -13,7 +13,7 @@
           "span": {
             "line": 15,
             "col": 4,
-            "offset": 462
+            "offset": 460
           },
           "segments": [
             {
@@ -21,7 +21,7 @@
               "span": {
                 "line": 15,
                 "col": 4,
-                "offset": 462
+                "offset": 460
               },
               "text": "Done"
             }
@@ -36,7 +36,7 @@
           "span": {
             "line": 16,
             "col": 4,
-            "offset": 484
+            "offset": 482
           }
         }
       ]
@@ -100,7 +100,7 @@
             "col": 4,
             "offset": 330
           },
-          "when": "choice_text &lt; \"zzz\"",
+          "when": "choice_text < \"zzz\"",
           "falseLabel": 5
         },
         {
@@ -109,7 +109,7 @@
           "span": {
             "line": 10,
             "col": 6,
-            "offset": 371
+            "offset": 369
           },
           "script": "@Story.done"
         },
@@ -128,7 +128,7 @@
           "span": {
             "line": 12,
             "col": 4,
-            "offset": 415
+            "offset": 413
           }
         }
       ]

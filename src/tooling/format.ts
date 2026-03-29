@@ -1,6 +1,10 @@
 import { parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { QAST_KIND, type QAst, type AttrValue } from "../qast/types.js";
+import {
+  canonicalizeDeclaredNameList,
+  canonicalizeXmlFriendlyCodeSurface,
+} from "../normalize/index.js";
 
 const BODY_ATTRS = Object.freeze(
   new Map<string, string>([
@@ -83,7 +87,7 @@ function formatNode(node: QAst, depth: number): string {
 }
 
 function formatFunctionNode(node: QAst, depth: number): string {
-  const attrs = formatAttrs(node.attrs);
+  const attrs = formatAttrs(canonicalizeNodeAttrs(node));
   const prefix = `${indent(depth)}<function${attrs}>`;
   if (node.children.length === 0) {
     return `${indent(depth)}<function${attrs} />`;
@@ -94,7 +98,7 @@ function formatFunctionNode(node: QAst, depth: number): string {
     node.children[0]!.children.length === 0
   ) {
     const body = bodyAttrValue(node.children[0]!, "text");
-    return `${prefix}${escapeText(body ?? "")}</function>`;
+    return `${prefix}${escapeText(canonicalizeXmlFriendlyCodeSurface(body ?? ""))}</function>`;
   }
   throw new Error(
     "formatter only supports canonical function bodies with exactly one inline code chunk",
@@ -122,7 +126,7 @@ function formatTextNode(node: QAst, depth: number): string {
 }
 
 function formatContainerNode(node: QAst, depth: number): string {
-  const attrs = formatAttrs(node.attrs);
+  const attrs = formatAttrs(canonicalizeNodeAttrs(node));
   return formatContainerLike(node.kind, attrs, node.children, depth);
 }
 
@@ -147,14 +151,14 @@ function formatBodyNode(node: QAst, depth: number, bodyAttr: string): string {
       `formatter cannot safely rewrite <${node.kind}> with nested child nodes`,
     );
   }
-  const attrs = new Map(node.attrs);
+  const attrs = canonicalizeNodeAttrs(node);
   const body = stringAttr(attrs, bodyAttr);
   attrs.delete(bodyAttr);
   const attrText = formatAttrs(attrs);
   if (body === undefined) {
     return `${indent(depth)}<${node.kind}${attrText} />`;
   }
-  return `${indent(depth)}<${node.kind}${attrText}>${escapeText(body)}</${node.kind}>`;
+  return `${indent(depth)}<${node.kind}${attrText}>${escapeText(canonicalizeXmlFriendlyCodeSurface(body))}</${node.kind}>`;
 }
 
 function formatLeafNode(node: QAst, depth: number): string {
@@ -163,8 +167,66 @@ function formatLeafNode(node: QAst, depth: number): string {
       `formatter cannot safely rewrite leaf <${node.kind}> with child nodes`,
     );
   }
-  const attrs = formatAttrs(node.attrs);
+  const attrs = formatAttrs(canonicalizeNodeAttrs(node));
   return `${indent(depth)}<${node.kind}${attrs} />`;
+}
+
+function canonicalizeNodeAttrs(node: QAst): Map<string | symbol, AttrValue> {
+  const attrs = new Map(node.attrs);
+
+  switch (node.kind) {
+    case QAST_KIND.CODE: {
+      canonicalizeCodeSurfaceAttr(attrs, "text");
+      canonicalizeDeclarationAttr(attrs, "vars");
+      canonicalizeDeclarationAttr(attrs, "funcs");
+      break;
+    }
+    case QAST_KIND.IF:
+    case QAST_KIND.WHILE: {
+      canonicalizeCodeSurfaceAttr(attrs, "when");
+      break;
+    }
+    case QAST_KIND.FOR_EACH: {
+      canonicalizeCodeSurfaceAttr(attrs, "from");
+      break;
+    }
+    case QAST_KIND.RETURN: {
+      canonicalizeCodeSurfaceAttr(attrs, "code");
+      break;
+    }
+    case QAST_KIND.INPUT: {
+      canonicalizeCodeSurfaceAttr(attrs, "transform");
+      break;
+    }
+    case QAST_KIND.UNQUOTE: {
+      canonicalizeCodeSurfaceAttr(attrs, "code");
+      break;
+    }
+  }
+
+  return attrs;
+}
+
+function canonicalizeCodeSurfaceAttr(
+  attrs: Map<string | symbol, AttrValue>,
+  key: string,
+): void {
+  const raw = attrs.get(key);
+  if (typeof raw !== "string") {
+    return;
+  }
+  attrs.set(key, canonicalizeXmlFriendlyCodeSurface(raw));
+}
+
+function canonicalizeDeclarationAttr(
+  attrs: Map<string | symbol, AttrValue>,
+  key: string,
+): void {
+  const raw = attrs.get(key);
+  if (typeof raw !== "string") {
+    return;
+  }
+  attrs.set(key, canonicalizeDeclaredNameList(raw));
 }
 
 function formatAttrs(attrs: ReadonlyMap<string | symbol, AttrValue>): string {

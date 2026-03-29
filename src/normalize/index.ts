@@ -436,6 +436,145 @@ export function normalizeStringLiterals(code: string): string {
   return result;
 }
 
+type CodeSurfaceSegment =
+  | { kind: "code"; text: string }
+  | { kind: "string"; text: string };
+
+function splitCodeSurfaceSegments(code: string): readonly CodeSurfaceSegment[] {
+  const segments: CodeSurfaceSegment[] = [];
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "'") {
+      let j = i + 1;
+      let closed = false;
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          j += 2;
+        } else if (code[j] === "'") {
+          closed = true;
+          j++;
+          break;
+        } else {
+          j++;
+        }
+      }
+      if (!closed) {
+        segments.push({ kind: "code", text: code.slice(i) });
+        break;
+      }
+      segments.push({ kind: "string", text: code.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          j += 2;
+        } else if (code[j] === '"') {
+          j++;
+          break;
+        } else {
+          j++;
+        }
+      }
+      segments.push({ kind: "string", text: code.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    let j = i;
+    while (j < code.length && code[j] !== "'" && code[j] !== '"') {
+      j++;
+    }
+    if (j === i) {
+      segments.push({ kind: "code", text: code[i]! });
+      i++;
+    } else {
+      segments.push({ kind: "code", text: code.slice(i, j) });
+      i = j;
+    }
+  }
+  return Object.freeze(segments);
+}
+
+function canonicalizeXmlFriendlyOperators(code: string): string {
+  let result = "";
+  let i = 0;
+  while (i < code.length) {
+    if (code.startsWith("&amp;&amp;", i)) {
+      result += "AND";
+      i += "&amp;&amp;".length;
+      continue;
+    }
+    if (code.startsWith("&lt;=", i)) {
+      result += "LTE";
+      i += "&lt;=".length;
+      continue;
+    }
+    if (code.startsWith("&lt;", i)) {
+      result += "LT";
+      i += "&lt;".length;
+      continue;
+    }
+    if (code.startsWith("&&=", i)) {
+      result += "&&=";
+      i += 3;
+      continue;
+    }
+    if (code.startsWith("&&", i)) {
+      result += "AND";
+      i += 2;
+      continue;
+    }
+    if (code.startsWith("<<=", i)) {
+      result += "<<=";
+      i += 3;
+      continue;
+    }
+    if (code.startsWith("<<", i)) {
+      result += "<<";
+      i += 2;
+      continue;
+    }
+    if (code.startsWith("<=", i)) {
+      result += "LTE";
+      i += 2;
+      continue;
+    }
+    if (code[i] === "<") {
+      result += "LT";
+      i += 1;
+      continue;
+    }
+    result += code[i]!;
+    i += 1;
+  }
+  return result;
+}
+
+export function canonicalizeXmlFriendlyCodeSurface(code: string): string {
+  return splitCodeSurfaceSegments(code)
+    .map((segment) =>
+      segment.kind === "string"
+        ? segment.text
+        : canonicalizeXmlFriendlyOperators(segment.text),
+    )
+    .join("");
+}
+
+export function canonicalizeDeclaredNameList(raw: string): string {
+  if (raw.length === 0) {
+    return "";
+  }
+  const names = raw
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  return names.join(",");
+}
+
 /**
  * Normalize XML-friendly code-surface aliases to canonical JavaScript forms.
  *
@@ -458,68 +597,8 @@ export function normalizeStringLiterals(code: string): string {
  * "<=" is not accidentally rewritten to "<" first.
  */
 export function normalizeCodeSurface(code: string): string {
-  // Step 1: Scan and collect segments (string vs non-string).
-  // Keyword replacement will only apply to non-string segments.
-  const segments: Array<
-    { kind: "code"; text: string } | { kind: "string"; text: string }
-  > = [];
-  let i = 0;
-  while (i < code.length) {
-    const ch = code[i];
-    if (ch === "'") {
-      // Collect a single-quoted string literal.
-      let j = i + 1;
-      let closed = false;
-      while (j < code.length) {
-        if (code[j] === "\\") {
-          j += 2;
-        } else if (code[j] === "'") {
-          closed = true;
-          j++;
-          break;
-        } else {
-          j++;
-        }
-      }
-      if (!closed) {
-        // Incomplete string at end of input — treat remaining as code.
-        segments.push({ kind: "code", text: code.slice(i) });
-        break;
-      }
-      segments.push({ kind: "string", text: code.slice(i, j) });
-      i = j;
-    } else if (ch === '"') {
-      // Collect a double-quoted string literal (pass-through).
-      let j = i + 1;
-      while (j < code.length) {
-        if (code[j] === "\\") {
-          j += 2;
-        } else if (code[j] === '"') {
-          j++;
-          break;
-        } else {
-          j++;
-        }
-      }
-      segments.push({ kind: "string", text: code.slice(i, j) });
-      i = j;
-    } else {
-      // Collect a non-string run.
-      let j = i;
-      while (j < code.length && code[j] !== "'" && code[j] !== '"') {
-        j++;
-      }
-      if (j === i) {
-        segments.push({ kind: "code", text: code[i] });
-        i++;
-      } else {
-        segments.push({ kind: "code", text: code.slice(i, j) });
-        i = j;
-      }
-    }
-  }
+  const segments = splitCodeSurfaceSegments(code);
 
-  // Step 2: Process each segment.
   // Non-string segments: apply keyword replacements.
   // String segments: normalize single-quoted strings to double-quoted form.
   let result = "";

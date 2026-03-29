@@ -157,7 +157,7 @@
                   "id": 10,
                   "kind": "if",
                   "attrs": {
-                    "when": "choice_text &lt; \"zzz\""
+                    "when": "choice_text LT \"zzz\""
                   },
                   "children": [
                     {
@@ -169,8 +169,8 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 371,
-                          "endOffset": 400,
+                          "offset": 369,
+                          "endOffset": 398,
                           "line": 10,
                           "col": 6,
                           "endLine": 10,
@@ -182,7 +182,7 @@
                   "meta": {
                     "span": {
                       "offset": 330,
-                      "endOffset": 410,
+                      "endOffset": 408,
                       "line": 9,
                       "col": 4,
                       "endLine": 11,
@@ -197,8 +197,8 @@
                   "children": [],
                   "meta": {
                     "span": {
-                      "offset": 415,
-                      "endOffset": 422,
+                      "offset": 413,
+                      "endOffset": 420,
                       "line": 12,
                       "col": 4,
                       "endLine": 12,
@@ -210,7 +210,7 @@
               "meta": {
                 "span": {
                   "offset": 154,
-                  "endOffset": 434,
+                  "endOffset": 432,
                   "line": 5,
                   "col": 2,
                   "endLine": 13,
@@ -234,8 +234,8 @@
                   "children": [],
                   "meta": {
                     "span": {
-                      "offset": 462,
-                      "endOffset": 479,
+                      "offset": 460,
+                      "endOffset": 477,
                       "line": 15,
                       "col": 4,
                       "endLine": 15,
@@ -250,8 +250,8 @@
                   "children": [],
                   "meta": {
                     "span": {
-                      "offset": 484,
-                      "endOffset": 491,
+                      "offset": 482,
+                      "endOffset": 489,
                       "line": 16,
                       "col": 4,
                       "endLine": 16,
@@ -262,8 +262,8 @@
               ],
               "meta": {
                 "span": {
-                  "offset": 437,
-                  "endOffset": 503,
+                  "offset": 435,
+                  "endOffset": 501,
                   "line": 14,
                   "col": 2,
                   "endLine": 17,
@@ -275,7 +275,7 @@
           "meta": {
             "span": {
               "offset": 0,
-              "endOffset": 513,
+              "endOffset": 511,
               "line": 1,
               "col": 0,
               "endLine": 18,
@@ -287,7 +287,7 @@
       "meta": {
         "span": {
           "offset": 0,
-          "endOffset": 514,
+          "endOffset": 512,
           "line": 1,
           "col": 0,
           "endLine": 19,
@@ -299,7 +299,7 @@
   "meta": {
     "span": {
       "offset": 0,
-      "endOffset": 514,
+      "endOffset": 512,
       "line": 1,
       "col": 0,
       "endLine": 19,

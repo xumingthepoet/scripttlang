@@ -10313,11 +10313,11 @@ describe("Task 196: emit lint warnings for handwritten group, unreachable code, 
     );
   });
 
-  it("emits a code-surface style warning when XML-friendly aliases need normalization", async () => {
+  it("emits a code-surface style warning when raw operators need XML-friendly normalization", async () => {
     const result = await compileSource(
       `<module name="M">
          <script name="main">
-           <code text="x LT y AND z"/>
+           <code text="x &lt;= y &amp;&amp; z"/>
          </script>
        </module>`,
     );
@@ -10328,8 +10328,45 @@ describe("Task 196: emit lint warnings for handwritten group, unreachable code, 
     const warnings = result.diagnostics.filter((d) => d.severity === "warning");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.message).toBe(
-      "[lint] <code> text is not in canonical code style; normalize XML-friendly aliases and quote style before committing",
+      "[lint] <code> text is not in canonical XML-friendly code style; prefer LT/LTE/AND aliases in authored source",
     );
+  });
+
+  it("emits explicit declaration-list style warnings when vars or funcs formatting is non-canonical", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="main">
+           <code vars=" x , y " funcs=" present , render ">x LTE y</code>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const warnings = result.diagnostics
+      .filter((d) => d.severity === "warning")
+      .map((d) => d.message);
+    expect(warnings).toContain(
+      "[lint] <code> vars should use canonical explicit-name formatting (comma-separated names without extra spaces)",
+    );
+    expect(warnings).toContain(
+      "[lint] <code> funcs should use canonical explicit-name formatting (comma-separated names without extra spaces)",
+    );
+  });
+
+  it("does not warn when authored code already uses XML-friendly aliases and canonical declaration lists", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <function name="check">flag AND value LT limit</function>
+         <script name="main">
+           <code vars="x,y" funcs="present,render">x LTE y AND present()</code>
+         </script>
+       </module>`,
+    );
+
+    const warnings = result.diagnostics.filter((d) => d.severity === "warning");
+    expect(warnings).toHaveLength(0);
   });
 });
 
@@ -10360,7 +10397,7 @@ describe("Task 197: classify diagnostics into syntax, compile, runtime, lint, an
       `<module name="M">
          <script name="main">
            <group><text text="hi"/></group>
-           <code text="x LT y"/>
+           <code text="x &lt; y"/>
          </script>
        </module>`,
     );

@@ -2694,7 +2694,7 @@
     ],
     "implementation_approach": "Share one code-surface normalization and declaration-rule source between lint and formatter so XML-friendly LT/LTE/AND handling and explicit vars/funcs conventions stay aligned.",
     "cautions": "Do not let formatter erase explicit declaration intent, and do not let lint disagree with the normalize rules already applied elsewhere in the pipeline.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 208,
