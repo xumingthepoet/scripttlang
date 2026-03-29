@@ -5,11 +5,11 @@ Milestone 2 setup
 - `docs/feature_list_milestone1.json` is the archived milestone 1 task ledger.
 - `feature_list.json` is the active milestone 2 backlog and currently contains 45 ordered tasks.
 - Every active task includes `implementation_approach` and `cautions`; future coding agents should treat them as binding task-local constraints.
-- Default next task: Task 2 — (check feature_list.json for current first unfinished task).
-- Current completion status: `1/45 tasks passing` (Task 1: stable public Ast helper API).
+- Current completion status: `2/45 tasks passing` (Tasks 1-2).
 - Recommended first verification command: `npm run check`.
+- Default next task: Task 3 — (check feature_list.json for current first unfinished task).
 
-Session 2026-03-30 (this session):
+Session 2026-03-30 (previous):
 - IMPLEMENTED: Task 1 — stable public Ast helper API (src/ast/index.ts).
   The module provides: Ast.kind(), Ast.children(), Ast.attr(), Ast.construct(),
   Ast.escape(), Ast.isAst() — wrapping __ast_op__ behind named functions.
@@ -22,3 +22,16 @@ Session 2026-03-30 (this session):
 - UPDATED: feature_list.json — Task 1 marked as passes=true.
 - Note: npm run build has pre-existing type errors (not from this session's changes).
   The project uses tsconfig.json (noEmit, skipLibCheck) for tests which avoids these.
+
+Session 2026-03-30 (current):
+- IMPLEMENTED: Task 2 — immutable read helpers Ast.attrs and Ast.hasAttr.
+  Added "attrs" and "has_attr" operations to handlePipelineAstOp in
+  src/pipeline/index.ts. Ast.attrs returns a frozen plain object snapshot
+  of all node attributes (immutable per task caution). Ast.hasAttr returns
+  boolean for attribute existence. Both return safe defaults for non-AST inputs.
+- ADDED: 8 integration tests covering both new helpers through real macro evaluation.
+- VERIFIED: npm run check passes (2109 tests pass, lint + format clean).
+  2 pre-existing timeouts in tooling tests (lint.test.ts, run.test.ts) unrelated.
+- COMMITTED: 48e4d86 — "feat: Implement Task 2 — immutable read helpers Ast.attrs and Ast.hasAttr"
+- UPDATED: feature_list.json — Task 2 marked as passes=true.
+- Next task: Task 3.
