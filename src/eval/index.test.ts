@@ -10903,3 +10903,162 @@ describe("Task 107: AST read/construct/transform as evaluator-visible primitives
     // In a real scenario, the value would flow through the env lookup chain.
   });
 });
+
+describe("Task 164: nested-module local name resolution", () => {
+  it("executeScript lets a nested module script call a parent-module script by bare name", async () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.MODULE, { name: "Outer" }, [
+          node(QAST_KIND.SCRIPT, { name: "parent_script" }, [
+            node(QAST_KIND.COMPILE_BLOCK, {}, [
+              node(QAST_KIND.TEXT, { text: "from-parent" }),
+            ]),
+          ]),
+          node(QAST_KIND.MODULE, { name: "Inner" }, [
+            node(QAST_KIND.SCRIPT, { name: "call_parent" }, [
+              node(QAST_KIND.COMPILE_BLOCK, {}, [
+                node(QAST_KIND.CALL, { script: "parent_script" }),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    const { ctx: afterCompile } = await evaluate(file, compileCtx);
+    const { value } = await executeScript(
+      afterCompile.env,
+      "call_parent",
+      handlers,
+    );
+
+    expect(value).toBe("from-parent");
+  });
+
+  it("executeScript rejects a bare child-module script name from the parent module", async () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.MODULE, { name: "Outer" }, [
+          node(QAST_KIND.SCRIPT, { name: "outer_entry" }, [
+            node(QAST_KIND.COMPILE_BLOCK, {}, [
+              node(QAST_KIND.CALL, { script: "child_only" }),
+            ]),
+          ]),
+          node(QAST_KIND.MODULE, { name: "Inner" }, [
+            node(QAST_KIND.SCRIPT, { name: "child_only" }, [
+              node(QAST_KIND.COMPILE_BLOCK, {}, [
+                node(QAST_KIND.TEXT, { text: "x" }),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    const { ctx: afterCompile } = await evaluate(file, compileCtx);
+
+    await expect(
+      executeScript(afterCompile.env, "outer_entry", handlers),
+    ).rejects.toThrow(/cannot call script "child_only"/);
+  });
+
+  it("runtime code in a nested module can call a parent-module function by bare name", async () => {
+    const baseEvalCode = (code: string) => {
+      if (code === '"from parent"') return vString("from parent");
+      if (code === "parent_fn()") {
+        throw new ReferenceError("parent_fn is not defined");
+      }
+      return vNull();
+    };
+    const rawHandlers: EvalHandlers = Object.freeze({
+      evalCode: baseEvalCode,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), rawHandlers);
+
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.MODULE, { name: "Outer" }, [
+          node(QAST_KIND.FUNCTION, { name: "parent_fn" }, [
+            node(QAST_KIND.CODE, { text: '"from parent"' }),
+          ]),
+          node(QAST_KIND.MODULE, { name: "Inner" }, [
+            node(QAST_KIND.SCRIPT, { name: "main" }, [
+              node(QAST_KIND.COMPILE_BLOCK, {}, [
+                node(QAST_KIND.CODE, { text: "parent_fn()" }),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    const { ctx: afterCompile } = await evaluate(file, compileCtx);
+    const runtimeCtx = makeRuntimeCtx(afterCompile.env, rawHandlers);
+    const runtimeHandlers = makeCallableAwareHandlers(runtimeCtx, baseEvalCode);
+
+    const { value } = await executeScript(
+      afterCompile.env,
+      "main",
+      runtimeHandlers,
+    );
+
+    expect(value).toBe("from parent");
+  });
+
+  it("runtime code in a parent module cannot call a child-module function by bare name", async () => {
+    const baseEvalCode = (code: string) => {
+      if (code === '"from child"') return vString("from child");
+      if (code === "child_fn()") {
+        throw new ReferenceError("child_fn is not defined");
+      }
+      return vNull();
+    };
+    const rawHandlers: EvalHandlers = Object.freeze({
+      evalCode: baseEvalCode,
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), rawHandlers);
+
+    const file = node(QAST_KIND.FILE, {}, [
+      node(QAST_KIND.COMPILE_BLOCK, {}, [
+        node(QAST_KIND.MODULE, { name: "Outer" }, [
+          node(QAST_KIND.SCRIPT, { name: "main" }, [
+            node(QAST_KIND.COMPILE_BLOCK, {}, [
+              node(QAST_KIND.CODE, { text: "child_fn()" }),
+            ]),
+          ]),
+          node(QAST_KIND.MODULE, { name: "Inner" }, [
+            node(QAST_KIND.FUNCTION, { name: "child_fn" }, [
+              node(QAST_KIND.CODE, { text: '"from child"' }),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    const { ctx: afterCompile } = await evaluate(file, compileCtx);
+    const runtimeCtx = makeRuntimeCtx(afterCompile.env, rawHandlers);
+    const runtimeHandlers = makeCallableAwareHandlers(runtimeCtx, baseEvalCode);
+
+    await expect(
+      executeScript(afterCompile.env, "main", runtimeHandlers),
+    ).rejects.toThrow(/child_fn is not defined/);
+  });
+});

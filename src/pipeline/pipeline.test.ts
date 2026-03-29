@@ -10216,3 +10216,78 @@ describe("Task 162: keep alias, import, require, and use out of normalized AST a
     expect(validation.nonCoreKinds).toHaveLength(0);
   });
 });
+
+describe("Task 164: nested-module local macro lookup during expansion", () => {
+  function findScript(node: QAst, name: string): QAst | undefined {
+    if (node.kind === QAST_KIND.SCRIPT && node.attrs.get("name") === name) {
+      return node;
+    }
+    for (const child of node.children as QAst[]) {
+      const found = findScript(child, name);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
+  function collectKinds(node: QAst): string[] {
+    const kinds = [node.kind];
+    for (const child of node.children as QAst[]) {
+      kinds.push(...collectKinds(child));
+    }
+    return kinds;
+  }
+
+  it("nested-module macro expansion can resolve a bare parent-module macro name", async () => {
+    const result = await compileSource(
+      `<module name="Outer">
+         <macro name="parent">
+           <compile_block><quote><text>from-parent</text></quote></compile_block>
+         </macro>
+         <module name="Inner">
+           <macro name="child">
+             <compile_block><quote><call script="parent"/></quote></compile_block>
+           </macro>
+           <script name="main"><call script="child"/></script>
+         </module>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const mainScript = findScript(result.expandedAst as QAst, "main");
+    expect(mainScript).toBeDefined();
+    expect(collectKinds(mainScript!)).toContain("text");
+    expect((mainScript!.children[0] as QAst).attrs.get("text")).toBe(
+      "from-parent",
+    );
+    expect(collectKinds(mainScript!)).not.toContain("call");
+  });
+
+  it("parent-module macro expansion does not resolve a bare child-module macro name", async () => {
+    const result = await compileSource(
+      `<module name="Outer">
+         <macro name="outer">
+           <compile_block><quote><call script="child"/></quote></compile_block>
+         </macro>
+         <module name="Inner">
+           <macro name="child">
+             <compile_block><quote><text>from-child</text></quote></compile_block>
+           </macro>
+         </module>
+         <script name="main"><call script="outer"/></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const mainScript = findScript(result.expandedAst as QAst, "main");
+    expect(mainScript).toBeDefined();
+    expect(collectKinds(mainScript!)).toContain("call");
+    expect(collectKinds(mainScript!)).not.toContain("text");
+    expect((mainScript!.children[0] as QAst).attrs.get("script")).toBe("child");
+  });
+});

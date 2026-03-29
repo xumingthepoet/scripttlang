@@ -78,12 +78,16 @@ import {
   isValueBound,
   currentFrame,
   isCallableBound,
+  getCallableDefiningModule,
   getFunctionLikeCallable,
   getScript,
+  getScriptDefinition,
+  getScriptDefiningModule,
   getValue,
   getCallerContext,
   callerRefName,
   moduleRefName,
+  setModuleContext,
 } from "../env/index.js";
 
 import type { Value } from "../value/types.js";
@@ -515,7 +519,12 @@ function isArgVisible(env: Env, name: string): boolean {
   return false;
 }
 
-function enforceDeclaredCodeLookups(code: string, node: QAst, env: Env): void {
+function enforceDeclaredCodeLookups(
+  code: string,
+  node: QAst,
+  env: Env,
+  scopeModuleAbsoluteName?: string,
+): void {
   if (!isCode(node)) return;
 
   const declaredVars = parseDeclaredNames(node.attrs.get("vars"));
@@ -542,7 +551,8 @@ function enforceDeclaredCodeLookups(code: string, node: QAst, env: Env): void {
       if (
         declaredFuncs !== undefined &&
         !declaredFuncs.has(name) &&
-        getFunctionLikeCallable(env, name) !== undefined
+        getFunctionLikeCallable(env, name, scopeModuleAbsoluteName) !==
+          undefined
       ) {
         throw new Error(
           `[code] bare function call "${name}()" is visible in scope but missing from funcs on <code>`,
@@ -617,42 +627,52 @@ function visibleCallableVariant(
   env: Env,
   name: string,
 ): "function" | "macro" | undefined {
-  const currentModuleName = env.currentModule?.name;
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (
-      frame.frameType === FRAME_TYPE.MODULE &&
-      frame.name !== currentModuleName
-    ) {
-      continue;
-    }
     const local = frame.locals.get(name);
     if (local !== undefined) {
       return local.variant === "macro" ? "macro" : "function";
     }
-    const imported = frame.imports.get(name);
-    if (imported !== undefined) {
+    if (frame.imports.get(name) !== undefined) {
       return "function";
+    }
+    if (
+      env.currentModule !== null &&
+      frameDefinesCurrentModule(frame, env.currentModule.absoluteName)
+    ) {
+      return undefined;
     }
   }
   return undefined;
 }
 
 function hasVisibleScript(env: Env, name: string): boolean {
-  const currentModuleName = env.currentModule?.name;
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (
-      frame.frameType === FRAME_TYPE.MODULE &&
-      frame.name !== currentModuleName
-    ) {
-      continue;
-    }
     if (frame.scripts.has(name)) {
       return true;
     }
+    if (
+      env.currentModule !== null &&
+      frameDefinesCurrentModule(frame, env.currentModule.absoluteName)
+    ) {
+      return false;
+    }
   }
   return false;
+}
+
+function frameDefinesCurrentModule(
+  frame: Env["frames"][number],
+  moduleAbsoluteName: string,
+): boolean {
+  return (
+    frame.frameType === FRAME_TYPE.MODULE &&
+    frame.modules.get(frame.name ?? "") !== undefined &&
+    "node" in frame.modules.get(frame.name ?? "")! &&
+    (frame.modules.get(frame.name ?? "")! as { absoluteName: string })
+      .absoluteName === moduleAbsoluteName
+  );
 }
 
 /** True when a name is bound as a value but NOT as a var (temps / args / attrs only).
@@ -744,7 +764,12 @@ async function evalCodeWithSpan(
   node: QAst,
 ): Promise<Value> {
   try {
-    enforceDeclaredCodeLookups(code, node, ctx.env);
+    enforceDeclaredCodeLookups(
+      code,
+      node,
+      ctx.env,
+      ctx._definingModuleRef?.absoluteName,
+    );
 
     // Task 107 fast path: dispatch simple __ast_op__("op", args...) calls to
     // handlers.astOp. Complex JS-backed expressions must fall through to the
@@ -1772,17 +1797,27 @@ export async function evaluate(
     // Look up the callable entry to retrieve the script's QAST node.
     const scriptNode = getScript(ctx.env, script);
     if (!scriptNode) return { value: vNull(), ctx };
+    const scriptModuleRef = getScriptDefiningModule(ctx.env, scriptNode);
 
     // Push a SCRIPT frame for the call, then evaluate the script body.
     // Per goal.txt: call preserves the call stack; script body executes and
     // returns its last value as a Value-level computation.
-    const callEnv = enterScript(ctx.env, script);
+    const callEnv = enterScript(
+      setModuleContext(ctx.env, scriptModuleRef),
+      script,
+    );
     const callCtx = { ...ctx, env: callEnv };
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
       scriptNode.children,
       callCtx,
     );
-    return { value: callResult, ctx: callResultCtx };
+    return {
+      value: callResult,
+      ctx: {
+        ...callResultCtx,
+        env: setModuleContext(callResultCtx.env, ctx.env.currentModule),
+      },
+    };
   }
 
   // ── goto (runtime only) ──────────────────────────────────────────────────
@@ -2553,9 +2588,14 @@ export function makeCallableAwareHandlers(
     const callableName = extractFirstCallableName(code);
     if (callableName !== undefined) {
       // Look up a value-level callable in the env.
-      const entry = getFunctionLikeCallable(env, callableName);
+      const entry = getFunctionLikeCallable(
+        env,
+        callableName,
+        ctx._definingModuleRef?.absoluteName,
+      );
       if (entry !== undefined) {
         const callableNode = entry.node;
+        const definingModuleRef = getCallableDefiningModule(env, entry);
         // Per goal.txt §8.3: function body is a single direct CodeChunk. Ignore
         // any invalid trailing children so value-level calls do not preserve the
         // old function-as-compile-block semantics.
@@ -2565,7 +2605,10 @@ export function makeCallableAwareHandlers(
             ? [callableNode.children[0]!]
             : [];
         // Execute value-level callable bodies in a FUNCTION frame.
-        const callEnv = enterFunction(env, callableName);
+        const callEnv = enterFunction(
+          setModuleContext(env, definingModuleRef),
+          callableName,
+        );
         // Build callable-aware handlers so that CODE nodes inside the callable
         // body are evaluated with baseEvalCode (not the outer no-op handlers).
         const callableAware: EvalHandlers = Object.freeze({
@@ -2586,6 +2629,7 @@ export function makeCallableAwareHandlers(
           ...ctx,
           env: callEnv,
           handlers: callableAware,
+          _definingModuleRef: undefined,
         };
         const { value: callResult } = await evalSeq(bodyChildren, callCtx);
         // evalCode must return a Value, not an EvalSignal.
@@ -2649,20 +2693,17 @@ export async function executeScript(
   scriptName: string,
   handlers: EvalHandlers,
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
-  if (!getScript(env, scriptName)) {
+  const scriptDef = getScriptDefinition(env, scriptName);
+  if (!scriptDef) {
     throw new Error(
       `[runtime] cannot execute script "${scriptName}"; no script with this name is registered`,
     );
   }
-
-  const scriptNode = getScript(env, scriptName);
-  if (!scriptNode) {
-    throw new Error(
-      `[runtime] cannot execute script "${scriptName}"; script lookup returned undefined`,
-    );
-  }
   // Set up the runtime context: pc-compatible evaluation via evalSeq.
-  const runtimeEnv = enterScript(env, scriptName);
+  const runtimeEnv = enterScript(
+    setModuleContext(env, scriptDef.moduleRef),
+    scriptName,
+  );
   const runtimeCtx: EvalCtx = {
     phase: PHASE.RUNTIME,
     capabilities: RUNTIME_CAPABILITIES,
@@ -2672,5 +2713,5 @@ export async function executeScript(
 
   // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
   // commit side effects, and propagate signals (return/end/goto/break/continue).
-  return await evalSeq(scriptNode.children, runtimeCtx);
+  return await evalSeq(scriptDef.node.children, runtimeCtx);
 }

@@ -263,10 +263,7 @@ export function getValue(env: Env, name: string): Value | undefined {
   if (env.currentModule) {
     for (let i = env.frames.length - 1; i >= 0; i--) {
       const frame = env.frames[i]!;
-      if (
-        frame.frameType === FRAME_TYPE.MODULE &&
-        frame.name === env.currentModule.name
-      ) {
+      if (frameDefinesModule(frame, env.currentModule.absoluteName)) {
         if (frame.vars.has(name)) {
           return frame.vars.get(name);
         }
@@ -461,9 +458,17 @@ export function hasValue(env: Env, name: string): boolean {
  *   3. If not found, proceed to the next outer frame
  *   4. If never found → undefined (caller handles remote resolution)
  */
-export function getCallable(env: Env, name: string): CallableEntry | undefined {
+export function getCallable(
+  env: Env,
+  name: string,
+  scopeModuleAbsoluteName?: string,
+): CallableEntry | undefined {
+  const lookupScope = lookupModuleName(env, scopeModuleAbsoluteName);
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
+    if (!isFrameVisibleForModuleLookup(frame, lookupScope)) {
+      continue;
+    }
     const local = frame.locals.get(name);
     if (local !== undefined) return local;
     const imported = frame.imports.get(name);
@@ -481,8 +486,9 @@ export function getCallable(env: Env, name: string): CallableEntry | undefined {
 export function getFunctionLikeCallable(
   env: Env,
   name: string,
+  scopeModuleAbsoluteName?: string,
 ): CallableEntry | undefined {
-  const entry = getCallable(env, name);
+  const entry = getCallable(env, name, scopeModuleAbsoluteName);
   if (
     entry?.variant === CALLABLE_VARIANT.FUNCTION ||
     entry?.variant === CALLABLE_VARIANT.IMPORTED_FUNCTION
@@ -526,14 +532,84 @@ export function getCallableInModule(
  * never participate in value-level callable lookup for code/function contexts.
  */
 export function getScript(env: Env, name: string): QAst | undefined {
+  const lookupScope = lookupModuleName(env);
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
+    if (!isFrameVisibleForModuleLookup(frame, lookupScope)) {
+      continue;
+    }
     const script = frame.scripts.get(name);
     if (script !== undefined) {
       return script;
     }
   }
   return undefined;
+}
+
+/**
+ * Locate a script definition without applying lexical visibility rules.
+ *
+ * Used to find the module context for an entry script before runtime execution
+ * establishes the caller's current module.
+ */
+export function getScriptDefinition(
+  env: Env,
+  name: string,
+): { node: QAst; moduleRef: ModuleRef | null } | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    const script = frame.scripts.get(name);
+    if (script !== undefined) {
+      return {
+        node: script,
+        moduleRef: getFrameModuleRef(frame) ?? null,
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Find the defining module for a specific script node.
+ */
+export function getScriptDefiningModule(
+  env: Env,
+  scriptNode: QAst,
+): ModuleRef | null {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    for (const [, script] of frame.scripts) {
+      if (script === scriptNode) {
+        return getFrameModuleRef(frame) ?? null;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the defining module for a callable entry.
+ */
+export function getCallableDefiningModule(
+  env: Env,
+  entry: CallableEntry,
+): ModuleRef | null {
+  if (entry.importedFrom !== undefined) {
+    const resolved =
+      resolveModule(env, entry.importedFrom) ?? entry.importedFrom;
+    return findModuleRef(env, resolved) ?? null;
+  }
+
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    for (const [, candidate] of frame.locals) {
+      if (candidate === entry) {
+        return getFrameModuleRef(frame) ?? null;
+      }
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -682,6 +758,45 @@ function getFrameModuleRef(frame: EnvFrame): ModuleRef | undefined {
 function frameDefinesModule(frame: EnvFrame, moduleName: string): boolean {
   const moduleRef = getFrameModuleRef(frame);
   return moduleRef?.absoluteName === moduleName;
+}
+
+function findModuleRef(env: Env, moduleName: string): ModuleRef | undefined {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    const entry = frame.modules.get(moduleName);
+    if (entry !== undefined && "node" in entry) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+function lookupModuleName(
+  env: Env,
+  explicitModuleName?: string,
+): string | undefined {
+  return explicitModuleName ?? env.currentModule?.absoluteName;
+}
+
+function isFrameVisibleForModuleLookup(
+  frame: EnvFrame,
+  scopeModuleAbsoluteName: string | undefined,
+): boolean {
+  const frameModuleRef = getFrameModuleRef(frame);
+  if (frameModuleRef === undefined) return true;
+  if (!frameModuleRef.absoluteName.includes(".")) return true;
+  if (scopeModuleAbsoluteName === undefined) return false;
+  return isAncestorModule(frameModuleRef.absoluteName, scopeModuleAbsoluteName);
+}
+
+function isAncestorModule(
+  ancestorModuleName: string,
+  scopeModuleAbsoluteName: string,
+): boolean {
+  return (
+    ancestorModuleName === scopeModuleAbsoluteName ||
+    scopeModuleAbsoluteName.startsWith(ancestorModuleName + ".")
+  );
 }
 
 /**

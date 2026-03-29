@@ -5725,3 +5725,21 @@ Verification:
 - npm run check
 - npm run build
 Next Claude round should focus on: Task 164 - resolve local function, macro, and script names within nested module scopes correctly.
+
+Session 9 (continued 7): Overflow recovery - complete Task 164
+Date: 2026-03-29
+
+Intervention level: small
+Why: The task list was still correct; the failed Claude run was on the right frontier but mixed the real nested-scope fix with oversized speculative tests and macro-context changes.
+feature_list.json changed: yes
+Completed task: Task 164 - resolve local function, macro, and script names within nested module scopes correctly
+What changed:
+- Scoped bare callable/script lookup so nested modules can see their own names and ancestors, while child nested modules stay invisible to parent bare lookup.
+- Preserved top-level cross-module macro visibility while keeping nested child-module macros out of parent bare lookup.
+- Restored the correct module context when entering runtime scripts and function calls, and added an internal macro defining-module lookup scope so nested macro expansion keeps caller-facing __MODULE__ / __CALLER__ semantics.
+- Added focused regression tests for nested script/function runtime lookup and nested macro expansion boundaries.
+Verification:
+- npm test -- src/eval/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 164|nested-module local name resolution|nested-module local macro lookup during expansion'
+- npm run check
+- npm run build
+Next Claude round should focus on: Task 165 - allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body.

@@ -23,7 +23,7 @@
  *     (e.g. a macro's Env is passed back into the runtime evaluator unchanged).
  */
 
-import type { Env } from "../env/types.js";
+import type { Env, ModuleRef } from "../env/types.js";
 import type { Phase } from "../env/types.js";
 import type { Value } from "../value/types.js";
 
@@ -332,4 +332,13 @@ export interface EvalCtx {
    * directive evaluations within the same context.
    */
   env: Env;
+
+  /**
+   * Internal lexical lookup scope for macro bodies.
+   *
+   * Macro expansion keeps `env.currentModule` bound to the caller so
+   * `__MODULE__` and `__CALLER__` reflect the call site, but bare local names
+   * inside the macro body still resolve against the macro's defining module.
+   */
+  readonly _definingModuleRef?: ModuleRef | null;
 }

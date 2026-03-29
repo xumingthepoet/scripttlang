@@ -2100,7 +2100,7 @@
     ],
     "implementation_approach": "Resolve bare local function, macro, and script names against the current nested module scope first, then outward only where the language actually allows, using current module context rather than a flat global namespace.",
     "cautions": "Do not treat child modules and parent modules as mutually bare-visible, and do not reuse remote lookup rules for local names.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 165,

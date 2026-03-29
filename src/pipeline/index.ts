@@ -58,6 +58,7 @@ import {
   emptyEnv,
   callerRefName,
   getCallable,
+  getCallableDefiningModule,
   getCallableInModule,
   getModuleEntry,
   getValue,
@@ -349,8 +350,12 @@ function resolveModuleName(env: Env, name: string): string | undefined {
   );
 }
 
-function resolveCallableReference(env: Env, name: string) {
-  const direct = getCallable(env, name);
+function resolveCallableReference(
+  env: Env,
+  name: string,
+  scopeModuleAbsoluteName?: string,
+) {
+  const direct = getCallable(env, name, scopeModuleAbsoluteName);
   if (direct !== undefined) return direct;
   const lastDot = name.lastIndexOf(".");
   if (lastDot > 0) {
@@ -889,9 +894,11 @@ async function expandNode(
     const scriptName = node.attrs.get("script") as string | undefined;
     const entry =
       scriptName !== undefined
-        ? (ctx.handlers.lookupCallable(scriptName, ctx.env) as
-            | { variant?: string; node: QAst }
-            | undefined)
+        ? resolveCallableReference(
+            ctx.env,
+            scriptName,
+            ctx._definingModuleRef?.absoluteName,
+          )
         : undefined;
     if (entry?.variant === "macro") {
       // Task 108: macro invocation during expand phase.
@@ -946,9 +953,11 @@ async function expandNode(
       // visible inside macro execution, read-only.  This enables macros to read
       // the caller's alias/import/require state.  env.caller is immutable, so
       // the macro cannot mutate the caller's context.
+      const definingModuleRef = getCallableDefiningModule(ctx.env, entry);
       macroCtx = {
         ...macroCtx,
         env: setCallerContext(macroCtx.env, ctx.env.currentModule),
+        _definingModuleRef: definingModuleRef,
       };
       const macroName =
         (macroNode.attrs.get("name") as string | undefined) ??
@@ -1139,11 +1148,18 @@ async function expandNode(
 
     // Step 5: invoke the __using__ macro by evaluating its body.
     const macroNode = macroEntry.node;
+    const definingModuleRef = getCallableDefiningModule(
+      afterRequire,
+      macroEntry,
+    );
     const { nodes: allNodes, ctx: currentCtx } = await invokeMacroBody(
       macroNode,
       `${moduleName}.__using__`,
       node,
-      macroCtx,
+      {
+        ...macroCtx,
+        _definingModuleRef: definingModuleRef,
+      },
       state,
     );
 
