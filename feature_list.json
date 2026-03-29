@@ -2126,7 +2126,7 @@
     ],
     "implementation_approach": "Track provenance of use-injected definitions and raise a deterministic compile error when multiple injected sources contribute the same effective definition into one consumer scope without a local override.",
     "cautions": "Do not reject cases where local code intentionally shadows injected names, and do not report conflicts across different namespaces as if they were the same symbol.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 167,

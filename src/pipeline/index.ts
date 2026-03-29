@@ -114,6 +114,11 @@ interface MacroExpansionErrorShape {
   readonly expansionChain: readonly MacroExpansionFrame[];
 }
 
+interface DefinitionIdentity {
+  readonly key: string;
+  readonly name: string;
+}
+
 interface BuiltinModuleSource {
   readonly source: string;
   readonly sourceFile: string;
@@ -1192,10 +1197,12 @@ async function expandNode(
 
     // Collect local definition names BEFORE expanding USE injections.
     // Only names from the ORIGINAL source children count as "local".
-    const preExpandedLocalNames = new Set<string>();
+    const preExpandedLocalDefinitionKeys = new Set<string>();
     for (const child of node.children) {
-      const defName = getDefinitionName(child);
-      if (defName !== undefined) preExpandedLocalNames.add(defName);
+      const identity = getDefinitionIdentity(child);
+      if (identity !== undefined) {
+        preExpandedLocalDefinitionKeys.add(identity.key);
+      }
     }
 
     const result: QAst[] = [];
@@ -1203,9 +1210,10 @@ async function expandNode(
 
     // Track all names injected by USE, keyed by name.
     // Each entry is a list of {module, span} for each USE node that injected it.
-    const nameToInjections = new Map<
+    const definitionToInjections = new Map<
       string,
       {
+        name: string;
         moduleName: string;
         span: { line: number; col: number; offset: number };
       }[]
@@ -1229,18 +1237,21 @@ async function expandNode(
           offset: useSpanRaw.offsets.start,
         };
         const filtered = expanded.filter((n) => {
-          const defName = getDefinitionName(n);
-          return defName === undefined || !preExpandedLocalNames.has(defName);
+          const identity = getDefinitionIdentity(n);
+          return (
+            identity === undefined ||
+            !preExpandedLocalDefinitionKeys.has(identity.key)
+          );
         });
 
         for (const n of filtered) {
-          const defName = getDefinitionName(n);
-          if (defName !== undefined) {
-            const injections = nameToInjections.get(defName) ?? [];
+          const identity = getDefinitionIdentity(n);
+          if (identity !== undefined) {
+            const injections = definitionToInjections.get(identity.key) ?? [];
             if (injections.length > 0) {
               throw {
                 message:
-                  `conflicting injected definition \`${defName}\` from multiple \`use\` expansions; ` +
+                  `conflicting injected definition \`${identity.name}\` from multiple \`use\` expansions; ` +
                   `injected by ${[...injections, { moduleName: useModuleName }].map((i) => `"${i.moduleName}"`).join(", ")} with no local override`,
                 span: {
                   line: useSpan.line,
@@ -1249,8 +1260,12 @@ async function expandNode(
                 },
               };
             }
-            injections.push({ moduleName: useModuleName, span: useSpan });
-            nameToInjections.set(defName, injections);
+            injections.push({
+              name: identity.name,
+              moduleName: useModuleName,
+              span: useSpan,
+            });
+            definitionToInjections.set(identity.key, injections);
           }
         }
 
@@ -1403,13 +1418,29 @@ async function expandMacroChildren(
  * If the node is a GROUP (from quote evaluation), check its first child.
  * Used by the MODULE handler to detect conflicting injected definitions.
  */
-function getDefinitionName(n: QAst): string | undefined {
-  if (isFunction(n) || isMacro(n) || isScript(n)) {
-    return (n.attrs.get("name") as string | undefined) ?? undefined;
+function getDefinitionIdentity(n: QAst): DefinitionIdentity | undefined {
+  const name = (n.attrs.get("name") as string | undefined) ?? undefined;
+  if (name === undefined) {
+    if (n.kind === QAST_KIND.GROUP && n.children.length > 0) {
+      return getDefinitionIdentity(n.children[0]!);
+    }
+    return undefined;
+  }
+  if (isFunction(n) || isMacro(n)) {
+    return {
+      key: `callable:${name}`,
+      name,
+    };
+  }
+  if (isScript(n)) {
+    return {
+      key: `script:${name}`,
+      name,
+    };
   }
   // GROUP nodes wrap the output of quote evaluation — unwrap to check the content.
   if (n.kind === QAST_KIND.GROUP && n.children.length > 0) {
-    return getDefinitionName(n.children[0]!);
+    return getDefinitionIdentity(n.children[0]!);
   }
   return undefined;
 }

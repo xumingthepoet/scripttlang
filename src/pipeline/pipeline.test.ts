@@ -5527,6 +5527,116 @@ describe("Task 124: keep local definitions higher priority than use-injected def
   });
 });
 
+describe("Task 166: detect ambiguous use-injected definitions from multiple sources when local code does not shadow them", () => {
+  it("different provider modules injecting the same callable name produce an ambiguity error", async () => {
+    const result = await compileSource(
+      `<module name="M1">
+        <macro name="__using__">
+          <quote><function name="helper">1</function></quote>
+        </macro>
+      </module>
+      <module name="M2">
+        <macro name="__using__">
+          <quote><function name="helper">2</function></quote>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M1"/>
+        <use module="M2"/>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("helper");
+    expect(errors[0]!.message).toContain('"M1"');
+    expect(errors[0]!.message).toContain('"M2"');
+  });
+
+  it("a local callable definition still resolves cross-source injected callable ambiguity", async () => {
+    const result = await compileSource(
+      `<module name="M1">
+        <macro name="__using__">
+          <quote><function name="helper">1</function></quote>
+        </macro>
+      </module>
+      <module name="M2">
+        <macro name="__using__">
+          <quote><macro name="helper"><quote><text>macro</text></quote></macro></quote>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="M1"/>
+        <use module="M2"/>
+        <function name="helper">42</function>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("same raw name in script and callable namespaces does not count as an ambiguity", async () => {
+    const result = await compileSource(
+      `<module name="Fns">
+        <macro name="__using__">
+          <quote><function name="helper">1</function></quote>
+        </macro>
+      </module>
+      <module name="Scripts">
+        <macro name="__using__">
+          <quote><script name="helper"><text>ok</text></script></quote>
+        </macro>
+      </module>
+      <module name="Main">
+        <use module="Fns"/>
+        <use module="Scripts"/>
+        <script name="main">
+          <call script="helper"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const findNamedScriptLocal = (
+      root: QAst,
+      name: string,
+    ): QAst | undefined => {
+      const walk = (node: QAst): QAst | undefined => {
+        if (
+          node.kind === "script" &&
+          node.attrs.get("name" as const) === name
+        ) {
+          return node;
+        }
+        for (const child of node.children as QAst[]) {
+          const found = walk(child);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      return walk(root);
+    };
+
+    const findAllLocal = (node: QAst, kind: string): QAst[] => {
+      const out: QAst[] = [];
+      if (node.kind === kind) out.push(node);
+      for (const child of node.children as QAst[]) {
+        out.push(...findAllLocal(child, kind));
+      }
+      return out;
+    };
+
+    const main = findNamedScriptLocal(result.expandedAst as QAst, "main");
+    expect(main).toBeDefined();
+    expect(findAllLocal(main!, "call")).toHaveLength(1);
+  });
+});
+
 describe("Task 125: support compile-time reflection over module metadata and definitions for macro and use implementations", () => {
   // Per Task 125: macros need to introspect the compile environment to access module
   // information. The __MODULE__ binding exposes the current module name (where the
