@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { formatSourceXml } from "./format.js";
+import { compileSource, printPipelineArtifact } from "../pipeline/index.js";
+
+function stripSourceLocations(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripSourceLocations);
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === "span" || key === "sourceFile") {
+        continue;
+      }
+      out[key] = stripSourceLocations(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+describe("Task 200: formatter command rewrites source XML into one canonical style", () => {
+  it("formats source into one stable canonical layout without changing semantics", async () => {
+    const original =
+      '<module name="Story"><function name="f">"hi"</function><script name="main"><code funcs="f" vars="x">x = f();</code><text tag="narr">Hello</text><end/></script></module>';
+
+    const expected =
+      `<module name="Story">\n` +
+      `  <function name="f">"hi"</function>\n` +
+      `  <script name="main">\n` +
+      `    <code funcs="f" vars="x">x = f();</code>\n` +
+      `    <text tag="narr">Hello</text>\n` +
+      `    <end />\n` +
+      `  </script>\n` +
+      `</module>\n`;
+
+    expect(formatSourceXml(original)).toBe(expected);
+
+    const before = await compileSource(original);
+    const after = await compileSource(expected);
+    expect(before.diagnostics).toEqual([]);
+    expect(after.diagnostics).toEqual([]);
+    expect(
+      stripSourceLocations(
+        JSON.parse(printPipelineArtifact(before, "expandedAst")),
+      ),
+    ).toEqual(
+      stripSourceLocations(
+        JSON.parse(printPipelineArtifact(after, "expandedAst")),
+      ),
+    );
+    expect(
+      stripSourceLocations(
+        JSON.parse(printPipelineArtifact(before, "normalizedAst")),
+      ),
+    ).toEqual(
+      stripSourceLocations(
+        JSON.parse(printPipelineArtifact(after, "normalizedAst")),
+      ),
+    );
+    expect(
+      stripSourceLocations(JSON.parse(printPipelineArtifact(before, "ir"))),
+    ).toEqual(
+      stripSourceLocations(JSON.parse(printPipelineArtifact(after, "ir"))),
+    );
+  });
+
+  it("rewrites a file in place and is idempotent through the formatter command", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scriptlang-fmt-"));
+    const file = join(dir, "story.xml");
+    const original =
+      '<module name="Story"><script name="main"><text>Hi</text><goto script="@Story.done"/></script><script name="done"><end/></script></module>';
+
+    writeFileSync(file, original);
+
+    execFileSync("npm", ["run", "tool", "--", "fmt", file], {
+      cwd: process.cwd(),
+      stdio: "pipe",
+    });
+
+    const once = readFileSync(file, "utf8");
+    execFileSync("npm", ["run", "tool", "--", "fmt", file], {
+      cwd: process.cwd(),
+      stdio: "pipe",
+    });
+    const twice = readFileSync(file, "utf8");
+
+    expect(once).toBe(
+      `<module name="Story">\n` +
+        `  <script name="main">\n` +
+        `    <text>Hi</text>\n` +
+        `    <goto script="@Story.done" />\n` +
+        `  </script>\n` +
+        `  <script name="done">\n` +
+        `    <end />\n` +
+        `  </script>\n` +
+        `</module>\n`,
+    );
+    expect(twice).toBe(once);
+  });
+});

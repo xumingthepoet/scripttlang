@@ -6153,3 +6153,15 @@ Verification:
 - npx vitest run src/pipeline/golden.test.ts src/qast/serialize.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 199|Task 198|serializeQast stability'
 - npm run check
 Next Claude round should focus on: Task 200 - add a formatter command that rewrites source XML into one stable canonical style without semantic change.
+
+Session 9 (continued 41): Complete Task 200
+Date: 2026-03-29
+
+Completed task: Task 200 - add a formatter command that rewrites source XML into one stable canonical style without semantic change
+What changed:
+- added a canonical XML formatter over parsed QAST plus a thin `npm run tool -- fmt <path>` CLI command that rewrites source files in place.
+- kept the formatter deliberately semantic-safe: it canonicalizes XML layout and node/body presentation while preserving embedded JavaScript text exactly instead of trying to normalize code content itself.
+Verification:
+- npx vitest run src/tooling/format.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 200|Task 198'
+- npm run check
+Next Claude round should focus on: Task 201 - add a lint command that prints diagnostics directly against source locations and diagnostic classes.

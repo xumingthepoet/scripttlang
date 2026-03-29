@@ -2596,7 +2596,7 @@
     ],
     "implementation_approach": "Build the formatter over parsed/normalized structure and a stable XML printer so rewriting source yields one canonical style without changing semantics.",
     "cautions": "Do not implement formatter behavior with regex-only rewrites, and do not rewrite embedded JavaScript or XML escaping in ways that change meaning.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 201,

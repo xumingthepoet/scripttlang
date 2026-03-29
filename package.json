@@ -12,6 +12,7 @@
     "format:write": "prettier . --write",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "tool": "npx vite-node --script scripts/scriptlang-cli.mts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
