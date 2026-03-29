@@ -12198,4 +12198,127 @@ describe("Task 2: immutable read helpers — Ast.attrs and Ast.hasAttr", () => {
     );
     expect(texts.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("Ast.children returns a frozen snapshot that cannot be extended", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_children_snapshot">
+          <quote>
+            <unquote code='(() => {
+              const parent = Ast.construct("group", {}, [
+                Ast.construct("text", { text: "a" }, []),
+              ]);
+              const kids = Ast.children(parent);
+              let pushResult = "no_throw";
+              try {
+                kids.push(Ast.construct("text", { text: "b" }, []));
+              } catch (_err) {
+                pushResult = "threw";
+              }
+              const reread = Ast.children(parent);
+              return Ast.construct("text", {
+                text: [String(Object.isFrozen(kids)), pushResult, String(kids.length), String(reread.length)].join(":"),
+              }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_children_snapshot"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "true:threw:1:1",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs returns a frozen snapshot with frozen nested array values", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_attrs_snapshot">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("group", { items: [1, [2, 3]] }, []);
+              const all = Ast.attrs(node);
+              const items = all.items;
+              let pushResult = "na";
+              try {
+                items.push(4);
+              } catch (_err) {
+                pushResult = "threw";
+              }
+              return Ast.construct("text", {
+                text: [
+                  String(Object.isFrozen(all)),
+                  String(Array.isArray(items) && Object.isFrozen(items)),
+                  String(Array.isArray(items) && Array.isArray(items[1]) && Object.isFrozen(items[1])),
+                  pushResult,
+                ].join(":"),
+              }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_attrs_snapshot"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "true:true:true:threw",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast read helpers stay consistent across macro args, quoted child nodes, and constructed nodes", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="compare_contexts">
+          <quote>
+            <unquote code='(() => {
+              const sourceNode = __arg_0__;
+              const quoteNode = __arg_1__;
+              const quotedChild = Ast.children(quoteNode)[0];
+              const builtNode = Ast.construct("text", { text: "x", mood: "calm" }, []);
+              const signature = (node) => [
+                Ast.kind(node),
+                String(Ast.hasAttr(node, "mood")),
+                Object.keys(Ast.attrs(node)).sort().join(","),
+              ].join("|");
+              return Ast.construct("text", {
+                text: [
+                  signature(sourceNode),
+                  signature(quotedChild),
+                  signature(builtNode),
+                ].join(";"),
+              }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main">
+          <call script="compare_contexts">
+            <text text="x" mood="calm"/>
+            <quote><text text="x" mood="calm"/></quote>
+          </call>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const expected =
+      "text|true|mood,text;text|true|mood,text;text|true|mood,text";
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === expected,
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
 });

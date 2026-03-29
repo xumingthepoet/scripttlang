@@ -22,7 +22,7 @@ export type AstOpFn = (op: string, ...args: unknown[]) => unknown;
 /** Public helper surface exposed to embedded JavaScript macro bodies. */
 export interface AstApi {
   readonly kind: (node: unknown) => string;
-  readonly children: (node: unknown) => unknown[];
+  readonly children: (node: unknown) => readonly unknown[];
   readonly attr: (node: unknown, name: string) => unknown;
   readonly attrs: (node: unknown) => Readonly<Record<string, unknown>>;
   readonly hasAttr: (node: unknown, name: string) => boolean;
@@ -39,12 +39,47 @@ function kindWith(astOp: AstOpFn, node: unknown): string {
   return astOp("kind", node) as string;
 }
 
-function childrenWith(astOp: AstOpFn, node: unknown): unknown[] {
-  return astOp("children", node) as unknown[];
+function isAstNode(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "kind" in value
+  );
+}
+
+function freezeSnapshot(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (isAstNode(value)) return value;
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((item) => freezeSnapshot(item)));
+  }
+  if (value instanceof Map) {
+    const snapshot: Record<string, unknown> = {};
+    for (const [key, entryValue] of value.entries()) {
+      snapshot[String(key)] = freezeSnapshot(entryValue);
+    }
+    return Object.freeze(snapshot);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    const snapshot: Record<string, unknown> = {};
+    for (const [key, entryValue] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      snapshot[key] = freezeSnapshot(entryValue);
+    }
+    return Object.freeze(snapshot);
+  }
+  return Object.freeze(value);
+}
+
+function childrenWith(astOp: AstOpFn, node: unknown): readonly unknown[] {
+  return freezeSnapshot(astOp("children", node)) as readonly unknown[];
 }
 
 function attrWith(astOp: AstOpFn, node: unknown, name: string): unknown {
-  return astOp("attr", node, name);
+  return freezeSnapshot(astOp("attr", node, name));
 }
 
 function constructWith(
@@ -72,12 +107,11 @@ function attrsWith(
   astOp: AstOpFn,
   node: unknown,
 ): Readonly<Record<string, unknown>> {
-  const map = astOp("attrs", node) as Map<string, unknown>;
-  const obj: Record<string, unknown> = {};
-  for (const [key, value] of map) {
-    obj[key] = value;
+  const raw = astOp("attrs", node);
+  if (!(raw instanceof Map)) {
+    return Object.freeze({});
   }
-  return Object.freeze(obj);
+  return freezeSnapshot(raw) as Readonly<Record<string, unknown>>;
 }
 
 /**
