@@ -5,9 +5,9 @@ Milestone 2 setup
 - `docs/feature_list_milestone1.json` is the archived milestone 1 task ledger.
 - `feature_list.json` is the active milestone 2 backlog and currently contains 45 ordered tasks.
 - Every active task includes `implementation_approach` and `cautions`; future coding agents should treat them as binding task-local constraints.
-- Current completion status: `3/45 tasks passing` (Tasks 1-3).
+- Current completion status: `4/45 tasks passing` (Tasks 1-4).
 - Recommended first verification command: `npm run check`.
-- Default next task: Task 4 — (check feature_list.json for current first unfinished task).
+- Default next task: Task 5 — (check feature_list.json for current first unfinished task).
 
 Session 2026-03-30 (previous):
 - IMPLEMENTED: Task 1 — stable public Ast helper API (src/ast/index.ts).
@@ -34,16 +34,16 @@ Session 2026-03-30 (current):
   2 pre-existing timeouts in tooling tests (lint.test.ts, run.test.ts) unrelated.
 - COMMITTED: 48e4d86 — "feat: Implement Task 2 — immutable read helpers Ast.attrs and Ast.hasAttr"
 - UPDATED: feature_list.json — Task 2 marked as passes=true.
-- Next task: Task 3.
+- Next task: Task 4.
 
 Session 2026-03-30 (current, cont.):
-- IMPLEMENTED: Task 3 — builder helpers for core node construction.
-  Added 9 convenience builders to AstApi: Ast.text, Ast.code, Ast.group,
-  Ast.if_, Ast.call, Ast.goto, Ast.attrNode, Ast.fref, Ast.scriptRef.
-  Each delegates to Ast.construct internally, requiring the essential
-  semantic parameter (no magic defaults that change semantics).
-- ADDED: 11 integration tests covering all builders through real macro eval.
-- VERIFIED: npm run check passes (2122 tests, 22 test files, lint + format clean).
-- COMMITTED: 17eddc2 — "feat: Implement Task 3 — builder helpers for core node construction"
-- UPDATED: feature_list.json — Task 3 marked as passes=true (3/45).
-- Next task: Task 4.
+- IMPLEMENTED: Task 4 — AST update helpers.
+  Added Ast.clone, Ast.replaceAttr, Ast.removeAttr, Ast.replaceChildren.
+  Persistent-style: all return new nodes, never mutate originals.
+  Pipeline helpers deriveAstNode and cloneAstDeep preserve source metadata
+  (span, sourceFile, origin). Tests verify immutability and composability.
+- ADDED: 8 integration tests covering all update helpers.
+- VERIFIED: npm run check passes (2134 tests, 22 test files, lint + format clean).
+- COMMITTED: a04aeb4 — "feat: Implement Task 4 — AST update helpers"
+- UPDATED: feature_list.json — Task 4 marked as passes=true (4/45).
+- Next task: Task 5.
