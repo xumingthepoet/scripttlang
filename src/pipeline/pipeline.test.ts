@@ -2152,15 +2152,20 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     ).toHaveLength(0);
 
     const env = result.compileEnv as {
-      frames: readonly { name?: string; modules: Map<string, unknown> }[];
+      frames: readonly {
+        frameType?: string;
+        name?: string;
+        modules: Map<string, unknown>;
+      }[];
     };
     // A frame has module "A" registered; inner frame has module "B".
     const outerFrame = env.frames.find((f) => f.name === "A");
     expect(outerFrame).toBeDefined();
     expect(outerFrame!.modules.has("B")).toBe(true);
-    // "A.B" as a flat name should NOT exist.
-    const flatKey = env.frames.find((f) => f.modules.has("A.B"));
-    expect(flatKey).toBeUndefined();
+    // Task 163 adds a stable absolute-name registration in the file frame.
+    const fileFrame = env.frames.find((f) => f.frameType === "file");
+    expect(fileFrame).toBeDefined();
+    expect(fileFrame!.modules.has("A.B")).toBe(true);
   });
 
   it("alias with dotted from target produces lint warning but no error", async () => {
@@ -2207,6 +2212,68 @@ describe("compileSource: nested modules distinct from absolute names (Task 46)",
     expect(frameA!.modules.has("A")).toBe(true);
     expect(frameB!.modules.has("B")).toBe(true);
     expect(frameC!.modules.has("C")).toBe(true);
+  });
+});
+
+describe("compileSource: nested submodule lookup via absolute names and alias chains (Task 163)", () => {
+  it("validates nested remote script refs through absolute module names", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <module name="Shop">
+           <script name="enter"><text>shop</text></script>
+         </module>
+       </module>
+       <module name="Main">
+         <script name="boot"><call script="@Game.Shop.enter"/></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("validates nested remote script refs through alias chains", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <module name="Shop">
+           <script name="enter"><text>shop</text></script>
+         </module>
+       </module>
+       <alias as="StoreAlias" from="Game.Shop"/>
+       <alias as="Store" from="StoreAlias"/>
+       <module name="Main">
+         <script name="boot"><call script="@Store.enter"/></script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("keeps sibling nested modules distinct by absolute name", async () => {
+    const result = await compileSource(
+      `<module name="Game"><module name="Shop"/></module>
+       <module name="Lib"><module name="Shop"/></module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv as {
+      frames: readonly {
+        frameType?: string;
+        modules: Map<string, { absoluteName?: string }>;
+      }[];
+    };
+    const fileFrame = env.frames.find((f) => f.frameType === "file");
+    expect(fileFrame).toBeDefined();
+    expect(fileFrame!.modules.has("Game.Shop")).toBe(true);
+    expect(fileFrame!.modules.has("Lib.Shop")).toBe(true);
+    expect(fileFrame!.modules.get("Game.Shop")?.absoluteName).toBe("Game.Shop");
+    expect(fileFrame!.modules.get("Lib.Shop")?.absoluteName).toBe("Lib.Shop");
   });
 });
 

@@ -925,7 +925,7 @@ function normalizeNode(node: QAst): QAst {
     case QAST_KIND.FREF: {
       if (_normalizeEnv !== undefined) {
         const name = (node.attrs.get("name") as string | undefined) ?? "";
-        const dot = name.indexOf(".");
+        const dot = name.lastIndexOf(".");
         const rawModule = dot >= 0 ? name.slice(0, dot) : "";
         const funcName = dot >= 0 ? name.slice(dot + 1) : name;
         if (rawModule && funcName) {
@@ -949,7 +949,7 @@ function normalizeNode(node: QAst): QAst {
       // Task 155: validate that the referenced script exists in the target module.
       if (_normalizeEnv !== undefined) {
         const name = (node.attrs.get("name") as string | undefined) ?? "";
-        const dot = name.indexOf(".");
+        const dot = name.lastIndexOf(".");
         const rawModule = dot >= 0 ? name.slice(0, dot) : "";
         const scriptName = dot >= 0 ? name.slice(dot + 1) : name;
         if (rawModule && scriptName) {
@@ -959,7 +959,16 @@ function normalizeNode(node: QAst): QAst {
           let found = false;
           for (let i = _normalizeEnv.frames.length - 1; i >= 0; i--) {
             const frame = _normalizeEnv.frames[i]!;
-            if (frame.frameType === "module" && frame.name === resolvedModule) {
+            const entry =
+              frame.frameType === "module" && frame.name !== undefined
+                ? frame.modules.get(frame.name)
+                : undefined;
+            if (
+              frame.frameType === "module" &&
+              entry !== undefined &&
+              "node" in entry &&
+              entry.absoluteName === resolvedModule
+            ) {
               if (frame.scripts.has(scriptName)) {
                 found = true;
               }

@@ -56,10 +56,12 @@ import type { ModuleMeta } from "../ir/types.js";
 import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
 import {
   emptyEnv,
+  callerRefName,
   getCallable,
   getCallableInModule,
   getModuleEntry,
   getValue,
+  moduleRefName,
   registerAlias,
   registerImportedFunction,
   requireModule,
@@ -483,8 +485,8 @@ function normalizePipelineCodeSurface(code: string): string {
 
 function resolveAstOpArg(arg: unknown, env: Env): unknown {
   if (typeof arg === "string") {
-    if (arg === "__MODULE__") return env.currentModule?.name ?? null;
-    if (arg === "__CALLER__") return env.caller?.name ?? null;
+    if (arg === "__MODULE__") return moduleRefName(env.currentModule);
+    if (arg === "__CALLER__") return callerRefName(env.caller);
     const bound = getValue(env, arg);
     if (bound !== undefined) return bound;
   }
@@ -828,9 +830,14 @@ async function ensureBuiltinModuleLoaded(
   }
   const builtinCst = parseXml(builtinModule.source);
   const builtinQast = lowerFile(builtinCst, builtinModule.sourceFile);
-  const ctx = makePipelineCtx(env, "compile");
+  const builtinBaseEnv = setCallerContext(setModuleContext(env, null), null);
+  const ctx = makePipelineCtx(builtinBaseEnv, "compile");
   const { ctx: finalCtx } = await evaluate(builtinQast, ctx);
-  return finalCtx.env;
+  return {
+    ...finalCtx.env,
+    currentModule: env.currentModule,
+    caller: env.caller,
+  };
 }
 
 /**
@@ -1154,6 +1161,19 @@ async function expandNode(
   // Then expand children, tracking names injected by each USE.  Finally, check for
   // conflicts (same name from multiple USE injections with no local override).
   if (isModule(node)) {
+    const name = (node.attrs.get("name") as string | undefined) ?? "";
+    const parentModule = ctx.env.currentModule;
+    const absoluteName =
+      parentModule !== null ? `${moduleRefName(parentModule)}.${name}` : name;
+    const moduleEntry = getModuleEntry(ctx.env, absoluteName);
+    const moduleCtx =
+      moduleEntry !== undefined && "node" in moduleEntry
+        ? {
+            ...ctx,
+            env: setModuleContext(ctx.env, moduleEntry),
+          }
+        : ctx;
+
     // Collect local definition names BEFORE expanding USE injections.
     // Only names from the ORIGINAL source children count as "local".
     const preExpandedLocalNames = new Set<string>();
@@ -1163,7 +1183,7 @@ async function expandNode(
     }
 
     const result: QAst[] = [];
-    let currentCtx = ctx;
+    let currentCtx = moduleCtx;
 
     // Track all names injected by USE, keyed by name.
     // Each entry is a list of {module, span} for each USE node that injected it.
@@ -1239,7 +1259,13 @@ async function expandNode(
       ...node,
       children: Object.freeze(result),
     }) as QAst;
-    return { nodes: [newModule], ctx: currentCtx };
+    return {
+      nodes: [newModule],
+      ctx: {
+        ...currentCtx,
+        env: setModuleContext(currentCtx.env, parentModule),
+      },
+    };
   }
 
   // ── FILE: expand compile block child ─────────────────────────────────────

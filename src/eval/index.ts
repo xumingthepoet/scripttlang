@@ -77,7 +77,6 @@ import {
   FRAME_TYPE,
   isValueBound,
   currentFrame,
-  isModuleBound,
   isCallableBound,
   getFunctionLikeCallable,
   getScript,
@@ -689,6 +688,20 @@ function hasNonVarValueBound(env: Env, name: string): boolean {
   return false;
 }
 
+function hasVisibleVarBound(env: Env, name: string): boolean {
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (
+      (frame.frameType === FRAME_TYPE.FILE ||
+        frame.frameType === FRAME_TYPE.MODULE) &&
+      frame.vars.has(name)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Extract the source span from a QAst node for use in error context.
  *
@@ -872,6 +885,57 @@ function parseAndDispatchAstOp(
 // Core eval function
 // ─────────────────────────────────────────────────────────────────────────────
 
+function beginSiblingScope(ctx: EvalCtx): {
+  readonly ctx: EvalCtx;
+  readonly parentFrameIndex: number;
+} {
+  const parentFrameIndex = ctx.env.frames.length - 1;
+  const activeFrame = ctx.env.frames[parentFrameIndex] ?? ctx.env.frames[0]!;
+  return {
+    parentFrameIndex,
+    ctx: {
+      ...ctx,
+      env: Object.freeze({
+        ...ctx.env,
+        frames: Object.freeze([...ctx.env.frames, activeFrame]),
+      }),
+    },
+  };
+}
+
+function keepSiblingScopeActive(
+  ctx: EvalCtx,
+  activeFrameIndex: number,
+): EvalCtx {
+  const frames = [...ctx.env.frames];
+  const [activeFrame] = frames.splice(activeFrameIndex, 1);
+  if (activeFrame !== undefined) {
+    frames.push(activeFrame);
+  }
+  return {
+    ...ctx,
+    env: Object.freeze({
+      ...ctx.env,
+      frames: Object.freeze(frames),
+    }),
+  };
+}
+
+function endSiblingScope(ctx: EvalCtx, parentFrameIndex: number): EvalCtx {
+  const frames = [...ctx.env.frames];
+  const activeFrame = frames.pop();
+  if (activeFrame !== undefined && parentFrameIndex >= 0) {
+    frames[parentFrameIndex] = activeFrame;
+  }
+  return {
+    ...ctx,
+    env: Object.freeze({
+      ...ctx.env,
+      frames: Object.freeze(frames),
+    }),
+  };
+}
+
 /**
  * Evaluate a QAST node in the given context and environment.
  *
@@ -990,10 +1054,14 @@ export async function evaluate(
     // In compile/macro phase, function/macro bodies ARE evaluated here (null return).
     // In runtime phase, this step is skipped — compileEnv already has all callables
     // registered; Phase 3b handles body evaluation directly.
+    const fileScope = beginSiblingScope(ctx);
+    let fileCtx = fileScope.ctx;
+
     if (ctx.phase !== PHASE.RUNTIME) {
       for (const item of moduleDefiningItems) {
-        const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
-        ctx = itemCtx;
+        const activeFrameIndex = fileCtx.env.frames.length - 1;
+        const { value: iv, ctx: itemCtx } = await evaluate(item, fileCtx);
+        fileCtx = keepSiblingScopeActive(itemCtx, activeFrameIndex);
         if (isSignal(iv)) return { value: iv, ctx };
       }
     }
@@ -1011,38 +1079,47 @@ export async function evaluate(
     for (const item of moduleDefiningItems) {
       if (isFunction(item) || isMacro(item)) {
         const name = item.attrs.get("name") as string | undefined;
-        const alreadyRegistered = name && isCallableBound(ctx.env, name);
+        const alreadyRegistered = name && isCallableBound(fileCtx.env, name);
         if (ctx.phase === PHASE.RUNTIME) {
+          const activeFrameIndex = fileCtx.env.frames.length - 1;
           // In runtime phase, function/macro nodes are not runtime-capable.
           // Directly evaluate the body via evalSeq (the callable is pre-registered
           // in compileEnv from the compile phase).
-          const { value: lv, ctx: bodyCtx } = await evalSeq(item.children, ctx);
-          ctx = bodyCtx;
+          const { value: lv, ctx: bodyCtx } = await evalSeq(
+            item.children,
+            fileCtx,
+          );
+          fileCtx = keepSiblingScopeActive(bodyCtx, activeFrameIndex);
           if (isSignal(lv)) return { value: lv, ctx };
         } else if (alreadyRegistered) {
+          const activeFrameIndex = fileCtx.env.frames.length - 1;
           // Callable already registered in Phase 3a; skip re-registration but
           // still evaluate the body to maintain compile-time effects.
-          const bodyCtx = { ...ctx, env: ctx.env };
+          const bodyCtx = { ...fileCtx, env: fileCtx.env };
           const { value: lv, ctx: bodyResultCtx } = await evalSeq(
             item.children,
             bodyCtx,
           );
-          ctx = bodyResultCtx;
+          fileCtx = keepSiblingScopeActive(bodyResultCtx, activeFrameIndex);
           if (isSignal(lv)) return { value: lv, ctx };
         } else {
+          const activeFrameIndex = fileCtx.env.frames.length - 1;
           // First registration — call evaluate which will register the callable.
-          const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
-          ctx = itemCtx;
+          const { value: iv, ctx: itemCtx } = await evaluate(item, fileCtx);
+          fileCtx = keepSiblingScopeActive(itemCtx, activeFrameIndex);
           if (isSignal(iv)) return { value: iv, ctx };
         }
       } else if (isScript(item)) {
         if (ctx.phase === PHASE.RUNTIME) {
-          const { value: iv, ctx: itemCtx } = await evaluate(item, ctx);
-          ctx = itemCtx;
+          const activeFrameIndex = fileCtx.env.frames.length - 1;
+          const { value: iv, ctx: itemCtx } = await evaluate(item, fileCtx);
+          fileCtx = keepSiblingScopeActive(itemCtx, activeFrameIndex);
           if (isSignal(iv)) return { value: iv, ctx };
         }
       }
     }
+
+    ctx = endSiblingScope(fileCtx, fileScope.parentFrameIndex);
 
     return { value: vNull(), ctx };
   }
@@ -1071,16 +1148,10 @@ export async function evaluate(
     // Per goal.txt and Task 71: report duplicate module definitions with
     // namespace-aware errors. Check if a module/alias with this name already
     // exists in the module namespace.
-    if (isModuleBound(ctx.env, name)) {
+    if (currentFrame(ctx.env).modules.has(name)) {
       const existing = (() => {
-        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
-          const frame = ctx.env.frames[i]!;
-          if (frame.modules.has(name)) {
-            const entry = frame.modules.get(name);
-            return entry && "node" in entry ? "module" : "alias";
-          }
-        }
-        return "module";
+        const entry = currentFrame(ctx.env).modules.get(name);
+        return entry && "node" in entry ? "module" : "alias";
       })();
       throw new Error(
         `[eval] cannot define module "${name}"; a ${existing} with this name ` +
@@ -1089,9 +1160,13 @@ export async function evaluate(
     }
 
     const loc = node.meta.span.start;
+    const parentAbsoluteName = ctx.env.currentModule?.absoluteName;
+    const absoluteName =
+      parentAbsoluteName !== undefined ? `${parentAbsoluteName}.${name}` : name;
     const moduleRef = {
       node,
       name,
+      absoluteName,
       loc: { line: loc.line, col: loc.col },
     };
 
@@ -1100,7 +1175,7 @@ export async function evaluate(
     // enterModule will additionally push a MODULE frame for the module body's scope.
     const withModuleDef = registerModule(ctx.env, moduleRef);
     const innerEnv = enterModule(withModuleDef, moduleRef);
-    let innerCtx = { ...ctx, env: innerEnv };
+    const innerCtx = { ...ctx, env: innerEnv };
 
     // Two-phase evaluation of module children:
     //
@@ -1155,33 +1230,53 @@ export async function evaluate(
       }
     }
 
+    const moduleScope = beginSiblingScope(innerCtx);
+    let scopedModuleCtx = moduleScope.ctx;
+
     // Phase 1: attrs in MODULE frame.
     for (const attrNode of attrNodes) {
-      const { value: av, ctx: attrCtx } = await evaluate(attrNode, innerCtx);
+      const activeFrameIndex = scopedModuleCtx.env.frames.length - 1;
+      const { value: av, ctx: attrCtx } = await evaluate(
+        attrNode,
+        scopedModuleCtx,
+      );
       if (isSignal(av)) return { value: av, ctx };
-      innerCtx = attrCtx;
+      scopedModuleCtx = keepSiblingScopeActive(attrCtx, activeFrameIndex);
     }
 
     // Phase 2: register all moduleDefiningItems (including nested MODULEs) in
     // MODULE frame. Callable bodies are NOT evaluated (compile phase skips them).
     for (const item of moduleDefiningItems) {
-      const { value: iv, ctx: itemCtx } = await evaluate(item, innerCtx);
+      const activeFrameIndex = scopedModuleCtx.env.frames.length - 1;
+      const { value: iv, ctx: itemCtx } = await evaluate(item, scopedModuleCtx);
       if (isSignal(iv)) return { value: iv, ctx };
-      innerCtx = itemCtx;
+      scopedModuleCtx = keepSiblingScopeActive(itemCtx, activeFrameIndex);
     }
 
     // Phase 3: compile-time items in MODULE frame (persist; callable bodies see them).
     for (const ctItem of compileTimeItems) {
-      const { value: cv, ctx: ctCtx } = await evaluate(ctItem, innerCtx);
+      const activeFrameIndex = scopedModuleCtx.env.frames.length - 1;
+      const { value: cv, ctx: ctCtx } = await evaluate(ctItem, scopedModuleCtx);
       if (isSignal(cv)) return { value: cv, ctx };
-      innerCtx = ctCtx;
+      scopedModuleCtx = keepSiblingScopeActive(ctCtx, activeFrameIndex);
     }
 
-    // innerCtx.env now has the complete MODULE frame (with all children processed).
-    // Propagate it back to the FILE-level ctx so subsequent FILE items see it.
+    const finishedModuleCtx = endSiblingScope(
+      scopedModuleCtx,
+      moduleScope.parentFrameIndex,
+    );
+
+    // Propagate the completed MODULE frame back to the parent scope while
+    // restoring the parent module context for subsequent sibling evaluation.
     return {
       value: vNull(),
-      ctx: { ...ctx, env: innerCtx.env },
+      ctx: {
+        ...ctx,
+        env: Object.freeze({
+          ...finishedModuleCtx.env,
+          currentModule: ctx.env.currentModule,
+        }),
+      },
     };
   }
 
@@ -1378,9 +1473,10 @@ export async function evaluate(
     }
 
     // Per goal.txt and Task 158: report duplicate var definitions with
-    // namespace-aware errors. Check if a var with this name already exists
-    // in the current module frame.
-    if (currentFrame(ctx.env).vars.has(name)) {
+    // namespace-aware errors. Vars are still tracked in a shared visible
+    // global scope at this stage, so nested module declarations must also
+    // conflict with outer var names.
+    if (hasVisibleVarBound(ctx.env, name)) {
       const span = nodeSpan(node);
       throw new EvalCodeError(
         `[eval] cannot define var "${name}"; a var with this name ` +
@@ -1723,16 +1819,10 @@ export async function evaluate(
     // namespace-aware errors. Check if a module or alias with this name
     // already exists in the module namespace.
     // Task 105: wrap as EvalCodeError with span and compile-phase context.
-    if (isModuleBound(ctx.env, as)) {
+    if (currentFrame(ctx.env).modules.has(as)) {
       const existing = (() => {
-        for (let i = ctx.env.frames.length - 1; i >= 0; i--) {
-          const frame = ctx.env.frames[i]!;
-          if (frame.modules.has(as)) {
-            const entry = frame.modules.get(as);
-            return entry && "node" in entry ? "module" : "alias";
-          }
-        }
-        return "alias";
+        const entry = currentFrame(ctx.env).modules.get(as);
+        return entry && "node" in entry ? "module" : "alias";
       })();
       const span = nodeSpan(node);
       throw new EvalCodeError(
@@ -1861,7 +1951,7 @@ export async function evaluate(
   // to exist at compile time. Resolution is deferred to the validation phase.
   if (isFRef(node)) {
     const name = (node.attrs.get("name") as string | undefined) ?? "";
-    const dot = name.indexOf(".");
+    const dot = name.lastIndexOf(".");
     const module = dot >= 0 ? name.slice(0, dot) : "";
     const funcName = dot >= 0 ? name.slice(dot + 1) : name;
     return { value: vFunctionRef(module, funcName), ctx };
@@ -1874,7 +1964,7 @@ export async function evaluate(
   // to exist at compile time. Resolution is deferred to the validation phase.
   if (isScriptRef(node)) {
     const name = (node.attrs.get("name") as string | undefined) ?? "";
-    const dot = name.indexOf(".");
+    const dot = name.lastIndexOf(".");
     const module = dot >= 0 ? name.slice(0, dot) : "";
     const scriptName = dot >= 0 ? name.slice(dot + 1) : name;
     return { value: vScriptRef(module, scriptName), ctx };

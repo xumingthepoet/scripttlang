@@ -508,10 +508,7 @@ export function getCallableInModule(
   const resolvedModule = resolveModule(env, moduleName) ?? moduleName;
   for (let i = env.frames.length - 1; i >= 0; i--) {
     const frame = env.frames[i]!;
-    if (
-      frame.frameType === FRAME_TYPE.MODULE &&
-      frame.name === resolvedModule
-    ) {
+    if (frameDefinesModule(frame, resolvedModule)) {
       const local = frame.locals.get(name);
       if (local !== undefined) return local;
       const imported = frame.imports.get(name);
@@ -671,20 +668,49 @@ export function getModuleEntry(
   return undefined;
 }
 
+function getFrameModuleRef(frame: EnvFrame): ModuleRef | undefined {
+  if (frame.frameType !== FRAME_TYPE.MODULE || frame.name === undefined) {
+    return undefined;
+  }
+  const entry = frame.modules.get(frame.name);
+  if (entry !== undefined && "node" in entry) {
+    return entry;
+  }
+  return undefined;
+}
+
+function frameDefinesModule(frame: EnvFrame, moduleName: string): boolean {
+  const moduleRef = getFrameModuleRef(frame);
+  return moduleRef?.absoluteName === moduleName;
+}
+
 /**
  * Register a module definition in the current frame.
  * Returns a NEW Env.
  */
 export function registerModule(env: Env, ref: ModuleRef): Env {
   const top = currentFrame(env);
-  const newModules = new Map(top.modules);
-  newModules.set(ref.name, ref);
-  const newFrame: EnvFrame = Object.freeze({
+  const topModules = new Map(top.modules);
+  topModules.set(ref.name, ref);
+  const topFrame: EnvFrame = Object.freeze({
     ...top,
-    modules: Object.freeze(newModules),
+    modules: Object.freeze(topModules),
   });
+
   const newFrames = [...env.frames];
-  newFrames[newFrames.length - 1] = newFrame;
+  newFrames[newFrames.length - 1] = topFrame;
+
+  for (let i = 0; i < newFrames.length; i++) {
+    const frame = newFrames[i]!;
+    if (frame.frameType !== FRAME_TYPE.FILE) continue;
+    const fileModules = new Map(frame.modules);
+    fileModules.set(ref.absoluteName, ref);
+    newFrames[i] = Object.freeze({
+      ...frame,
+      modules: Object.freeze(fileModules),
+    });
+  }
+
   return Object.freeze({
     ...env,
     frames: Object.freeze(newFrames),
@@ -733,39 +759,46 @@ export function registerAlias(env: Env, as: string, from: string): Env {
  *
  * @returns The resolved absolute module name, or undefined if unresolved.
  */
-export function resolveModule(env: Env, name: string): string | undefined {
-  // Step 1: Look up in module namespace.  If it's an alias entry (has a "from"
-  // field), follow the chain.
+function resolveModuleInternal(
+  env: Env,
+  name: string,
+  seen: Set<string>,
+): string | null | undefined {
+  if (seen.has(name)) {
+    return null;
+  }
+  seen.add(name);
+
   const entry = getModuleEntry(env, name);
   if (entry !== undefined && "from" in entry) {
-    if (/^[A-Z]/.test(entry.from)) {
-      // Uppercase target: it may be an absolute module name — verify it exists.
-      // Recursively resolve so the target itself can be followed if it's also
-      // an alias (e.g. C → Shop where Shop is registered).
-      // If resolution fails, fall back to the bare target string to support the
-      // common pattern alias "U" → "Utils" (absolute name starts with uppercase).
-      const resolved = resolveModule(env, entry.from);
-      if (resolved !== undefined) return resolved;
+    const resolved = resolveModuleInternal(env, entry.from, seen);
+    if (typeof resolved === "string") {
+      return resolved;
+    }
+    if (resolved === null) {
+      return null;
+    }
+
+    if (!entry.from.includes(".")) {
       return entry.from;
-    } else {
-      // Lowercase target: recursively resolve (it may be another alias name).
-      // If the chain resolves to nothing, fall back to the bare target string
-      // (supporting the pattern alias "U" → "Utils" where the target is the
-      // absolute module name even if lowercase / not yet registered).
-      const resolved = resolveModule(env, entry.from);
-      if (resolved !== undefined) return resolved;
-      return entry.from;
+    }
+
+    return undefined;
+  }
+
+  if (/^[A-Z]/.test(name)) {
+    const target = getModuleEntry(env, name);
+    if (target !== undefined && "node" in target) {
+      return target.absoluteName;
     }
   }
 
-  // Step 2: Absolute module name — must start with uppercase and be registered
-  // as a ModuleRef (not an alias) in any frame.
-  if (/^[A-Z]/.test(name)) {
-    const target = getModuleEntry(env, name);
-    if (target !== undefined) return name;
-  }
-
   return undefined;
+}
+
+export function resolveModule(env: Env, name: string): string | undefined {
+  const resolved = resolveModuleInternal(env, name, new Set<string>());
+  return typeof resolved === "string" ? resolved : undefined;
 }
 
 /**
@@ -907,7 +940,7 @@ export function getCallerContext(env: Env): ModuleRef | null {
  *   // inject moduleName as the "__MODULE__" variable in the embedded-code scope
  */
 export function moduleRefName(ref: ModuleRef | null): string | null {
-  return ref?.name ?? null;
+  return ref?.absoluteName ?? ref?.name ?? null;
 }
 
 /**
@@ -925,7 +958,7 @@ export function moduleRefName(ref: ModuleRef | null): string | null {
  *   // inject callerName as the "__CALLER__" variable in the embedded-code scope
  */
 export function callerRefName(ref: ModuleRef | null): string | null {
-  return ref?.name ?? null;
+  return ref?.absoluteName ?? ref?.name ?? null;
 }
 
 /**

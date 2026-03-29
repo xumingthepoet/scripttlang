@@ -2087,7 +2087,7 @@
     ],
     "implementation_approach": "Represent nested modules with stable absolute names and resolve alias chains against that module graph so both direct absolute lookups and aliased lookups converge on the same target.",
     "cautions": "Do not flatten nested modules into ambiguous sibling names, and do not allow alias cycles or partially resolved chains to pass silently.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 164,

@@ -165,6 +165,13 @@ export interface ModuleRef {
    */
   readonly name: string;
   /**
+   * Stable absolute module name.
+   *
+   * Top-level modules use their own name (e.g. `"Game"`). Nested modules use a
+   * dotted absolute name (e.g. `"Game.Shop"`).
+   */
+  readonly absoluteName: string;
+  /**
    * Source location of the module declaration (line 1, col 1 of the <module> tag).
    * Used for __MODULE__ / __CALLER__ tracking.
    */

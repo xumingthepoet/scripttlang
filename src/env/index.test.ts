@@ -113,10 +113,11 @@ function mockNode(id: number, kind: string, name: string): QAst {
 }
 
 /** Minimal ModuleRef for test use. */
-function makeRef(name: string, id = 0): ModuleRef {
+function makeRef(name: string, id = 0, absoluteName = name): ModuleRef {
   return Object.freeze({
     node: mockNode(id, "module", name),
     name,
+    absoluteName,
     loc: Object.freeze({ line: 1, col: 1 }),
   });
 }
@@ -766,6 +767,37 @@ describe("module namespace", () => {
     const env1 = pushFrame(env0, FRAME_TYPE.MODULE);
     expect(resolveModule(env1, "U")).toBe("Utils");
   });
+
+  it("registerModule keeps nested modules by simple name locally and absolute name globally", () => {
+    const game = makeRef("Game");
+    const shop = makeRef("Shop", 1, "Game.Shop");
+    const env0 = enterModule(registerModule(emptyEnv(), game), game);
+    const env1 = registerModule(env0, shop);
+
+    expect(getModuleEntry(env1, "Shop")).toBe(shop);
+    expect(getModuleEntry(env1, "Game.Shop")).toBe(shop);
+  });
+
+  it("resolveModule returns the stable absolute name for nested modules and aliases", () => {
+    const game = makeRef("Game");
+    const shop = makeRef("Shop", 1, "Game.Shop");
+    const env0 = enterModule(registerModule(emptyEnv(), game), game);
+    const env1 = registerModule(env0, shop);
+    const env2 = registerAlias(env1, "Store", "Game.Shop");
+
+    expect(resolveModule(env1, "Shop")).toBe("Game.Shop");
+    expect(resolveModule(env2, "Store")).toBe("Game.Shop");
+  });
+
+  it("resolveModule rejects unresolved dotted alias targets", () => {
+    const env = registerAlias(emptyEnv(), "Store", "Game.Shop");
+    expect(resolveModule(env, "Store")).toBeUndefined();
+  });
+
+  it("resolveModule breaks alias cycles instead of recursing forever", () => {
+    const env = registerAlias(registerAlias(emptyEnv(), "A", "B"), "B", "A");
+    expect(resolveModule(env, "A")).toBeUndefined();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -877,7 +909,7 @@ describe("__MODULE__ / __CALLER__ context", () => {
   });
 
   it("moduleRefName works with nested module names", () => {
-    const nestedRef = makeRef("Game.UI");
+    const nestedRef = makeRef("UI", 0, "Game.UI");
     expect(moduleRefName(nestedRef)).toBe("Game.UI");
   });
 
@@ -910,7 +942,7 @@ describe("__MODULE__ / __CALLER__ context", () => {
   });
 
   it("callerRefName works with nested module names", () => {
-    const nestedRef = makeRef("Game.UI");
+    const nestedRef = makeRef("UI", 0, "Game.UI");
     expect(callerRefName(nestedRef)).toBe("Game.UI");
   });
 

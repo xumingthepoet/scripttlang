@@ -4075,7 +4075,7 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
     expect(evalLog[0]!.moduleName).toBe("Game");
   });
 
-  it("__MODULE__ is correct in nested modules (inner module sees its own name)", async () => {
+  it("__MODULE__ is correct in nested modules (inner module sees its absolute name)", async () => {
     const { handlers, evalLog } = makeModuleAwareHandlers();
     const ctx = makeCompileCtx(emptyEnv(PHASE.COMPILE), handlers);
 
@@ -4087,10 +4087,10 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
     await evaluate(outerMod, ctx);
 
     // Only the inner code was evaluated (outer module children are handled via two-phase evaluation).
-    // The inner code inside UI should see "UI".
+    // The inner code inside UI should see the stable absolute name "Game.UI".
     expect(evalLog).toHaveLength(1);
     expect(evalLog[0]!.code).toBe("__MODULE__");
-    expect(evalLog[0]!.moduleName).toBe("UI");
+    expect(evalLog[0]!.moduleName).toBe("Game.UI");
   });
 
   it("__MODULE__ is null for code inside an anonymous compile block (no module)", async () => {
@@ -4130,6 +4130,7 @@ describe("Task 61 — __MODULE__ exposure in module definition and macro expansi
     const baseEnv = setModuleContext(emptyEnv(PHASE.COMPILE), {
       node: node(QAST_KIND.MODULE, { name: "Shop" }),
       name: "Shop",
+      absoluteName: "Shop",
       loc: { line: 1, col: 1 },
     });
     const ctx = makeCompileCtx(baseEnv, handlers);
@@ -4268,6 +4269,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "Client" }),
       name: "Client",
+      absoluteName: "Client",
       loc: { line: 1, col: 1 },
     };
     const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4284,6 +4286,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "App" }),
       name: "App",
+      absoluteName: "App",
       loc: { line: 1, col: 1 },
     };
     const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4301,6 +4304,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "Caller" }),
       name: "Caller",
+      absoluteName: "Caller",
       loc: { line: 1, col: 1 },
     };
     const envWithCaller = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4317,6 +4321,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "Host" }),
       name: "Host",
+      absoluteName: "Host",
       loc: { line: 1, col: 1 },
     };
     const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4333,6 +4338,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "Game.UI" }),
       name: "Game.UI",
+      absoluteName: "Game.UI",
       loc: { line: 1, col: 1 },
     };
     const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4347,6 +4353,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "OriginalCaller" }),
       name: "OriginalCaller",
+      absoluteName: "OriginalCaller",
       loc: { line: 1, col: 1 },
     };
     const baseEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);
@@ -4373,6 +4380,7 @@ describe("Task 62 — __CALLER__ exposure only inside macro execution", () => {
     const clientRef = {
       node: node(QAST_KIND.MODULE, { name: "Client" }),
       name: "Client",
+      absoluteName: "Client",
       loc: { line: 1, col: 1 },
     };
     // Env with caller set to Client (simulating the macro expander's behavior).
@@ -4524,6 +4532,7 @@ describe("Task 69 — immediate resolution for compile-time reflection queries",
     const callerRef = {
       node: node(QAST_KIND.MODULE, { name: "Client" }),
       name: "Client",
+      absoluteName: "Client",
       loc: { line: 1, col: 1 },
     };
     const callerEnv = setCallerContext(emptyEnv(PHASE.COMPILE), callerRef);

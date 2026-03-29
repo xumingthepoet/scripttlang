@@ -5707,3 +5707,21 @@ What I accomplished:
 Next task: Task 163 (first remaining task in list)
 
 Completion status: 163/209 tasks passing
+
+Session 9 (continued 6): Overflow recovery - complete Task 163
+Date: 2026-03-29
+
+Intervention level: small
+Why: Claude was already on the right frontier (Task 163), but the round drifted into a broad unfinished patch and hit context limits before verification.
+feature_list.json changed: yes
+Completed task: Task 163 - support nested submodule lookup through absolute names and alias chains
+What changed:
+- Added stable module absolute names and threaded them through eval, env lookup, normalize, and pipeline expansion.
+- Resolved dotted module/function/script references with last-dot splitting so nested module paths work.
+- Fixed builtin stdlib loading during expansion so required builtin modules compile at top level instead of under the caller module context.
+- Restored duplicate-var validation behavior expected by the current pre-Task-168 runtime-global model.
+Verification:
+- npm test -- src/env/index.test.ts src/eval/index.test.ts src/pipeline/pipeline.test.ts
+- npm run check
+- npm run build
+Next Claude round should focus on: Task 164 - resolve local function, macro, and script names within nested module scopes correctly.
