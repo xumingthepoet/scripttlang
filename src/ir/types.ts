@@ -272,6 +272,23 @@ export interface ModuleInspection {
   readonly exports: readonly ModuleExportSymbol[];
 }
 
+/** A directed dependency edge in the compile-time module graph. */
+export interface ModuleGraphDependency {
+  readonly kind: "alias" | "import" | "require" | "use";
+  readonly rawTarget: string;
+  readonly resolvedTarget?: string;
+  readonly symbolName?: string;
+  readonly aliasName?: string;
+}
+
+/** A deterministic module-graph node used by validation and tooling. */
+export interface ModuleGraphNode {
+  readonly moduleName: string;
+  readonly sourceFile?: string;
+  readonly exports: readonly ModuleExportSymbol[];
+  readonly dependencies: readonly ModuleGraphDependency[];
+}
+
 /**
  * The five stable artifacts produced by the compile pipeline.
  *
@@ -295,6 +312,8 @@ export interface PipelineArtifacts {
   readonly normalizedAst: unknown; // QAst
   /** The Core IR linear instruction sequence keyed by script name. */
   readonly ir: readonly ScriptUnit[];
+  /** Deterministic module graph built before normalize/IR-dependent runtime steps. */
+  readonly moduleGraph: readonly ModuleGraphNode[];
   /**
    * Persist-attr metadata for all modules in the source, in source-file order.
    * Per goal.txt §24: attr mode="persist" is retained as module metadata.

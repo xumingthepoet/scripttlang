@@ -55,6 +55,8 @@ import { normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import type { ModuleMeta } from "../ir/types.js";
 import type {
+  ModuleGraphDependency,
+  ModuleGraphNode,
   ModuleExportSymbol,
   ModuleInspection,
   PipelineArtifacts,
@@ -1753,6 +1755,159 @@ export function inspectModulesForRepl(
   return Object.freeze(result);
 }
 
+function freezeDependency(
+  dependency: ModuleGraphDependency,
+): ModuleGraphDependency {
+  return Object.freeze(dependency);
+}
+
+function collectModuleGraphDependencies(
+  moduleNode: QAst,
+  compileEnv: Env,
+  moduleName: string,
+): readonly ModuleGraphDependency[] {
+  const entry = getModuleEntry(compileEnv, moduleName);
+  const moduleEnv =
+    entry && "node" in entry ? setModuleContext(compileEnv, entry) : compileEnv;
+  const dependencies: ModuleGraphDependency[] = [];
+
+  for (const child of moduleNode.children) {
+    if (isAlias(child)) {
+      const rawTarget = child.attrs.get("from") as string | undefined;
+      const aliasName = child.attrs.get("as") as string | undefined;
+      if (!rawTarget) continue;
+      dependencies.push(
+        freezeDependency({
+          kind: "alias",
+          rawTarget,
+          resolvedTarget: resolveModule(moduleEnv, rawTarget) ?? rawTarget,
+          aliasName,
+        }),
+      );
+      continue;
+    }
+    if (isImport(child)) {
+      const rawTarget = child.attrs.get("from") as string | undefined;
+      const symbolName = child.attrs.get("function") as string | undefined;
+      if (!rawTarget) continue;
+      dependencies.push(
+        freezeDependency({
+          kind: "import",
+          rawTarget,
+          resolvedTarget: resolveModule(moduleEnv, rawTarget) ?? rawTarget,
+          symbolName,
+        }),
+      );
+      continue;
+    }
+    if (isRequire(child)) {
+      const rawTarget = child.attrs.get("module") as string | undefined;
+      if (!rawTarget) continue;
+      dependencies.push(
+        freezeDependency({
+          kind: "require",
+          rawTarget,
+          resolvedTarget: resolveModule(moduleEnv, rawTarget) ?? rawTarget,
+        }),
+      );
+      continue;
+    }
+    if (isUse(child)) {
+      const rawTarget = child.attrs.get("module") as string | undefined;
+      if (!rawTarget) continue;
+      dependencies.push(
+        freezeDependency({
+          kind: "use",
+          rawTarget,
+          resolvedTarget: resolveModule(moduleEnv, rawTarget) ?? rawTarget,
+        }),
+      );
+    }
+  }
+
+  return Object.freeze(dependencies);
+}
+
+function collectModuleNodesByAbsoluteName(
+  node: QAst,
+  parentAbsoluteName: string | null,
+  out: Map<string, QAst>,
+): void {
+  if (isModule(node)) {
+    const localName =
+      (node.attrs.get("name" as Symbol) as string | undefined) ?? "";
+    const moduleName =
+      parentAbsoluteName !== null
+        ? `${parentAbsoluteName}.${localName}`
+        : localName;
+    out.set(moduleName, node);
+    for (const child of node.children) {
+      collectModuleNodesByAbsoluteName(child, moduleName, out);
+    }
+    return;
+  }
+  for (const child of node.children) {
+    collectModuleNodesByAbsoluteName(child, parentAbsoluteName, out);
+  }
+}
+
+function collectModuleGraphNodes(
+  parsedNode: QAst,
+  expandedModules: ReadonlyMap<string, QAst>,
+  compileEnv: Env,
+  parentAbsoluteName: string | null,
+  out: ModuleGraphNode[],
+): void {
+  let nextParent = parentAbsoluteName;
+  if (isModule(parsedNode)) {
+    const localName =
+      (parsedNode.attrs.get("name" as Symbol) as string | undefined) ?? "";
+    const moduleName =
+      parentAbsoluteName !== null
+        ? `${parentAbsoluteName}.${localName}`
+        : localName;
+    const expandedNode = expandedModules.get(moduleName) ?? parsedNode;
+    out.push(
+      Object.freeze({
+        moduleName,
+        sourceFile: expandedNode.meta.sourceFile,
+        exports: collectModuleInspectionExports(expandedNode),
+        dependencies: collectModuleGraphDependencies(
+          parsedNode,
+          compileEnv,
+          moduleName,
+        ),
+      }),
+    );
+    nextParent = moduleName;
+  }
+  for (const child of parsedNode.children) {
+    collectModuleGraphNodes(
+      child,
+      expandedModules,
+      compileEnv,
+      nextParent,
+      out,
+    );
+  }
+}
+
+/**
+ * Build a deterministic module graph from expanded module artifacts and the
+ * compile-time environment, without requiring normalized IR/runtime emission.
+ */
+export function buildModuleGraphForValidation(
+  parsedAst: QAst,
+  expandedAst: QAst,
+  compileEnv: Env,
+): readonly ModuleGraphNode[] {
+  const expandedModules = new Map<string, QAst>();
+  collectModuleNodesByAbsoluteName(expandedAst, null, expandedModules);
+  const result: ModuleGraphNode[] = [];
+  collectModuleGraphNodes(parsedAst, expandedModules, compileEnv, null, result);
+  return Object.freeze(result);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Main entry point
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1798,6 +1953,7 @@ export async function compileSource(
       compileEnv: null,
       normalizedAst: null,
       ir: [],
+      moduleGraph: Object.freeze([]),
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
@@ -1833,6 +1989,7 @@ export async function compileSource(
       compileEnv: null,
       normalizedAst: null,
       ir: [],
+      moduleGraph: Object.freeze([]),
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
@@ -1856,10 +2013,17 @@ export async function compileSource(
       compileEnv,
       normalizedAst: null,
       ir: [],
+      moduleGraph: Object.freeze([]),
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
   }
+
+  const moduleGraph = buildModuleGraphForValidation(
+    parsedAst,
+    expandedAst,
+    compileEnv,
+  );
 
   const expandedValidationErrors = validateQast(expandedAst);
   for (const ve of expandedValidationErrors) {
@@ -1881,6 +2045,7 @@ export async function compileSource(
       compileEnv,
       normalizedAst: null,
       ir: [],
+      moduleGraph,
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
@@ -1897,6 +2062,7 @@ export async function compileSource(
       compileEnv,
       normalizedAst: null,
       ir: [],
+      moduleGraph,
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
@@ -1915,6 +2081,7 @@ export async function compileSource(
       compileEnv,
       normalizedAst: null,
       ir: [],
+      moduleGraph,
       moduleMeta: Object.freeze([]),
       diagnostics,
     };
@@ -1933,6 +2100,7 @@ export async function compileSource(
       compileEnv,
       normalizedAst,
       ir: [],
+      moduleGraph,
       moduleMeta: collectModuleMeta(normalizedAst),
       diagnostics,
     };
@@ -1947,6 +2115,7 @@ export async function compileSource(
     compileEnv,
     normalizedAst,
     ir,
+    moduleGraph,
     moduleMeta,
     diagnostics: Object.freeze(diagnostics),
   };
@@ -1968,6 +2137,7 @@ function emptyArtifacts(
     compileEnv: null,
     normalizedAst: null,
     ir: [],
+    moduleGraph: Object.freeze([]),
     moduleMeta: Object.freeze([]),
     diagnostics: Object.freeze(diagnostics),
   };

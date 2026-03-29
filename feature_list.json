@@ -2185,7 +2185,7 @@
     ],
     "implementation_approach": "Build a stable module graph directly from parsed/expanded module artifacts and directive effects, with deterministic ordering and source provenance, before any runtime lowering is required.",
     "cautions": "Do not make validation depend on IR emission or VM construction, and do not rely on filesystem traversal order without normalizing it.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 171,

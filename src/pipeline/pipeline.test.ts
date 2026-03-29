@@ -35,7 +35,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compileSource, inspectModulesForRepl } from "./index.js";
+import {
+  buildModuleGraphForValidation,
+  compileSource,
+  inspectModulesForRepl,
+} from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { serializeQast } from "../qast/serialize.js";
@@ -9588,6 +9592,115 @@ describe("Task 169: expose module metadata and exported symbols to REPL inspecti
         { namespace: "script", name: "start" },
       ],
     });
+  });
+});
+
+describe("Task 170: build a deterministic module graph for validation without requiring runtime artifact emission first", () => {
+  it("builds moduleGraph from expanded artifacts even when no IR units are emitted", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <module name="Shop"/>
+       </module>`,
+    );
+    expect(result.ir).toEqual([]);
+    expect(result.moduleGraph).toEqual([
+      {
+        moduleName: "Game",
+        sourceFile: undefined,
+        exports: [{ namespace: "module", name: "Shop" }],
+        dependencies: [],
+      },
+      {
+        moduleName: "Game.Shop",
+        sourceFile: undefined,
+        exports: [],
+        dependencies: [],
+      },
+    ]);
+  });
+
+  it("records deterministic dependency edges from expandedAst plus compileEnv", async () => {
+    const result = await compileSource(
+      `<module name="Tools">
+         <macro name="__using__">
+           <quote><script name="injected"><text>injected</text></script></quote>
+         </macro>
+         <function name="helper">"ok"</function>
+       </module>
+       <module name="App">
+         <alias as="T" from="Tools"/>
+         <import function="helper" from="T"/>
+         <require module="stdlib"/>
+         <use module="Tools"/>
+         <script name="start"><call script="injected"/></script>
+         <module name="Inner">
+           <script name="run"><text>inner</text></script>
+         </module>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const parsedAst = result.parsedAst as QAst;
+    const expandedAst = result.expandedAst as QAst;
+    const compileEnv = result.compileEnv as Parameters<
+      typeof buildModuleGraphForValidation
+    >[2];
+    expect(
+      buildModuleGraphForValidation(parsedAst, expandedAst, compileEnv),
+    ).toEqual(result.moduleGraph);
+
+    expect(result.moduleGraph).toEqual([
+      {
+        moduleName: "Tools",
+        sourceFile: undefined,
+        exports: [
+          { namespace: "macro", name: "__using__" },
+          { namespace: "function", name: "helper" },
+        ],
+        dependencies: [],
+      },
+      {
+        moduleName: "App",
+        sourceFile: undefined,
+        exports: [
+          { namespace: "script", name: "injected" },
+          { namespace: "script", name: "start" },
+          { namespace: "module", name: "Inner" },
+        ],
+        dependencies: [
+          {
+            kind: "alias",
+            rawTarget: "Tools",
+            resolvedTarget: "Tools",
+            aliasName: "T",
+          },
+          {
+            kind: "import",
+            rawTarget: "T",
+            resolvedTarget: "Tools",
+            symbolName: "helper",
+          },
+          {
+            kind: "require",
+            rawTarget: "stdlib",
+            resolvedTarget: "stdlib",
+          },
+          {
+            kind: "use",
+            rawTarget: "Tools",
+            resolvedTarget: "Tools",
+          },
+        ],
+      },
+      {
+        moduleName: "App.Inner",
+        sourceFile: undefined,
+        exports: [{ namespace: "script", name: "run" }],
+        dependencies: [],
+      },
+    ]);
   });
 });
 
