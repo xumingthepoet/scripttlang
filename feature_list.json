@@ -69,7 +69,7 @@
       "Step 5: Verify builder output survives expand, normalize, and IR lowering unchanged.",
       "Step 6: Run npm run check."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 4,

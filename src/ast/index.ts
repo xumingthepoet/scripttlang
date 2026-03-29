@@ -33,6 +33,16 @@ export interface AstApi {
   ) => unknown;
   readonly escape: (value: unknown) => unknown;
   readonly isAst: (value: unknown) => boolean;
+  // Builder helpers for common core nodes
+  readonly text: (text: string, children?: unknown[]) => unknown;
+  readonly code: (text: string) => unknown;
+  readonly group: (children: unknown[]) => unknown;
+  readonly if_: (when: string, children: unknown[]) => unknown;
+  readonly call: (script: string, children?: unknown[]) => unknown;
+  readonly goto: (script: string) => unknown;
+  readonly attrNode: (name: string) => unknown;
+  readonly fref: (name: string) => unknown;
+  readonly scriptRef: (name: string) => unknown;
 }
 
 function kindWith(astOp: AstOpFn, node: unknown): string {
@@ -114,6 +124,51 @@ function attrsWith(
   return freezeSnapshot(raw) as Readonly<Record<string, unknown>>;
 }
 
+// ─── Builder helpers ─────────────────────────────────────────────────────────
+// Thin wrappers over construct that provide ergonomic, named APIs for common
+// core node kinds. Each builder requires its essential semantic parameter and
+// delegates to the canonical construction path.
+
+function textWith(astOp: AstOpFn, text: string, children?: unknown[]): unknown {
+  return astOp("construct", "text", { text }, children ?? []);
+}
+
+function codeWith(astOp: AstOpFn, text: string): unknown {
+  return astOp("construct", "code", { text }, []);
+}
+
+function groupWith(astOp: AstOpFn, children: unknown[]): unknown {
+  return astOp("construct", "group", {}, children);
+}
+
+function ifWith(astOp: AstOpFn, when: string, children: unknown[]): unknown {
+  return astOp("construct", "if", { when }, children);
+}
+
+function callWith(
+  astOp: AstOpFn,
+  script: string,
+  children?: unknown[],
+): unknown {
+  return astOp("construct", "call", { script }, children ?? []);
+}
+
+function gotoWith(astOp: AstOpFn, script: string): unknown {
+  return astOp("construct", "goto", { script }, []);
+}
+
+function attrNodeWith(astOp: AstOpFn, name: string): unknown {
+  return astOp("construct", "attr", { name }, []);
+}
+
+function frefWith(astOp: AstOpFn, name: string): unknown {
+  return astOp("construct", "fref", { name }, []);
+}
+
+function scriptRefWith(astOp: AstOpFn, name: string): unknown {
+  return astOp("construct", "script_ref", { name }, []);
+}
+
 /**
  * Create a stable public `Ast` helper object bound to a concrete `astOp`.
  *
@@ -135,5 +190,17 @@ export function createAstApi(astOp: AstOpFn): AstApi {
     ) => constructWith(astOp, kind, attrs, children),
     escape: (value: unknown) => escapeWith(astOp, value),
     isAst: (value: unknown) => isAstWith(astOp, value),
+    // Builder helpers
+    text: (text: string, children?: unknown[]) =>
+      textWith(astOp, text, children),
+    code: (text: string) => codeWith(astOp, text),
+    group: (children: unknown[]) => groupWith(astOp, children),
+    if_: (when: string, children: unknown[]) => ifWith(astOp, when, children),
+    call: (script: string, children?: unknown[]) =>
+      callWith(astOp, script, children),
+    goto: (script: string) => gotoWith(astOp, script),
+    attrNode: (name: string) => attrNodeWith(astOp, name),
+    fref: (name: string) => frefWith(astOp, name),
+    scriptRef: (name: string) => scriptRefWith(astOp, name),
   });
 }
