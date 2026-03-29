@@ -109,7 +109,12 @@ import {
   type OriginCompiler,
 } from "../qast/types.js";
 
-import type { EvalCtx, EvalSignal, EvalHandlers } from "./types.js";
+import type {
+  EvalCtx,
+  EvalSignal,
+  EvalHandlers,
+  RuntimeTraceEvent,
+} from "./types.js";
 import { isSignal } from "./types.js";
 export {
   isSignal,
@@ -737,6 +742,16 @@ async function emitRuntimeEvent(
   return result instanceof Promise ? await result : result;
 }
 
+async function emitRuntimeTrace(
+  ctx: EvalCtx,
+  event: RuntimeTraceEvent,
+): Promise<void> {
+  const result = ctx.handlers.traceRuntime?.(event, ctx.env);
+  if (result instanceof Promise) {
+    await result;
+  }
+}
+
 async function applyInputTransform(
   rawInput: string,
   transform: string | null,
@@ -830,16 +845,41 @@ async function continueRuntime(ctx: EvalCtx): Promise<{
     nextCtx = result.ctx;
     if (isSignal(result.value)) {
       if (result.value.type === "input_waiting") {
+        await emitRuntimeTrace(nextCtx, {
+          type: "input_waiting",
+          scriptId: active.scriptId,
+          pc: nextCtx._runtimeFrames?.at(-1)?.pc ?? active.pc,
+          prompt: result.value.prompt,
+        });
         return { value: result.value, ctx: nextCtx };
       }
       if (result.value.type === "end") {
+        await emitRuntimeTrace(nextCtx, {
+          type: "script_exit",
+          scriptId: active.scriptId,
+          depth: nextCtx._runtimeFrames?.length ?? 1,
+          outcome: "end",
+        });
         await emitRuntimeEvent(nextCtx, { type: "end" });
+      } else if (result.value.type === "return") {
+        await emitRuntimeTrace(nextCtx, {
+          type: "script_exit",
+          scriptId: active.scriptId,
+          depth: nextCtx._runtimeFrames?.length ?? 1,
+          outcome: "return",
+        });
       }
       return {
         value: result.value,
         ctx: drainRuntimeScripts(nextCtx),
       };
     }
+    await emitRuntimeTrace(nextCtx, {
+      type: "script_exit",
+      scriptId: active.scriptId,
+      depth: nextCtx._runtimeFrames?.length ?? 1,
+      outcome: "value",
+    });
     nextCtx = exitCurrentRuntimeScript(nextCtx);
     if ((nextCtx._runtimeFrames?.length ?? 0) === 0) {
       return { value: result.value, ctx: nextCtx };
@@ -2072,6 +2112,11 @@ export async function evaluate(
       { ...callerAdvancedCtx, env: callEnv },
       script,
     );
+    await emitRuntimeTrace(callCtx, {
+      type: "script_enter",
+      scriptId: script,
+      depth: callCtx._runtimeFrames?.length ?? 0,
+    });
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
       runtimeScriptBodyNodes(scriptNode),
       callCtx,
@@ -2082,6 +2127,16 @@ export async function evaluate(
         ctx: callResultCtx,
       };
     }
+    await emitRuntimeTrace(callResultCtx, {
+      type: "script_exit",
+      scriptId: script,
+      depth: callResultCtx._runtimeFrames?.length ?? 1,
+      outcome: isSignal(callResult)
+        ? callResult.type === "end"
+          ? "end"
+          : "return"
+        : "value",
+    });
     const callExitedCtx = exitCurrentRuntimeScript(callResultCtx);
     return {
       value: callResult,
@@ -2297,8 +2352,28 @@ export async function evalSeq(
   ctx: EvalCtx,
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   let last: Value | EvalSignal = vNull();
+  const runtimePcBase =
+    ctx.phase === PHASE.RUNTIME ? (ctx._runtimeFrames?.at(-1)?.pc ?? 0) : 0;
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
+    if (ctx.phase === PHASE.RUNTIME && ctx._runtimeFrames?.length) {
+      const active = ctx._runtimeFrames.at(-1)!;
+      await emitRuntimeTrace(ctx, {
+        type: "step",
+        scriptId: active.scriptId,
+        pc: runtimePcBase + index,
+        nodeKind: node.kind,
+        ...(node.meta.sourceFile !== undefined
+          ? { sourceFile: node.meta.sourceFile }
+          : {}),
+        ...(node.meta.span !== undefined
+          ? {
+              line: node.meta.span.start.line,
+              col: node.meta.span.start.col,
+            }
+          : {}),
+      });
+    }
     const { value: nv, ctx: nextCtx } = await evaluate(node, ctx);
     // Unwrap VAst: <quote> returns a GROUP as a VAst value.  Returning
     // VAst(GROUP) here would cause expandNode to skip GROUP's children
@@ -2322,6 +2397,14 @@ export async function evalSeq(
         isText(node) &&
         (node.attrs.get("tag") as string | undefined) === "autosave"
       ) {
+        const active = ctx._runtimeFrames?.at(-1);
+        if (active !== undefined) {
+          await emitRuntimeTrace(ctx, {
+            type: "autosave",
+            scriptId: active.scriptId,
+            pc: active.pc,
+          });
+        }
         const snapshot = buildAutosaveSnapshot(ctx);
         if (snapshot !== undefined) {
           ctx.handlers.emitAutosave?.(snapshot, ctx.env);
@@ -2915,6 +2998,9 @@ export function makeCallableAwareHandlers(
           ...(extraHandlers.emitRuntimeEvent !== undefined
             ? { emitRuntimeEvent: extraHandlers.emitRuntimeEvent }
             : {}),
+          ...(extraHandlers.traceRuntime !== undefined
+            ? { traceRuntime: extraHandlers.traceRuntime }
+            : {}),
           ...(extraHandlers.emitAutosave !== undefined
             ? { emitAutosave: extraHandlers.emitAutosave }
             : {}),
@@ -2957,6 +3043,9 @@ export function makeCallableAwareHandlers(
       : {}),
     ...(extraHandlers.emitRuntimeEvent !== undefined
       ? { emitRuntimeEvent: extraHandlers.emitRuntimeEvent }
+      : {}),
+    ...(extraHandlers.traceRuntime !== undefined
+      ? { traceRuntime: extraHandlers.traceRuntime }
       : {}),
     ...(extraHandlers.emitAutosave !== undefined
       ? { emitAutosave: extraHandlers.emitAutosave }
@@ -3021,6 +3110,11 @@ export async function executeScript(
     _runtimeFrames: Object.freeze([{ scriptId: scriptName, pc: 0 }]),
   };
 
+  await emitRuntimeTrace(runtimeCtx, {
+    type: "script_enter",
+    scriptId: scriptName,
+    depth: runtimeCtx._runtimeFrames?.length ?? 0,
+  });
   return continueRuntime(runtimeCtx);
 }
 

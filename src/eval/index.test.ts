@@ -10071,6 +10071,121 @@ describe("Task 182: resume input by feeding host text back through the stored in
   });
 });
 
+describe("Task 186: lightweight runtime tracing hooks for script execution", () => {
+  it("emits script enter, step, nested call, and input-waiting trace events in execution order", async () => {
+    const traces: Array<Record<string, unknown>> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async (event) => {
+        if (event.type === "input") {
+          return undefined;
+        }
+      },
+      traceRuntime: async (event) => {
+        traces.push({ ...event });
+      },
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before" }),
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.INPUT, { prompt: "> " }),
+    ]);
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "inside" }),
+    ]);
+    const caller = node(QAST_KIND.SCRIPT, { name: "caller" }, [callerBody]);
+    const callee = node(QAST_KIND.SCRIPT, { name: "callee" }, [calleeBody]);
+    const { ctx: afterCaller } = await evaluate(caller, compileCtx);
+    const { ctx: afterCompile } = await evaluate(callee, afterCaller);
+
+    const suspended = await executeScript(afterCompile.env, "caller", handlers);
+    expect(isSignal(suspended.value)).toBe(true);
+    if (isSignal(suspended.value)) {
+      expect(suspended.value.type).toBe("input_waiting");
+    }
+
+    expect(traces).toEqual([
+      { type: "script_enter", scriptId: "caller", depth: 1 },
+      {
+        type: "step",
+        scriptId: "caller",
+        pc: 0,
+        nodeKind: "text",
+        line: 1,
+        col: 1,
+      },
+      {
+        type: "step",
+        scriptId: "caller",
+        pc: 1,
+        nodeKind: "call",
+        line: 1,
+        col: 1,
+      },
+      { type: "script_enter", scriptId: "callee", depth: 2 },
+      {
+        type: "step",
+        scriptId: "callee",
+        pc: 0,
+        nodeKind: "text",
+        line: 1,
+        col: 1,
+      },
+      {
+        type: "script_exit",
+        scriptId: "callee",
+        depth: 2,
+        outcome: "value",
+      },
+      {
+        type: "step",
+        scriptId: "caller",
+        pc: 2,
+        nodeKind: "input",
+        line: 1,
+        col: 1,
+      },
+      {
+        type: "input_waiting",
+        scriptId: "caller",
+        pc: 2,
+        prompt: "> ",
+      },
+    ]);
+  });
+
+  it("emits an autosave trace event at the committed snapshot boundary", async () => {
+    const traces: Array<Record<string, unknown>> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitAutosave: () => {},
+      traceRuntime: async (event) => {
+        traces.push({ ...event });
+      },
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.TEXT, { text: "after" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "checkpoint" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    await executeScript(afterCompile.env, "checkpoint", handlers);
+
+    expect(traces).toContainEqual({
+      type: "autosave",
+      scriptId: "checkpoint",
+      pc: 1,
+    });
+  });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Task 104: Surface runtime evaluation errors with script ids, source spans,
 // and stack context.

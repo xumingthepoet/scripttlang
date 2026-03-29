@@ -5985,3 +5985,15 @@ Verification:
 - npx vitest run src/ir/save.test.ts src/eval/index.test.ts --testNamePattern='Task 185|Task 178|Task 179|Task 180|Task 184'
 - npm run check
 Next Claude round should focus on: Task 186 - produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger.
+
+Session 9 (continued 27): Complete Task 186
+Date: 2026-03-29
+
+Completed task: Task 186 - produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger
+What changed:
+- added an optional `traceRuntime` hook that reports script enter/exit, per-step execution, input suspension, and autosave boundaries without changing runtime semantics.
+- threaded the tracing hook through direct script execution, nested `<call>` execution, and callable-aware handlers so later tooling can observe one shared runtime path.
+Verification:
+- npx vitest run src/eval/index.test.ts --testNamePattern='Task 186|Task 181|Task 182|Task 180'
+- npm run check
+Next Claude round should focus on: Task 187 - keep IR and runtime serialization formats stable enough for golden-file regression tests.

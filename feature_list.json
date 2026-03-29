@@ -2407,7 +2407,7 @@
     ],
     "implementation_approach": "Add optional runtime tracing hooks around VM step transitions, emitted instructions, and key state changes so debugging can piggyback on stable IR labels and spans without a full debugger.",
     "cautions": "Do not entangle tracing with core semantics, and do not require tracing to be enabled for normal execution or save/resume correctness.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 187,

@@ -86,6 +86,39 @@ export type RuntimeEvent =
       readonly type: "end";
     };
 
+export type RuntimeTraceEvent =
+  | {
+      readonly type: "script_enter";
+      readonly scriptId: string;
+      readonly depth: number;
+    }
+  | {
+      readonly type: "step";
+      readonly scriptId: string;
+      readonly pc: number;
+      readonly nodeKind: string;
+      readonly sourceFile?: string;
+      readonly line?: number;
+      readonly col?: number;
+    }
+  | {
+      readonly type: "input_waiting";
+      readonly scriptId: string;
+      readonly pc: number;
+      readonly prompt: string;
+    }
+  | {
+      readonly type: "autosave";
+      readonly scriptId: string;
+      readonly pc: number;
+    }
+  | {
+      readonly type: "script_exit";
+      readonly scriptId: string;
+      readonly depth: number;
+      readonly outcome: "value" | "return" | "end";
+    };
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Capabilities — which node kinds are allowed per phase
 // ─────────────────────────────────────────────────────────────────────────────
@@ -294,6 +327,17 @@ export interface EvalHandlers {
     event: RuntimeEvent,
     env: Env,
   ) => void | string | Promise<void | string>;
+
+  /**
+   * Emit optional runtime trace events for debugging and lightweight logs.
+   *
+   * These events must remain observational only: they describe VM/script
+   * progress but must not be required for normal execution or save/resume.
+   */
+  readonly traceRuntime?: (
+    event: RuntimeTraceEvent,
+    env: Env,
+  ) => void | Promise<void>;
 
   /**
    * Emit a save snapshot when runtime autosave reaches the committed boundary.
