@@ -190,6 +190,32 @@ const ALLOWED_ATTRS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [QAST_KIND.FILE, new Set()],
 ]);
 
+/** Required attribute names per node kind.
+ *
+ * These are semantic requirements checked by validation even when the parser
+ * accepted the XML shape. Missing required attrs should be reported before the
+ * evaluator or expander tries to interpret the node. */
+const REQUIRED_ATTRS: ReadonlyMap<string, readonly string[]> = new Map([
+  [QAST_KIND.MODULE, ["name"]],
+  [QAST_KIND.SCRIPT, ["name"]],
+  [QAST_KIND.FUNCTION, ["name"]],
+  [QAST_KIND.MACRO, ["name"]],
+  [QAST_KIND.ATTR, ["name"]],
+  [QAST_KIND.VAR, ["name"]],
+  [QAST_KIND.TEMP, ["name"]],
+  [QAST_KIND.IF, ["when"]],
+  [QAST_KIND.WHILE, ["when"]],
+  [QAST_KIND.FOR_EACH, ["as", "from"]],
+  [QAST_KIND.INPUT, ["bind", "prompt"]],
+  [QAST_KIND.CALL, ["script"]],
+  [QAST_KIND.GOTO, ["script"]],
+  [QAST_KIND.ALIAS, ["as", "from"]],
+  [QAST_KIND.IMPORT, ["function", "from"]],
+  [QAST_KIND.REQUIRE, ["module"]],
+  [QAST_KIND.USE, ["module"]],
+  [QAST_KIND.UNQUOTE, ["code"]],
+]);
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Error helpers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -262,6 +288,15 @@ function unexpectedAttr(node: QAst, attrName: string): ValidationError {
   };
 }
 
+function missingRequiredAttr(node: QAst, attrName: string): ValidationError {
+  return {
+    message: `missing required attribute "${attrName}" on <${node.kind}>`,
+    nodeId: node.id,
+    kind: node.kind,
+    span: locOf(node),
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Attribute validation
 // ─────────────────────────────────────────────────────────────────────────────
@@ -275,9 +310,16 @@ function unexpectedAttr(node: QAst, attrName: string): ValidationError {
  *  @param errors Accumulator to push validation errors into. */
 function validateAttrs(node: QAst, errors: ValidationError[]): void {
   const allowed = ALLOWED_ATTRS.get(node.kind);
+  const required = REQUIRED_ATTRS.get(node.kind) ?? [];
   // If we don't have a defined allowed set for this kind, skip validation.
   // This guards against future node kinds that haven't been catalogued yet.
   if (!allowed) return;
+
+  for (const attrName of required) {
+    if (!node.attrs.has(attrName)) {
+      errors.push(missingRequiredAttr(node, attrName));
+    }
+  }
 
   for (const attrName of node.attrs.keys()) {
     if (!allowed.has(attrName)) {

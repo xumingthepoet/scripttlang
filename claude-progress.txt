@@ -6045,3 +6045,15 @@ Verification:
 - npx vitest run src/validate/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 165|quote inside function body|quote/unquote placement rules'
 - npm run check
 Next Claude round should focus on: Task 191 - report illegal attribute names and missing required attributes with node-aware messages.
+
+Session 9 (continued 32): Complete Task 191
+Date: 2026-03-29
+
+Completed task: Task 191 - report illegal attribute names and missing required attributes with node-aware messages
+What changed:
+- added required-attribute validation alongside the existing allowed-attribute schema, so node-aware missing-attr diagnostics are emitted before evaluation.
+- stopped the pipeline after parsed-AST validation errors, which keeps missing-attr failures from duplicating later as generic eval exceptions.
+Verification:
+- npx vitest run src/validate/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='attribute validation|missing required attrs surface'
+- npm run check
+Next Claude round should focus on: Task 192 - report unresolved variable, function, macro, script, and module names with lookup-context details.

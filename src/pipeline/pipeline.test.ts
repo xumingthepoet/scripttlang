@@ -667,6 +667,21 @@ describe("compileSource: diagnostics", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]!.message).toContain("missingName");
   });
+
+  it("missing required attrs surface as validator diagnostics without duplicate eval errors", async () => {
+    const result = await compileSource(
+      `<module><script name="main"/></module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+
+    expect(errors).toEqual([
+      expect.objectContaining({
+        message: 'missing required attribute "name" on <module>',
+      }),
+    ]);
+    expect(result.compileEnv).toBeNull();
+    expect(result.expandedAst).toBeNull();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -6184,7 +6199,7 @@ describe("Task 109: parse→QAST→expand→normalize→IR flow — expansion st
 
   it("normalizedAst has no directive nodes (alias/import/require/use)", async () => {
     const result = await compileSource(
-      `<alias as="X" from="M"/><import from="M" fn="f"/><module name="M"/>`,
+      `<module name="M"><function name="f">1</function></module><alias as="X" from="M"/><import function="f" from="M"/>`,
     );
     const normalized = result.normalizedAst as QAst;
     expect(countDirectiveNodes(normalized)).toBe(0);

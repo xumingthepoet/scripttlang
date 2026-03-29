@@ -1364,6 +1364,70 @@ describe("validateQast — attribute validation (Task 43)", () => {
     expect(errors).toHaveLength(0);
   });
 
+  // ── Negative: missing required attributes produce node-aware errors ────────
+
+  it("rejects a module without the required 'name' attr", () => {
+    const m = node(QAST_KIND.MODULE, {}, [], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      `missing required attribute "name" on <${QAST_KIND.MODULE}>`,
+    );
+  });
+
+  it("rejects for_each when both required attrs are missing", () => {
+    const cb = compileBlock([node(QAST_KIND.FOR_EACH, {}, [], 1)], 0);
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(2);
+    expect(errors.map((error) => error.message)).toEqual([
+      `missing required attribute "as" on <${QAST_KIND.FOR_EACH}>`,
+      `missing required attribute "from" on <${QAST_KIND.FOR_EACH}>`,
+    ]);
+  });
+
+  it("rejects input without the required 'prompt' attr", () => {
+    const s = script(
+      "main",
+      [node(QAST_KIND.INPUT, { bind: "answer" }, [], 1)],
+      0,
+    );
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      `missing required attribute "prompt" on <${QAST_KIND.INPUT}>`,
+    );
+  });
+
+  it("rejects call without the required 'script' attr", () => {
+    const s = script("main", [node(QAST_KIND.CALL, {}, [], 1)], 0);
+    const errors = validateQast(s);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      `missing required attribute "script" on <${QAST_KIND.CALL}>`,
+    );
+  });
+
+  it("rejects use without the required 'module' attr", () => {
+    const m = mod("M", [node(QAST_KIND.USE, {}, [], 1)], 0);
+    const errors = validateQast(m);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      `missing required attribute "module" on <${QAST_KIND.USE}>`,
+    );
+  });
+
+  it("rejects unquote without the required 'code' attr", () => {
+    const cb = compileBlock(
+      [node(QAST_KIND.QUOTE, {}, [node(QAST_KIND.UNQUOTE, {}, [], 2)], 1)],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      `missing required attribute "code" on <${QAST_KIND.UNQUOTE}>`,
+    );
+  });
+
   // ── Negative: unexpected attribute produces deterministic error ─────────────
 
   it("rejects an unexpected 'foo' attr on module (only 'name' is valid)", () => {

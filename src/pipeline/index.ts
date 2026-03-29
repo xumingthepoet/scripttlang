@@ -2270,6 +2270,19 @@ async function compileParsedAst(
       offset: ve.span.offset,
     });
   }
+  if (validationErrors.some((ve) => (ve.severity ?? "error") === "error")) {
+    return {
+      sourceFile: sourcePath,
+      parsedAst,
+      expandedAst: null,
+      compileEnv: null,
+      normalizedAst: null,
+      ir: [],
+      moduleGraph: Object.freeze([]),
+      moduleMeta: Object.freeze([]),
+      diagnostics,
+    };
+  }
 
   // ── Stage 4: Compile evaluation (execute file top-level as compile block) ─
   // Per goal.txt §7.3 and §10.1: the file top-level is a compile block.

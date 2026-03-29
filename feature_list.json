@@ -2472,7 +2472,7 @@
     ],
     "implementation_approach": "Drive illegal-attribute and missing-required-attribute diagnostics from the per-node attribute schema so messages stay deterministic and node-aware across all phases.",
     "cautions": "Do not rely on parser-level fallback for semantic attribute errors, and do not emit duplicate diagnostics for the same missing or illegal attribute.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 192,
