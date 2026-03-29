@@ -41,7 +41,8 @@ export type EvalSignal =
   | { readonly type: "break"; readonly label?: string }
   | { readonly type: "continue"; readonly label?: string }
   | { readonly type: "return"; readonly value: Value }
-  | { readonly type: "end" };
+  | { readonly type: "end" }
+  | { readonly type: "input_waiting"; readonly prompt: string };
 
 /** True when the result is a control-flow signal (break/continue/return/end). */
 export function isSignal(v: EvalSignal | Value): v is EvalSignal {
@@ -52,7 +53,8 @@ export function isSignal(v: EvalSignal | Value): v is EvalSignal {
     (v.type === "break" ||
       v.type === "continue" ||
       v.type === "return" ||
-      v.type === "end")
+      v.type === "end" ||
+      v.type === "input_waiting")
   );
 }
 
@@ -64,6 +66,25 @@ export function signalValue(v: EvalSignal | Value): Value {
   }
   return v;
 }
+
+export type RuntimeFrameCursor = {
+  readonly scriptId: string;
+  readonly pc: number;
+};
+
+export type RuntimeEvent =
+  | {
+      readonly type: "text";
+      readonly text: string;
+      readonly tag?: string;
+    }
+  | {
+      readonly type: "input";
+      readonly prompt: string;
+    }
+  | {
+      readonly type: "end";
+    };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Capabilities — which node kinds are allowed per phase
@@ -263,6 +284,18 @@ export interface EvalHandlers {
   ) => Promise<string>;
 
   /**
+   * Emit one of the public runtime host events.
+   *
+   * This is the narrow host-adapter surface defined by goal.txt §27:
+   * Text, Input, and End only. For Input events, the host may either return a
+   * raw text string immediately or return undefined to suspend and resume later.
+   */
+  readonly emitRuntimeEvent?: (
+    event: RuntimeEvent,
+    env: Env,
+  ) => void | string | Promise<void | string>;
+
+  /**
    * Emit a save snapshot when runtime autosave reaches the committed boundary.
    *
    * This hook is distinct from the public Text/Input/End runtime events: it is
@@ -371,4 +404,13 @@ export interface EvalCtx {
     readonly scriptId: string;
     readonly pc: number;
   }[];
+
+  /**
+   * Internal pending input continuation state for suspend/resume.
+   */
+  readonly _pendingInput?: {
+    readonly bind: string;
+    readonly transform: string | null;
+    readonly prompt: string;
+  };
 }

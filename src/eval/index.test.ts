@@ -103,6 +103,7 @@ import {
   RUNTIME_CAPABILITIES,
   EvalCodeError,
   executeScript,
+  resumeRuntimeInput,
 } from "./index.js";
 import type { EvalHandlers } from "./types.js";
 
@@ -6983,6 +6984,42 @@ describe("Task 72: One eval() core serves all execution contexts", () => {
     expect(fileFrame.vars.has("counter")).toBe(true);
   });
 
+  it("Task 181: runtime host adapter receives only Text, Input, and End events", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async (event) => {
+        events.push({ ...event });
+        if (event.type === "input") {
+          return "Ada";
+        }
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "before" }),
+      node(QAST_KIND.INPUT, { bind: "name", prompt: "Name?" }),
+      node(QAST_KIND.END),
+      node(QAST_KIND.TEXT, { text: "after" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "main" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    const { value } = await executeScript(afterCompile.env, "main", handlers);
+
+    expect(isSignal(value)).toBe(true);
+    if (isSignal(value)) expect(value.type).toBe("end");
+    expect(events).toEqual([
+      { type: "text", text: "before", tag: undefined },
+      { type: "input", prompt: "Name?" },
+      { type: "end" },
+    ]);
+  });
+
   // ── Task 103: Thin wrappers over the shared evaluator core ───────────────────────
 
   it("makeCompileCtx and makeRuntimeCtx differ only by phase and capabilities — same evaluate()", async () => {
@@ -9859,6 +9896,101 @@ describe("Task 88: emitInput — input suspend/resume with host-provided text", 
     await expect(evaluate(inputNode, ctx)).rejects.toThrow(
       "Host input collection failed",
     );
+  });
+});
+
+describe("Task 182: resume input by feeding host text back through the stored input transform and runtime frame binding", () => {
+  it("suspends on input and resumes through the stored transform and bind target", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env) => {
+        if (code === "input.trim()") {
+          const input = getValue(env, "input");
+          return typeof input === "string" ? vString(input.trim()) : vNull();
+        }
+        if (code === "name") {
+          return getValue(env, "name") ?? vNull();
+        }
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async (event) => {
+        events.push({ ...event });
+      },
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.INPUT, {
+        bind: "name",
+        prompt: "Name?",
+        transform: "input.trim()",
+      }),
+      node(QAST_KIND.CODE, { text: "name" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "main" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    const suspended = await executeScript(afterCompile.env, "main", handlers);
+    expect(isSignal(suspended.value)).toBe(true);
+    if (isSignal(suspended.value)) {
+      expect(suspended.value.type).toBe("input_waiting");
+      expect(suspended.value.prompt).toBe("Name?");
+    }
+
+    const resumed = await resumeRuntimeInput(suspended.ctx, "  Alice  ");
+    expect(resumed.value).toBe("Alice");
+    expect(events).toEqual([{ type: "input", prompt: "Name?" }]);
+  });
+
+  it("resumes a suspended callee input and continues the caller from the stored runtime frame", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string, env) => {
+        if (code === "input.toUpperCase()") {
+          const input = getValue(env, "input");
+          return typeof input === "string"
+            ? vString(input.toUpperCase())
+            : vNull();
+        }
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async (event) => {
+        events.push({ ...event });
+      },
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.TEXT, { text: "after" }),
+    ]);
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.INPUT, {
+        bind: "answer",
+        prompt: "> ",
+        transform: "input.toUpperCase()",
+      }),
+    ]);
+    const caller = node(QAST_KIND.SCRIPT, { name: "caller" }, [callerBody]);
+    const callee = node(QAST_KIND.SCRIPT, { name: "callee" }, [calleeBody]);
+    const { ctx: afterCaller } = await evaluate(caller, compileCtx);
+    const { ctx: afterCompile } = await evaluate(callee, afterCaller);
+
+    const suspended = await executeScript(afterCompile.env, "caller", handlers);
+    expect(isSignal(suspended.value)).toBe(true);
+    if (isSignal(suspended.value)) {
+      expect(suspended.value.type).toBe("input_waiting");
+      expect(suspended.value.prompt).toBe("> ");
+    }
+
+    const resumed = await resumeRuntimeInput(suspended.ctx, "ok");
+    expect(resumed.value).toBe("after");
+    expect(events).toEqual([
+      { type: "input", prompt: "> " },
+      { type: "text", text: "after", tag: undefined },
+    ]);
   });
 });
 

@@ -5934,3 +5934,18 @@ Verification:
 - npx vitest run src/eval/index.test.ts --testNamePattern='Task 86|Task 94|Task 95|Task 180'
 - npm run check
 Next Claude round should focus on: Task 181 - expose only Text, Input, and End runtime events to the host adapter.
+
+Session 9 (continued 23): Complete Tasks 181-182
+Date: 2026-03-29
+
+Completed tasks:
+- Task 181 - expose only Text, Input, and End runtime events to the host adapter
+- Task 182 - resume input by feeding host text back through the stored input transform and runtime frame binding
+What changed:
+- added a narrow `RuntimeEvent` host surface alongside the existing low-level handlers so runtime host adapters can observe only `text`, `input`, and `end`.
+- added suspend/resume support for runtime input by storing pending bind/transform context in the runtime ctx and resuming execution with host text through the shared evaluator semantics, including nested script-call frames.
+- aligned runtime script execution with direct script-body sequencing so autosave/input pc tracking and resumed execution use the same body sequence instead of the outer compile-block wrapper.
+Verification:
+- npx vitest run src/eval/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 181|Task 182|Task 180|Task 102|Task 88|Task 86'
+- npm run check
+Next Claude round should focus on: Task 183 - keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.

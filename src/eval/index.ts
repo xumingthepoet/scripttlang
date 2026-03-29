@@ -716,6 +716,138 @@ function buildAutosaveSnapshot(ctx: EvalCtx) {
   });
 }
 
+function runtimeScriptBodyNodes(scriptNode: QAst): readonly QAst[] {
+  if (
+    scriptNode.children.length === 1 &&
+    isCompileBlock(scriptNode.children[0]!)
+  ) {
+    return scriptNode.children[0]!.children;
+  }
+  return scriptNode.children;
+}
+
+async function emitRuntimeEvent(
+  ctx: EvalCtx,
+  event:
+    | { readonly type: "text"; readonly text: string; readonly tag?: string }
+    | { readonly type: "input"; readonly prompt: string }
+    | { readonly type: "end" },
+): Promise<void | string> {
+  const result = ctx.handlers.emitRuntimeEvent?.(event, ctx.env);
+  return result instanceof Promise ? await result : result;
+}
+
+async function applyInputTransform(
+  rawInput: string,
+  transform: string | null,
+  ctx: EvalCtx,
+): Promise<Value> {
+  if (transform === null) {
+    return vString(rawInput);
+  }
+  const inputEnv = setTemp(ctx.env, "input", vString(rawInput));
+  const transformed = ctx.handlers.evalCode(transform, inputEnv);
+  return transformed instanceof Promise ? await transformed : transformed;
+}
+
+function withPendingInput(
+  ctx: EvalCtx,
+  prompt: string,
+  bind: string,
+  transform: string | null,
+): EvalCtx {
+  return {
+    ...ctx,
+    _pendingInput: Object.freeze({
+      prompt,
+      bind,
+      transform,
+    }),
+  };
+}
+
+function clearPendingInput(ctx: EvalCtx): EvalCtx {
+  if (ctx._pendingInput === undefined) return ctx;
+  return {
+    ...ctx,
+    _pendingInput: undefined,
+  };
+}
+
+function exitCurrentRuntimeScript(ctx: EvalCtx): EvalCtx {
+  let env = ctx.env;
+  while (env.frames.length > 1) {
+    const top = currentFrame(env);
+    env = popFrame(env);
+    if (top.frameType === FRAME_TYPE.SCRIPT) {
+      break;
+    }
+  }
+  const withoutFrame = popRuntimeFrame({
+    ...ctx,
+    env,
+  });
+  const nextScriptId = withoutFrame._runtimeFrames?.at(-1)?.scriptId;
+  const nextScriptDef =
+    nextScriptId !== undefined
+      ? getScriptDefinition(withoutFrame.env, nextScriptId)
+      : undefined;
+  return {
+    ...withoutFrame,
+    env: setModuleContext(withoutFrame.env, nextScriptDef?.moduleRef ?? null),
+  };
+}
+
+function drainRuntimeScripts(ctx: EvalCtx): EvalCtx {
+  let next = ctx;
+  while ((next._runtimeFrames?.length ?? 0) > 0) {
+    next = exitCurrentRuntimeScript(next);
+  }
+  return next;
+}
+
+async function continueRuntime(ctx: EvalCtx): Promise<{
+  value: Value | EvalSignal;
+  ctx: EvalCtx;
+}> {
+  let nextCtx = clearPendingInput(ctx);
+  while ((nextCtx._runtimeFrames?.length ?? 0) > 0) {
+    const active = nextCtx._runtimeFrames!.at(-1)!;
+    const scriptDef = getScriptDefinition(nextCtx.env, active.scriptId);
+    if (!scriptDef) {
+      throw new Error(
+        `[runtime] cannot resume script "${active.scriptId}"; no script with this name is registered`,
+      );
+    }
+    const runCtx: EvalCtx = {
+      ...nextCtx,
+      env: setModuleContext(nextCtx.env, scriptDef.moduleRef),
+    };
+    const result = await evalSeq(
+      runtimeScriptBodyNodes(scriptDef.node).slice(active.pc),
+      runCtx,
+    );
+    nextCtx = result.ctx;
+    if (isSignal(result.value)) {
+      if (result.value.type === "input_waiting") {
+        return { value: result.value, ctx: nextCtx };
+      }
+      if (result.value.type === "end") {
+        await emitRuntimeEvent(nextCtx, { type: "end" });
+      }
+      return {
+        value: result.value,
+        ctx: drainRuntimeScripts(nextCtx),
+      };
+    }
+    nextCtx = exitCurrentRuntimeScript(nextCtx);
+    if ((nextCtx._runtimeFrames?.length ?? 0) === 0) {
+      return { value: result.value, ctx: nextCtx };
+    }
+  }
+  return { value: vNull(), ctx: nextCtx };
+}
+
 function shouldCollapseCompileCodeError(
   ctx: EvalCtx,
   node: QAst,
@@ -1458,7 +1590,7 @@ export async function evaluate(
       };
     }
     const { value: lv, ctx: scriptResultCtx } = await evalSeq(
-      node.children,
+      runtimeScriptBodyNodes(node),
       scriptCtx,
     );
     return {
@@ -1827,7 +1959,11 @@ export async function evaluate(
     // The tag (e.g. "autosave") is preserved from the normalized AST and passed
     // to the host handler so it can interpret the tag (e.g. trigger save API).
     const tag = node.attrs.get("tag") as string | undefined;
-    ctx.handlers.emitText?.(textValue, tag, ctx.env);
+    if (ctx.handlers.emitRuntimeEvent !== undefined) {
+      await emitRuntimeEvent(ctx, { type: "text", text: textValue, tag });
+    } else {
+      ctx.handlers.emitText?.(textValue, tag, ctx.env);
+    }
     return { value: vString(textValue), ctx };
   }
 
@@ -1849,7 +1985,22 @@ export async function evaluate(
     //   The children represent the transform expression (e.g. <input>name.to_upper()</input>).
     //   This provides a synchronous transform path when no host input handler exists.
     let inputValue: Value;
-    if (ctx.handlers.emitInput != null) {
+    if (ctx.handlers.emitRuntimeEvent != null) {
+      const transform =
+        (node.attrs.get("transform") as string | undefined) ?? null;
+      const hostInput = await emitRuntimeEvent(ctx, {
+        type: "input",
+        prompt,
+      });
+      if (typeof hostInput === "string") {
+        inputValue = await applyInputTransform(hostInput, transform, ctx);
+      } else {
+        return {
+          value: { type: "input_waiting", prompt },
+          ctx: withPendingInput(ctx, prompt, bind, transform),
+        };
+      }
+    } else if (ctx.handlers.emitInput != null) {
       const transform =
         (node.attrs.get("transform") as string | undefined) ?? null;
       const rawInput = await ctx.handlers.emitInput(prompt, transform, ctx.env);
@@ -1922,16 +2073,16 @@ export async function evaluate(
       script,
     );
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
-      scriptNode.children,
+      runtimeScriptBodyNodes(scriptNode),
       callCtx,
     );
-    const callExitedCtx = popRuntimeFrame({
-      ...callResultCtx,
-      env:
-        currentFrame(callResultCtx.env).frameType === FRAME_TYPE.SCRIPT
-          ? popFrame(callResultCtx.env)
-          : callResultCtx.env,
-    });
+    if (isSignal(callResult) && callResult.type === "input_waiting") {
+      return {
+        value: callResult,
+        ctx: callResultCtx,
+      };
+    }
+    const callExitedCtx = exitCurrentRuntimeScript(callResultCtx);
     return {
       value: callResult,
       ctx: {
@@ -2761,6 +2912,9 @@ export function makeCallableAwareHandlers(
           ...(extraHandlers.emitInput !== undefined
             ? { emitInput: extraHandlers.emitInput }
             : {}),
+          ...(extraHandlers.emitRuntimeEvent !== undefined
+            ? { emitRuntimeEvent: extraHandlers.emitRuntimeEvent }
+            : {}),
           ...(extraHandlers.emitAutosave !== undefined
             ? { emitAutosave: extraHandlers.emitAutosave }
             : {}),
@@ -2800,6 +2954,9 @@ export function makeCallableAwareHandlers(
       : {}),
     ...(extraHandlers.emitInput !== undefined
       ? { emitInput: extraHandlers.emitInput }
+      : {}),
+    ...(extraHandlers.emitRuntimeEvent !== undefined
+      ? { emitRuntimeEvent: extraHandlers.emitRuntimeEvent }
       : {}),
     ...(extraHandlers.emitAutosave !== undefined
       ? { emitAutosave: extraHandlers.emitAutosave }
@@ -2864,18 +3021,35 @@ export async function executeScript(
     _runtimeFrames: Object.freeze([{ scriptId: scriptName, pc: 0 }]),
   };
 
-  // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
-  // commit side effects, and propagate signals (return/end/goto/break/continue).
-  const result = await evalSeq(scriptDef.node.children, runtimeCtx);
-  const exitedCtx = popRuntimeFrame({
-    ...result.ctx,
-    env:
-      currentFrame(result.ctx.env).frameType === FRAME_TYPE.SCRIPT
-        ? popFrame(result.ctx.env)
-        : result.ctx.env,
-  });
-  return {
-    value: result.value,
-    ctx: exitedCtx,
-  };
+  return continueRuntime(runtimeCtx);
+}
+
+export async function resumeRuntimeInput(
+  ctx: EvalCtx,
+  hostText: string,
+): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
+  if (ctx.phase !== PHASE.RUNTIME) {
+    throw new Error("[runtime] cannot resume input outside runtime phase");
+  }
+  if (ctx._pendingInput === undefined) {
+    throw new Error("[runtime] cannot resume input; no pending input context");
+  }
+  if (ctx._runtimeFrames === undefined || ctx._runtimeFrames.length === 0) {
+    throw new Error("[runtime] cannot resume input; no active runtime frame");
+  }
+  const inputValue = await applyInputTransform(
+    hostText,
+    ctx._pendingInput.transform,
+    ctx,
+  );
+  let nextCtx = clearPendingInput(ctx);
+  if (ctx._pendingInput.bind.length > 0) {
+    nextCtx = {
+      ...nextCtx,
+      env: setTemp(nextCtx.env, ctx._pendingInput.bind, inputValue),
+    };
+  }
+  const currentPc = nextCtx._runtimeFrames.at(-1)!.pc;
+  nextCtx = advanceRuntimePc(nextCtx, currentPc + 1);
+  return continueRuntime(nextCtx);
 }

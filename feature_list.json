@@ -2335,7 +2335,7 @@
     ],
     "implementation_approach": "Keep the host adapter surface intentionally small by exposing only Text, Input, and End events from the VM, with all richer narrative constructs already macro-expanded away before runtime.",
     "cautions": "Do not leak internal instruction traces or choice-specific events to the host adapter, and do not let host callbacks depend on non-core runtime nodes.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 182,
@@ -2348,7 +2348,7 @@
     ],
     "implementation_approach": "Persist the minimal input continuation context in runtime state and resume by feeding host text back through the stored transform/bind path inside the same VM semantics used for normal input.",
     "cautions": "Do not rerun earlier script instructions when resuming input, and do not drop the original bind target or transform source.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 183,
