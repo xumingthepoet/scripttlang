@@ -5861,3 +5861,15 @@ Verification:
 - npx vitest run src/ir/ir.test.ts --testNamePattern='Task 174|control flow|instruction structure'
 - npm run check
 Next Claude round should focus on: Task 175 - emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering.
+
+Session 9 (continued 17): Complete Task 175
+Date: 2026-03-29
+
+Completed task: Task 175 - emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering
+What changed:
+- added explicit IR sequence regressions that lock the flattened instruction order for text/input/call/goto/return/end/group lowering.
+- added deterministic control-flow sequence checks so repeated compiles emit the same label IDs, branch targets, and loop back-edges for if/while lowering.
+Verification:
+- npx vitest run src/ir/ir.test.ts --testNamePattern='Task 175|Task 174|control flow|ScriptUnit structure'
+- npm run check
+Next Claude round should focus on: Task 176 - compile literal text segments and interpolation segments into runtime-ready output instructions.

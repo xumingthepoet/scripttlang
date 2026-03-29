@@ -495,6 +495,103 @@ describe("lowerToIr: ScriptUnit structure", () => {
   });
 });
 
+describe("Task 175: emit deterministic instruction sequences for core runtime nodes", () => {
+  function summarizeInstructions(unit: ScriptUnit) {
+    return unit.instructions.map((instr) => {
+      switch (instr.kind) {
+        case "text":
+          return {
+            kind: instr.kind,
+            text: instr.text,
+            interpolations: [...instr.interpolations],
+            tag: instr.tag,
+          };
+        case "input":
+          return {
+            kind: instr.kind,
+            bind: instr.bind,
+            prompt: instr.prompt,
+            transform: instr.transform,
+          };
+        case "call":
+        case "goto":
+          return { kind: instr.kind, script: instr.script };
+        case "return":
+          return { kind: instr.kind, code: instr.code };
+        case "end":
+          return { kind: instr.kind };
+        case "if":
+          return {
+            kind: instr.kind,
+            when: instr.when,
+            falseLabel: instr.falseLabel,
+          };
+        case "label":
+          return { kind: instr.kind, id: instr.id };
+        default:
+          return { kind: instr.kind };
+      }
+    });
+  }
+
+  it("produces a stable flattened sequence for text, input, call, goto, return, end, and group", () => {
+    const xml = `<module name="M">
+      <script name="s1">
+        <group>
+          <text tag="intro">Hello</text>
+          <input bind="name" prompt="Name?">name.trim()</input>
+          <call script="@M.s2"/>
+          <goto script="@M.s3"/>
+          <return code="42"/>
+          <end/>
+        </group>
+      </script>
+    </module>`;
+
+    const first = summarizeInstructions(getScript(xml));
+    const second = summarizeInstructions(getScript(xml));
+
+    expect(first).toEqual(second);
+    expect(first).toEqual([
+      { kind: "text", text: "Hello", interpolations: [], tag: "intro" },
+      {
+        kind: "input",
+        bind: "name",
+        prompt: "Name?",
+        transform: "name.trim()",
+      },
+      { kind: "call", script: "@M.s2" },
+      { kind: "goto", script: "@M.s3" },
+      { kind: "return", code: "42" },
+      { kind: "end" },
+    ]);
+  });
+
+  it("produces a stable control-flow sequence for if and while lowering", () => {
+    const xml = `<module name="M">
+      <script name="s1">
+        <if when="flag"><text>yes</text></if>
+        <while when="keepGoing"><text>loop</text></while>
+      </script>
+    </module>`;
+
+    const first = summarizeInstructions(getScript(xml));
+    const second = summarizeInstructions(getScript(xml));
+
+    expect(first).toEqual(second);
+    expect(first).toEqual([
+      { kind: "if", when: "flag", falseLabel: 2 },
+      { kind: "text", text: "yes", interpolations: [], tag: null },
+      { kind: "label", id: 2 },
+      { kind: "label", id: 3 },
+      { kind: "if", when: "keepGoing", falseLabel: 7 },
+      { kind: "text", text: "loop", interpolations: [], tag: null },
+      { kind: "goto", script: "__ir_label_3" },
+      { kind: "label", id: 7 },
+    ]);
+  });
+});
+
 // lowerToIr: module-level var declarations are collected as ScriptUnit globals
 // Per goal.txt §11.3: var is a module-level runtime global.
 // var declarations appear at file/module level, not inside scripts.

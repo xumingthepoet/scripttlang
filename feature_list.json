@@ -2250,7 +2250,7 @@
     ],
     "implementation_approach": "Finish lowering helpers for text, input, call, goto, return, end, if, while, and group so each construct emits a deterministic instruction sequence with stable labels and spans.",
     "cautions": "Do not hide construct semantics in ad-hoc runtime branches after lowering, and do not let label naming or instruction ordering vary between equivalent builds.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 176,
