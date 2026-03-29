@@ -682,6 +682,34 @@ describe("compileSource: diagnostics", () => {
     expect(result.compileEnv).toBeNull();
     expect(result.expandedAst).toBeNull();
   });
+
+  it("unresolved bare value references in <code> report value-scope lookup context", async () => {
+    const result = await compileSource(
+      `<module name="M"><code>missing_value + 1</code></module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+
+    expect(errors).toEqual([
+      expect.objectContaining({
+        message:
+          'unresolved variable "missing_value" in <code>; looked in the current value scope of module "M"',
+      }),
+    ]);
+  });
+
+  it("unresolved bare function calls in <code> report callable-scope lookup context", async () => {
+    const result = await compileSource(
+      `<module name="M"><code>missing_fn()</code></module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+
+    expect(errors).toEqual([
+      expect.objectContaining({
+        message:
+          'unresolved function "missing_fn" in <code>; looked in the current callable scope of module "M"',
+      }),
+    ]);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1598,25 +1626,25 @@ describe("Task 31: QCode (CodeChunk) opacity through pipeline", () => {
 
   it("normalizedAst: QCode kind is preserved — code is a leaf, not lowered further", async () => {
     const result = await compileSource(
-      `<module name="M"><code>x LT y</code></module>`,
+      `<module name="M"><code>1 LT 2</code></module>`,
     );
     const normalized = result.normalizedAst as QAst;
     const codeNodes = collectCodeNodes(normalized);
     expect(codeNodes).toHaveLength(1);
     expect(codeNodes[0]!.kind).toBe("code");
     // LT keyword was normalized to < (per goal.txt §13.3), but QCode form preserved
-    expect(codeNodes[0]!.attrs.get("text")).toBe("x < y");
+    expect(codeNodes[0]!.attrs.get("text")).toBe("1 < 2");
   });
 
   it("normalizedAst: QCode text attr is a normalized string, not an AST object", async () => {
     const result = await compileSource(
-      `<module name="M"><code>flag AND cond</code></module>`,
+      `<module name="M"><code>true AND false</code></module>`,
     );
     const normalized = result.normalizedAst as QAst;
     const codeNodes = collectCodeNodes(normalized);
     // After normalization, text is still a string (AND → &&)
     expect(typeof codeNodes[0]!.attrs.get("text")).toBe("string");
-    expect(codeNodes[0]!.attrs.get("text")).toBe("flag && cond");
+    expect(codeNodes[0]!.attrs.get("text")).toBe("true && false");
     // QCode is a leaf — no children
     expect(codeNodes[0]!.children).toHaveLength(0);
   });
@@ -8818,8 +8846,29 @@ describe("Task 154: resolve remote function refs like #m.f and validate their ex
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("undefined function");
-    expect(errors[0]!.message).toContain("Game.fn");
+    expect(errors[0]!.message).toContain('unresolved function "fn"');
+    expect(errors[0]!.message).toContain('module "Game"');
+    expect(errors[0]!.message).toContain("#Game.fn");
+  });
+
+  it("#missingModule.function produces a compile error naming the unresolved module", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_fn">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "fref", { name: "Missing.fn" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_fn"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain('unresolved module "Missing"');
+    expect(errors[0]!.message).toContain("#Missing.fn");
   });
 
   it("#alias.function resolves through the alias chain before validation", async () => {
@@ -8926,8 +8975,8 @@ describe("Task 154: resolve remote function refs like #m.f and validate their ex
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("undefined function");
-    expect(errors[0]!.message).toContain("NonExistent.Fn");
+    expect(errors[0]!.message).toContain('unresolved module "NonExistent"');
+    expect(errors[0]!.message).toContain("#NonExistent.Fn");
   });
 });
 
@@ -8981,8 +9030,29 @@ describe("Task 155: resolve remote script refs like @m.s and validate their exis
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("undefined script");
-    expect(errors[0]!.message).toContain("Game.missing");
+    expect(errors[0]!.message).toContain('unresolved script "missing"');
+    expect(errors[0]!.message).toContain('module "Game"');
+    expect(errors[0]!.message).toContain("@Game.missing");
+  });
+
+  it("@missingModule.script produces a compile error naming the unresolved module", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="use_s">
+           <quote>
+             <unquote code='__ast_op__("escape", __ast_op__("construct", "script_ref", { name: "Missing.start" }, []))'/>
+           </quote>
+         </macro>
+         <script name="main">
+           <call script="use_s"/>
+         </script>
+       </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain('unresolved module "Missing"');
+    expect(errors[0]!.message).toContain("@Missing.start");
   });
 
   it("@alias.script resolves through the alias chain before validation", async () => {
@@ -9085,8 +9155,8 @@ describe("Task 155: resolve remote script refs like @m.s and validate their exis
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("undefined script");
-    expect(errors[0]!.message).toContain("NonExistent.start");
+    expect(errors[0]!.message).toContain('unresolved module "NonExistent"');
+    expect(errors[0]!.message).toContain("@NonExistent.start");
   });
 });
 
@@ -9213,7 +9283,7 @@ describe("Task 156: allow forward references for remote function and script call
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("undefined function");
+    expect(errors[0]!.message).toContain('unresolved function "missing"');
   });
 });
 

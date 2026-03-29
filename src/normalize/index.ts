@@ -30,7 +30,11 @@
  */
 
 import type { Env } from "../env/index.js";
-import { resolveModule, getCallableInModule } from "../env/index.js";
+import {
+  resolveModule,
+  getCallableInModule,
+  getModuleEntry,
+} from "../env/index.js";
 import type { SourceSpan } from "../utils/span.js";
 import {
   QAST_KIND,
@@ -85,6 +89,18 @@ let _fileLevelAttrs: Map<string, string> = new Map();
  * reflection API; they are dropped from the normalized AST by the ATTR case.
  */
 let _compileAttrNames: Set<string> = new Set();
+
+function resolveExistingModuleName(
+  env: Env,
+  rawModuleName: string,
+): string | undefined {
+  return (
+    resolveModule(env, rawModuleName) ??
+    (getModuleEntry(env, rawModuleName) !== undefined
+      ? rawModuleName
+      : undefined)
+  );
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Inline attr substitution helpers
@@ -929,8 +945,15 @@ function normalizeNode(node: QAst): QAst {
         const rawModule = dot >= 0 ? name.slice(0, dot) : "";
         const funcName = dot >= 0 ? name.slice(dot + 1) : name;
         if (rawModule && funcName) {
-          const resolvedModule =
-            resolveModule(_normalizeEnv, rawModule) ?? rawModule;
+          const resolvedModule = resolveExistingModuleName(
+            _normalizeEnv,
+            rawModule,
+          );
+          if (resolvedModule === undefined) {
+            throw new Error(
+              `[normalize] unresolved module "${rawModule}" while resolving function reference "#${rawModule}.${funcName}"`,
+            );
+          }
           const callable = getCallableInModule(
             _normalizeEnv,
             resolvedModule,
@@ -938,7 +961,7 @@ function normalizeNode(node: QAst): QAst {
           );
           if (callable === undefined) {
             throw new Error(
-              `[normalize] undefined function "#${rawModule}.${funcName}"`,
+              `[normalize] unresolved function "${funcName}" in module "${resolvedModule}" while resolving "#${rawModule}.${funcName}"`,
             );
           }
         }
@@ -953,8 +976,15 @@ function normalizeNode(node: QAst): QAst {
         const rawModule = dot >= 0 ? name.slice(0, dot) : "";
         const scriptName = dot >= 0 ? name.slice(dot + 1) : name;
         if (rawModule && scriptName) {
-          const resolvedModule =
-            resolveModule(_normalizeEnv, rawModule) ?? rawModule;
+          const resolvedModule = resolveExistingModuleName(
+            _normalizeEnv,
+            rawModule,
+          );
+          if (resolvedModule === undefined) {
+            throw new Error(
+              `[normalize] unresolved module "${rawModule}" while resolving script reference "@${rawModule}.${scriptName}"`,
+            );
+          }
           // Check if a script with this name exists in the target module's frame.
           let found = false;
           for (let i = _normalizeEnv.frames.length - 1; i >= 0; i--) {
@@ -977,7 +1007,7 @@ function normalizeNode(node: QAst): QAst {
           }
           if (!found) {
             throw new Error(
-              `[normalize] undefined script "@${rawModule}.${scriptName}"`,
+              `[normalize] unresolved script "${scriptName}" in module "${resolvedModule}" while resolving "@${rawModule}.${scriptName}"`,
             );
           }
         }

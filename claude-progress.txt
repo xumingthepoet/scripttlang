@@ -6057,3 +6057,15 @@ Verification:
 - npx vitest run src/validate/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='attribute validation|missing required attrs surface'
 - npm run check
 Next Claude round should focus on: Task 192 - report unresolved variable, function, macro, script, and module names with lookup-context details.
+
+Session 9 (continued 33): Complete Task 192
+Date: 2026-03-29
+
+Completed task: Task 192 - report unresolved variable, function, macro, script, and module names with lookup-context details
+What changed:
+- rewrote unresolved bare-name failures in <code> into namespace-aware variable/function diagnostics with scope details, while keeping deferred function-body placeholders on the old collapse path.
+- refined script and remote ref failures so script/module/function lookups name the missing namespace and target instead of leaking raw ReferenceError or generic undefined wording.
+Verification:
+- npx vitest run src/eval/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='unresolved|undefined script|undefined function|CALL with undefined script|throws when script is not found|child_fn|get99|resolve remote function refs|resolve remote script refs'
+- npm run check
+Next Claude round should focus on: Task 193 - report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.

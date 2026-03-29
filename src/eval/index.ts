@@ -533,6 +533,80 @@ function isArgVisible(env: Env, name: string): boolean {
   return false;
 }
 
+function lookupContextDetail(
+  env: Env,
+  namespace: "value" | "callable" | "script",
+  explicitModuleAbsoluteName?: string,
+): string {
+  const moduleName =
+    explicitModuleAbsoluteName ?? moduleRefName(env.currentModule);
+  return moduleName === undefined
+    ? `looked in the current ${namespace} scope`
+    : `looked in the current ${namespace} scope of module "${moduleName}"`;
+}
+
+function unresolvedCodeLookupMessage(
+  name: string,
+  namespace: "variable" | "function",
+  env: Env,
+  scopeModuleAbsoluteName?: string,
+): string {
+  const detail = lookupContextDetail(
+    env,
+    namespace === "variable" ? "value" : "callable",
+    scopeModuleAbsoluteName,
+  );
+  return `unresolved ${namespace} "${name}" in <code>; ${detail}`;
+}
+
+function unresolvedScriptLookupMessage(
+  scriptName: string,
+  action: "call" | "goto" | "execute",
+  env: Env,
+): string {
+  if (action === "execute") {
+    return `unresolved script "${scriptName}" for runtime execution; looked in the registered script scope`;
+  }
+  return `unresolved script "${scriptName}" for <${action}>; ${lookupContextDetail(env, "script")}`;
+}
+
+function extractReferenceErrorName(err: Error): string | undefined {
+  const match = err.message.match(
+    /^([A-Za-z_$][A-Za-z0-9_$]*) is not defined$/,
+  );
+  return match?.[1];
+}
+
+function rewriteUnresolvedCodeReferenceError(
+  code: string,
+  err: unknown,
+  env: Env,
+  scopeModuleAbsoluteName?: string,
+): string | undefined {
+  if (!(err instanceof ReferenceError)) return undefined;
+  const name = extractReferenceErrorName(err);
+  if (!name) return undefined;
+
+  const locals = collectLocalJsDeclarations(code);
+  if (locals.has(name) || name in globalThis) return undefined;
+
+  const use = extractIdentifierUses(code).find((entry) => entry.name === name);
+  if (use?.isCall) {
+    return unresolvedCodeLookupMessage(
+      name,
+      "function",
+      env,
+      scopeModuleAbsoluteName,
+    );
+  }
+  return unresolvedCodeLookupMessage(
+    name,
+    "variable",
+    env,
+    scopeModuleAbsoluteName,
+  );
+}
+
 function enforceDeclaredCodeLookups(
   code: string,
   node: QAst,
@@ -550,8 +624,10 @@ function enforceDeclaredCodeLookups(
 
   for (const use of uses) {
     const name = use.name;
+    const isGlobal = name in globalThis;
     if (
       locals.has(name) ||
+      isGlobal ||
       name === "undefined" ||
       name === "__MODULE__" ||
       name === "__CALLER__" ||
@@ -563,11 +639,27 @@ function enforceDeclaredCodeLookups(
     }
 
     if (use.isCall) {
+      const callableVisible =
+        getFunctionLikeCallable(env, name, scopeModuleAbsoluteName) !==
+        undefined;
+      if (
+        declaredFuncs !== undefined &&
+        declaredFuncs.has(name) &&
+        !callableVisible
+      ) {
+        throw new Error(
+          unresolvedCodeLookupMessage(
+            name,
+            "function",
+            env,
+            scopeModuleAbsoluteName,
+          ),
+        );
+      }
       if (
         declaredFuncs !== undefined &&
         !declaredFuncs.has(name) &&
-        getFunctionLikeCallable(env, name, scopeModuleAbsoluteName) !==
-          undefined
+        callableVisible
       ) {
         throw new Error(
           `[code] bare function call "${name}()" is visible in scope but missing from funcs on <code>`,
@@ -576,12 +668,19 @@ function enforceDeclaredCodeLookups(
       continue;
     }
 
-    if (
-      declaredVars !== undefined &&
-      !declaredVars.has(name) &&
-      !isArgVisible(env, name) &&
-      getValue(env, name) !== undefined
-    ) {
+    const valueVisible =
+      isArgVisible(env, name) || getValue(env, name) !== undefined;
+    if (declaredVars !== undefined && declaredVars.has(name) && !valueVisible) {
+      throw new Error(
+        unresolvedCodeLookupMessage(
+          name,
+          "variable",
+          env,
+          scopeModuleAbsoluteName,
+        ),
+      );
+    }
+    if (declaredVars !== undefined && !declaredVars.has(name) && valueVisible) {
       throw new Error(
         `[code] bare value reference "${name}" is visible in scope but missing from vars on <code>`,
       );
@@ -898,6 +997,9 @@ function shouldCollapseCompileCodeError(
     return false;
   }
   if (!isCode(node)) return true;
+  if (currentFrame(ctx.env).frameType !== FRAME_TYPE.FUNCTION) {
+    return false;
+  }
   return (
     parseDeclaredNames(node.attrs.get("vars")) === undefined &&
     parseDeclaredNames(node.attrs.get("funcs")) === undefined
@@ -1075,8 +1177,16 @@ async function evalCodeWithSpan(
     const sourceFile = node.meta.sourceFile;
     const scriptId = currentScriptId(ctx.env);
     const callStack = buildCallStack(ctx.env);
+    const rewritten = isCode(node)
+      ? rewriteUnresolvedCodeReferenceError(
+          code,
+          err,
+          ctx.env,
+          ctx._definingModuleRef?.absoluteName,
+        )
+      : undefined;
     throw new EvalCodeError(
-      err instanceof Error ? err.message : String(err),
+      rewritten ?? (err instanceof Error ? err.message : String(err)),
       {
         line,
         col,
@@ -1676,13 +1786,16 @@ export async function evaluate(
     }
 
     const callableEnv = registerFunction(ctx.env, name, node);
-    const fnCtx = { ...ctx, env: callableEnv };
+    const fnCtx = {
+      ...ctx,
+      env: enterFunction(callableEnv, name),
+    };
     const bodyChildren =
       node.children.length > 0 && node.children[0]!.kind === QAST_KIND.CODE
         ? [node.children[0]!]
         : [];
-    const { value: lv, ctx: fnResultCtx } = await evalSeq(bodyChildren, fnCtx);
-    return { value: lv, ctx: fnResultCtx };
+    const { value: lv } = await evalSeq(bodyChildren, fnCtx);
+    return { value: lv, ctx: { ...ctx, env: callableEnv } };
   }
 
   // ── Macro declaration ───────────────────────────────────────────────────
@@ -2084,7 +2197,7 @@ export async function evaluate(
       const offset =
         (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
       throw new EvalCodeError(
-        `cannot call script "${script}"; no script with this name is visible in the current scope`,
+        unresolvedScriptLookupMessage(script, "call", ctx.env),
         { line, col, offset },
         node.meta.sourceFile,
         currentScriptId(ctx.env),
@@ -2160,7 +2273,7 @@ export async function evaluate(
       const offset =
         (node.meta.span as { offsets?: { start: number } }).offsets?.start ?? 0;
       throw new EvalCodeError(
-        `cannot goto script "${script}"; no script with this name is visible in the current scope`,
+        unresolvedScriptLookupMessage(script, "goto", ctx.env),
         { line, col, offset },
         node.meta.sourceFile,
         currentScriptId(ctx.env),
@@ -3093,9 +3206,7 @@ export async function executeScript(
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   const scriptDef = getScriptDefinition(env, scriptName);
   if (!scriptDef) {
-    throw new Error(
-      `[runtime] cannot execute script "${scriptName}"; no script with this name is registered`,
-    );
+    throw new Error(unresolvedScriptLookupMessage(scriptName, "execute", env));
   }
   // Set up the runtime context: pc-compatible evaluation via evalSeq.
   const runtimeEnv = enterScript(

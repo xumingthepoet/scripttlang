@@ -2485,7 +2485,7 @@
     ],
     "implementation_approach": "Unify unresolved-name reporting across value, callable, script, macro, and module lookups so diagnostics preserve namespace and scope/module context instead of surfacing raw JS failures.",
     "cautions": "Do not leak plain ReferenceError text as the final diagnostic, and do not merge all unresolved cases into one context-free message.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 193,

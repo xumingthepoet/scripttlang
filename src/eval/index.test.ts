@@ -8336,7 +8336,7 @@ describe("Task 82: execute function calls as Value-level computations", () => {
     const runtimeCtx = makeRuntimeCtx(afterFn.env, handlers);
     const call = node(QAST_KIND.CALL, { script: "get99" });
     await expect(evaluate(call, runtimeCtx)).rejects.toThrow(
-      /cannot call script "get99"/,
+      /unresolved script "get99" for <call>/,
     );
   });
 });
@@ -9748,7 +9748,7 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     });
     const env = emptyEnv();
     await expect(executeScript(env, "nonexistent", handlers)).rejects.toThrow(
-      /cannot execute script "nonexistent"/,
+      /unresolved script "nonexistent" for runtime execution/,
     );
   });
 });
@@ -11390,7 +11390,7 @@ describe("Task 164: nested-module local name resolution", () => {
 
     await expect(
       executeScript(afterCompile.env, "outer_entry", handlers),
-    ).rejects.toThrow(/cannot call script "child_only"/);
+    ).rejects.toThrow(/unresolved script "child_only" for <call>/);
   });
 
   it("runtime code in a nested module can call a parent-module function by bare name", async () => {
@@ -11476,6 +11476,8 @@ describe("Task 164: nested-module local name resolution", () => {
 
     await expect(
       executeScript(afterCompile.env, "main", runtimeHandlers),
-    ).rejects.toThrow(/child_fn is not defined/);
+    ).rejects.toThrow(
+      /unresolved function "child_fn" in <code>; looked in the current callable scope of module "Outer"/,
+    );
   });
 });
