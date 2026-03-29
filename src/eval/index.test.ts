@@ -9418,6 +9418,41 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     ]);
   });
 
+  it("Task 185: autosave rejects non-persistable runtime bindings with the responsible save path", async () => {
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: (code: string) => {
+        if (code === "make_bad_ref") {
+          return vFunctionRef("Game", "score");
+        }
+        return vNull();
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async (event) => {
+        if (event.type === "input") {
+          return "ignored";
+        }
+      },
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.INPUT, {
+        bind: "choice",
+        prompt: "> ",
+        transform: "make_bad_ref",
+      }),
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "checkpoint" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    await expect(
+      executeScript(afterCompile.env, "checkpoint", handlers),
+    ).rejects.toThrow(
+      '[save] cannot persist function_ref at temps.choice while saving script "checkpoint" at pc 2',
+    );
+  });
+
   it("Task 180: autosave inside a called script snapshots the active callee and caller return pc", async () => {
     const snapshots: unknown[] = [];
     const handlers: EvalHandlers = Object.freeze({

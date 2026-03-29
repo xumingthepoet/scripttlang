@@ -1,10 +1,8 @@
 import {
-  isAst,
-  isFunctionRef,
+  getValueType,
   isList,
   isMap,
   isSaveSafeValue,
-  isScriptRef,
   vList,
   vMap,
   type Value,
@@ -47,6 +45,31 @@ export interface VmSaveState {
   readonly globals: Readonly<Record<string, SaveJson>>;
   readonly temps: Readonly<Record<string, SaveJson>>;
   readonly rng_state: SaveJson;
+}
+
+export class SaveStateError extends Error {
+  readonly path: string;
+  readonly scriptId: string;
+  readonly pc: number;
+  readonly valueType: string;
+
+  constructor(
+    path: string,
+    scriptId: string,
+    pc: number,
+    valueType: string,
+    message?: string,
+  ) {
+    super(
+      message ??
+        `[save] cannot persist ${valueType} at ${path} while saving script "${scriptId}" at pc ${pc}`,
+    );
+    this.name = "SaveStateError";
+    this.path = path;
+    this.scriptId = scriptId;
+    this.pc = pc;
+    this.valueType = valueType;
+  }
 }
 
 function isSaveJsonRecord(value: SaveJson): value is {
@@ -112,9 +135,18 @@ function restoreValueMap(
   return Object.freeze(out);
 }
 
-function saveJsonFromValue(value: Value): SaveJson | undefined {
+function saveJsonFromValue(
+  value: Value,
+  path: string,
+  state: VmSerializableState,
+): SaveJson {
   if (!isSaveSafeValue(value)) {
-    return undefined;
+    throw new SaveStateError(
+      path,
+      state.scriptId,
+      state.pc,
+      getValueType(value),
+    );
   }
   if (
     value === null ||
@@ -126,21 +158,26 @@ function saveJsonFromValue(value: Value): SaveJson | undefined {
   }
   if (isList(value)) {
     const elements: SaveJson[] = [];
-    for (const element of value.elements) {
-      const serialized = saveJsonFromValue(element);
-      if (serialized === undefined) return undefined;
-      elements.push(serialized);
+    for (let i = 0; i < value.elements.length; i++) {
+      elements.push(
+        saveJsonFromValue(value.elements[i]!, `${path}[${i}]`, state),
+      );
     }
     return Object.freeze(elements);
   }
   if (isMap(value)) {
     const entries: SaveJson[] = [];
     for (let i = 0; i < value.keys.length; i++) {
-      const key = saveJsonFromValue(value.keys[i]!);
-      const entryValue = saveJsonFromValue(value.values[i]!);
-      if (key === undefined || entryValue === undefined) {
-        return undefined;
-      }
+      const key = saveJsonFromValue(
+        value.keys[i]!,
+        `${path}.entries[${i}].key`,
+        state,
+      );
+      const entryValue = saveJsonFromValue(
+        value.values[i]!,
+        `${path}.entries[${i}].value`,
+        state,
+      );
       entries.push(
         Object.freeze({
           key,
@@ -153,24 +190,20 @@ function saveJsonFromValue(value: Value): SaveJson | undefined {
       entries: Object.freeze(entries),
     });
   }
-  return undefined;
+  throw new SaveStateError(path, state.scriptId, state.pc, getValueType(value));
 }
 
 function serializeValueMap(
   values: ReadonlyMap<string, Value>,
+  path: string,
+  state: VmSerializableState,
 ): Readonly<Record<string, SaveJson>> {
   const ordered = [...values.entries()].sort(([left], [right]) =>
     left.localeCompare(right),
   );
   const out: Record<string, SaveJson> = {};
   for (const [name, value] of ordered) {
-    if (isFunctionRef(value) || isScriptRef(value) || isAst(value)) {
-      continue;
-    }
-    const serialized = saveJsonFromValue(value);
-    if (serialized !== undefined) {
-      out[name] = serialized;
-    }
+    out[name] = saveJsonFromValue(value, `${path}.${name}`, state);
   }
   return Object.freeze(out);
 }
@@ -180,16 +213,16 @@ export function serializeSaveState(state: VmSerializableState): VmSaveState {
     script_id: state.scriptId,
     pc: state.pc,
     stack: Object.freeze(
-      state.stack.map((frame) =>
+      state.stack.map((frame, index) =>
         Object.freeze({
           script_id: frame.scriptId,
           pc: frame.pc,
-          temps: serializeValueMap(frame.temps),
+          temps: serializeValueMap(frame.temps, `stack[${index}].temps`, state),
         }),
       ),
     ),
-    globals: serializeValueMap(state.globals),
-    temps: serializeValueMap(state.temps),
+    globals: serializeValueMap(state.globals, "globals", state),
+    temps: serializeValueMap(state.temps, "temps", state),
     rng_state: state.rngState,
   });
 }

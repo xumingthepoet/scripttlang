@@ -5973,3 +5973,15 @@ Verification:
 - npx vitest run src/ir/save.test.ts src/eval/index.test.ts --testNamePattern='Task 184|Task 180|Task 179|Task 177|Task 178'
 - npm run check
 Next Claude round should focus on: Task 185 - reject save attempts when runtime state contains non-persistable values and report the responsible location.
+
+Session 9 (continued 26): Complete Task 185
+Date: 2026-03-29
+
+Completed task: Task 185 - reject save attempts when runtime state contains non-persistable values and report the responsible location
+What changed:
+- save serialization now rejects the first non-persistable runtime value with an exact save-path plus current script/pc context instead of silently dropping bad bindings.
+- autosave now surfaces the same save error when runtime temps contain non-persistable values, so manual saves and autosaves share one strict path.
+Verification:
+- npx vitest run src/ir/save.test.ts src/eval/index.test.ts --testNamePattern='Task 185|Task 178|Task 179|Task 180|Task 184'
+- npm run check
+Next Claude round should focus on: Task 186 - produce runtime logs and instruction traces useful for debugging without introducing a heavyweight debugger.

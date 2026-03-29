@@ -2394,7 +2394,7 @@
     ],
     "implementation_approach": "At save time, walk the candidate persisted state, detect the first non-persistable value, and report a diagnostic with source/script context so authors can fix the actual binding.",
     "cautions": "Do not silently drop bad values, and do not return a vague save failed message without identifying the responsible location or binding.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 186,
