@@ -5898,3 +5898,15 @@ Verification:
 - npx vitest run src/ir/save.test.ts
 - npm run check
 Next Claude round should focus on: Task 178 - exclude waiting, input_context, host payload, function values, script values, and Ast values from save state.
+
+Session 9 (continued 20): Complete Task 178
+Date: 2026-03-29
+
+Completed task: Task 178 - exclude waiting, input_context, host payload, function values, script values, and Ast values from save state
+What changed:
+- added focused save-state regression coverage that proves transient waiting/input/host payload never appears in serialized saves.
+- locked serializer behavior so function/script/Ast values, including nested containers that hold them, are excluded from persisted globals, temps, and stack-frame temps.
+Verification:
+- npx vitest run src/ir/save.test.ts
+- npm run check
+Next Claude round should focus on: Task 179 - restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng.

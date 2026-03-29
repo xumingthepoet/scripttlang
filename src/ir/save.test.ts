@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { makeQFRef } from "../qast/types.js";
 import { vList, vMap, vString } from "../value/types.js";
+import { vAst, vFunctionRef, vScriptRef } from "../value/types.js";
 import { serializeSaveState } from "./save.js";
 
 describe("Task 177 — serialize save state using script_id, pc, stack, globals, temps, and rng_state only", () => {
@@ -125,6 +127,120 @@ describe("Task 177 — serialize save state using script_id, pc, stack, globals,
         },
       },
       rng_state: 99,
+    });
+  });
+});
+
+describe("Task 178 — exclude waiting, input_context, host payload, function values, script values, and Ast values from save state", () => {
+  it("omits transient top-level runtime payloads from the serialized save state", () => {
+    const save = serializeSaveState({
+      scriptId: "Game.waiting",
+      pc: 4,
+      stack: [],
+      globals: new Map([["score", 9]]),
+      temps: new Map([["answer", "yes"]]),
+      rngState: { seed: 77 },
+      waiting: { kind: "input", bind: "answer" },
+      inputContext: { bind: "answer", transform: "text => text.trim()" },
+      hostPayload: { debug: true },
+    });
+
+    expect(Object.keys(save)).toEqual([
+      "script_id",
+      "pc",
+      "stack",
+      "globals",
+      "temps",
+      "rng_state",
+    ]);
+    expect(save).not.toHaveProperty("waiting");
+    expect(save).not.toHaveProperty("input_context");
+    expect(save).not.toHaveProperty("host_payload");
+  });
+
+  it("drops function, script, and Ast values from globals, temps, and stack frames", () => {
+    const astValue = vAst(
+      makeQFRef(1, "Game.helper", {
+        start: { line: 1, col: 1, offset: 0 },
+        end: { line: 1, col: 1, offset: 0 },
+        sourceId: "test",
+      }),
+    );
+    const save = serializeSaveState({
+      scriptId: "Game.runtime",
+      pc: 8,
+      stack: [
+        {
+          scriptId: "Game.inner",
+          pc: 2,
+          temps: new Map([
+            ["ok", "keep"],
+            ["fn", vFunctionRef("Game", "score")],
+            ["script", vScriptRef("Game", "start")],
+            ["ast", astValue],
+          ]),
+        },
+      ],
+      globals: new Map([
+        ["score", 5],
+        ["fn", vFunctionRef("Game", "score")],
+        ["script", vScriptRef("Game", "start")],
+        ["ast", astValue],
+      ]),
+      temps: new Map([
+        ["label", "keep"],
+        ["fn", vFunctionRef("Game", "score")],
+        ["script", vScriptRef("Game", "start")],
+        ["ast", astValue],
+      ]),
+      rngState: 12,
+    });
+
+    expect(save).toEqual({
+      script_id: "Game.runtime",
+      pc: 8,
+      stack: [
+        {
+          script_id: "Game.inner",
+          pc: 2,
+          temps: {
+            ok: "keep",
+          },
+        },
+      ],
+      globals: {
+        score: 5,
+      },
+      temps: {
+        label: "keep",
+      },
+      rng_state: 12,
+    });
+  });
+
+  it("drops an entire binding when a nested list or map contains a non-persistable value", () => {
+    const astValue = vAst(
+      makeQFRef(2, "Game.helper", {
+        start: { line: 1, col: 1, offset: 0 },
+        end: { line: 1, col: 1, offset: 0 },
+        sourceId: "test",
+      }),
+    );
+    const save = serializeSaveState({
+      scriptId: "Game.nested-filter",
+      pc: 0,
+      stack: [],
+      globals: new Map([
+        ["safe", 1],
+        ["badList", vList([1, vFunctionRef("Game", "score")])],
+        ["badMap", vMap([["node", astValue]])],
+      ]),
+      temps: new Map(),
+      rngState: 0,
+    });
+
+    expect(save.globals).toEqual({
+      safe: 1,
     });
   });
 });

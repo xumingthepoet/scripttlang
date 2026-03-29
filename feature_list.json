@@ -2296,7 +2296,7 @@
     ],
     "implementation_approach": "Enforce save-state exclusions at the serializer boundary with explicit allow/deny tests, so waiting/input host context and function/script/Ast values never enter persisted state.",
     "cautions": "Do not silently stringify unsupported values, and do not keep extra runtime payloads just because they are convenient during debugging.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 179,
