@@ -93,7 +93,7 @@
       "Step 5: Re-run existing AST serialization / pretty-print tests if touched.",
       "Step 6: Run npm run check."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 5,

@@ -43,6 +43,15 @@ export interface AstApi {
   readonly attrNode: (name: string) => unknown;
   readonly fref: (name: string) => unknown;
   readonly scriptRef: (name: string) => unknown;
+  // Update helpers — persistent-style, return new nodes
+  readonly clone: (node: unknown) => unknown;
+  readonly replaceAttr: (
+    node: unknown,
+    name: string,
+    value: unknown,
+  ) => unknown;
+  readonly removeAttr: (node: unknown, name: string) => unknown;
+  readonly replaceChildren: (node: unknown, children: unknown[]) => unknown;
 }
 
 function kindWith(astOp: AstOpFn, node: unknown): string {
@@ -169,6 +178,35 @@ function scriptRefWith(astOp: AstOpFn, name: string): unknown {
   return constructWith(astOp, "script_ref", { name }, []);
 }
 
+// ─── Update helpers ──────────────────────────────────────────────────────────
+// Persistent-style: return new AST nodes, never mutate inputs.
+// Delegate to the canonical pipeline construction path.
+
+function cloneWith(astOp: AstOpFn, node: unknown): unknown {
+  return astOp("clone", node);
+}
+
+function replaceAttrWith(
+  astOp: AstOpFn,
+  node: unknown,
+  name: string,
+  value: unknown,
+): unknown {
+  return astOp("replace_attr", node, name, value);
+}
+
+function removeAttrWith(astOp: AstOpFn, node: unknown, name: string): unknown {
+  return astOp("remove_attr", node, name);
+}
+
+function replaceChildrenWith(
+  astOp: AstOpFn,
+  node: unknown,
+  children: unknown[],
+): unknown {
+  return astOp("replace_children", node, children);
+}
+
 /**
  * Create a stable public `Ast` helper object bound to a concrete `astOp`.
  *
@@ -202,5 +240,13 @@ export function createAstApi(astOp: AstOpFn): AstApi {
     attrNode: (name: string) => attrNodeWith(astOp, name),
     fref: (name: string) => frefWith(astOp, name),
     scriptRef: (name: string) => scriptRefWith(astOp, name),
+    // Update helpers
+    clone: (node: unknown) => cloneWith(astOp, node),
+    replaceAttr: (node: unknown, name: string, value: unknown) =>
+      replaceAttrWith(astOp, node, name, value),
+    removeAttr: (node: unknown, name: string) =>
+      removeAttrWith(astOp, node, name),
+    replaceChildren: (node: unknown, children: unknown[]) =>
+      replaceChildrenWith(astOp, node, children),
   });
 }

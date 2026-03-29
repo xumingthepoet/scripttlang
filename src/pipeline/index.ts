@@ -853,6 +853,41 @@ function makeAstPrimitiveNode(
   }) as QAst;
 }
 
+/**
+ * Derive a new QAst node from an existing one, preserving metadata.
+ * Returns a frozen node with a new id and the specified overrides applied.
+ */
+function deriveAstNode(
+  ast: QAst,
+  overrides: {
+    kind?: string;
+    attrs?: ReadonlyMap<Symbol, AttrValue>;
+    children?: readonly QAst[];
+  },
+): QAst {
+  return Object.freeze({
+    id: _nextExpId(),
+    kind: (overrides.kind ?? ast.kind) as QAst["kind"],
+    head: (overrides.kind ?? ast.head) as QAst["head"],
+    attrs: overrides.attrs ?? ast.attrs,
+    children: Object.freeze([...(overrides.children ?? ast.children)]),
+    meta: ast.meta,
+  }) as QAst;
+}
+
+/** Deep-clone a QAst node tree, assigning new ids to every node. */
+function cloneAstDeep(ast: QAst): QAst {
+  const clonedChildren = [...ast.children].map((c) => cloneAstDeep(c));
+  return Object.freeze({
+    id: _nextExpId(),
+    kind: ast.kind,
+    head: ast.head,
+    attrs: ast.attrs,
+    children: Object.freeze(clonedChildren),
+    meta: ast.meta,
+  }) as QAst;
+}
+
 function macroCallSite(node: QAst): {
   line: number;
   col: number;
@@ -1044,6 +1079,43 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
     }
     case "is_ast":
       return asAstNode(resolvedArgs[0]) !== undefined;
+    case "clone": {
+      const ast = asAstNode(resolvedArgs[0]);
+      if (!ast) return vNull();
+      return vAst(cloneAstDeep(ast));
+    }
+    case "replace_attr": {
+      const ast = asAstNode(resolvedArgs[0]);
+      const attrName =
+        typeof resolvedArgs[1] === "string" ? resolvedArgs[1] : undefined;
+      if (!ast || attrName === undefined) return vNull();
+      const newAttrs = new Map(ast.attrs);
+      newAttrs.set(attrName, attrValueFromJs(resolvedArgs[2]));
+      return vAst(
+        deriveAstNode(ast, {
+          attrs: Object.freeze(newAttrs) as ReadonlyMap<Symbol, AttrValue>,
+        }),
+      );
+    }
+    case "remove_attr": {
+      const ast = asAstNode(resolvedArgs[0]);
+      const attrName =
+        typeof resolvedArgs[1] === "string" ? resolvedArgs[1] : undefined;
+      if (!ast || attrName === undefined) return vNull();
+      const newAttrs = new Map(ast.attrs);
+      newAttrs.delete(attrName);
+      return vAst(
+        deriveAstNode(ast, {
+          attrs: Object.freeze(newAttrs) as ReadonlyMap<Symbol, AttrValue>,
+        }),
+      );
+    }
+    case "replace_children": {
+      const ast = asAstNode(resolvedArgs[0]);
+      if (!ast) return vNull();
+      const newChildren = coerceAstChildren(resolvedArgs[1]);
+      return vAst(deriveAstNode(ast, { children: newChildren }));
+    }
     default:
       return vNull();
   }

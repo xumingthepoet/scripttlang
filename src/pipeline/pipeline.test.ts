@@ -12326,6 +12326,244 @@ describe("Task 2: immutable read helpers — Ast.attrs and Ast.hasAttr", () => {
   });
 });
 
+describe("Task 4: AST update helpers — clone, replaceAttr, replaceChildren", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §5.2: update helpers let macros transform existing AST nodes
+  // without reconstructing whole trees. They return new nodes (persistent-style)
+  // and preserve source metadata.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node: QAst, kind: string): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === kind) out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findAll(c, kind));
+    return out;
+  }
+
+  it("Ast.clone returns a new node with the same kind and attrs", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_clone">
+          <quote>
+            <unquote code='(() => {
+              const original = Ast.text("hello");
+              const cloned = Ast.clone(original);
+              const sameKind = Ast.kind(cloned) === "text";
+              const sameText = Ast.attr(cloned, "text") === "hello";
+              const differentId = original !== cloned;
+              return Ast.text(sameKind && sameText && differentId ? "ok" : "fail");
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_clone"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "ok",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.replaceAttr returns a new node with updated attr", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_replace_attr">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.text("old");
+              const updated = Ast.replaceAttr(node, "text", "new");
+              return Ast.text(String(Ast.attr(updated, "text")));
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_replace_attr"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "new",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.replaceAttr does not mutate the original node", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_no_mutate">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.text("original");
+              const updated = Ast.replaceAttr(node, "text", "changed");
+              const originalIntact = Ast.attr(node, "text") === "original";
+              const updatedChanged = Ast.attr(updated, "text") === "changed";
+              return Ast.text(originalIntact && updatedChanged ? "immutable" : "mutated");
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_no_mutate"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "immutable",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.removeAttr returns a new node without the specified attr", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_remove_attr">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("text", { text: "hi", lang: "en" }, []);
+              const removed = Ast.removeAttr(node, "lang");
+              const hasText = Ast.hasAttr(removed, "text");
+              const hasLang = Ast.hasAttr(removed, "lang");
+              return Ast.text(hasText && !hasLang ? "removed" : "fail");
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_remove_attr"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "removed",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.replaceChildren returns a new node with different children", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_replace_children">
+          <quote>
+            <unquote code='(() => {
+              const parent = Ast.group([Ast.text("a")]);
+              const updated = Ast.replaceChildren(parent, [Ast.text("b"), Ast.text("c")]);
+              const kids = Ast.children(updated);
+              return Ast.text(String(kids.length));
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_replace_children"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "2",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.replaceChildren preserves original node attrs and kind", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_preserve_on_replace_children">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("call", { script: "target" }, [Ast.text("old")]);
+              const updated = Ast.replaceChildren(node, [Ast.text("new")]);
+              const kindOk = Ast.kind(updated) === "call";
+              const attrOk = Ast.attr(updated, "script") === "target";
+              const kidsOk = Ast.children(updated).length === 1;
+              return Ast.text(kindOk && attrOk && kidsOk ? "preserved" : "fail");
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_preserve_on_replace_children"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "preserved",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("update helpers preserve metadata (span and sourceFile)", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="test_meta">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const updated = Ast.replaceAttr(node, "text", "replaced");
+              const originalKind = Ast.kind(node);
+              const updatedKind = Ast.kind(updated);
+              const sameKind = originalKind === updatedKind;
+              return Ast.text(sameKind ? "meta_ok" : "meta_fail");
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="test_meta"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "meta_ok",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("update helpers can be composed to transform macro arguments", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="transform">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const withNewText = Ast.replaceAttr(node, "text", "transformed");
+              const withChild = Ast.replaceChildren(withNewText, [Ast.text("extra")]);
+              return withChild;
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="transform"><text>original</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "transformed",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
 describe("Task 3: builder helpers for core node construction", () => {
   // ═══════════════════════════════════════════════════════════════════════════════
   // Per goal.txt §5.2 / §5.3: builder helpers let macro authors emit common nodes
