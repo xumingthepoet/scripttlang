@@ -2681,7 +2681,7 @@
     ],
     "implementation_approach": "Treat formatter stability as an idempotence problem: one canonical layout, formatter(formatter(source)) == formatter(source), and deterministic attribute/order decisions friendly to both humans and LLMs.",
     "cautions": "Do not let formatter decisions depend on incidental input trivia or nondeterministic traversal order, and do not optimize for preserving arbitrary original formatting.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 207,

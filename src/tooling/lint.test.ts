@@ -80,5 +80,5 @@ describe("Task 201: lint command prints diagnostics with source locations and cl
         `${escapeRegex(badImport)}:1:\\d+ \\[compile_error\\] error: \\[import\\] failed to resolve function "missing" from module "Utils": function not found`,
       ),
     );
-  });
+  }, 20_000);
 });

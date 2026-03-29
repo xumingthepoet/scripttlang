@@ -103,3 +103,49 @@ describe("Task 200: formatter command rewrites source XML into one canonical sty
     expect(twice).toBe(once);
   }, 20_000);
 });
+
+describe("Task 206: formatter output stays stable and predictable", () => {
+  it("converges equivalent source trivia and attribute orders to one canonical output", async () => {
+    const variantA =
+      '<module name="Story"><script name="main"><code vars="score" funcs="double">score = double(1);</code><text tag="narr">Hello</text><goto script="@Story.done"/></script><script name="done"><end/></script></module>';
+    const variantB =
+      `<module name="Story">\n` +
+      `  <script name="main">\n` +
+      `    <code funcs="double" vars="score">score = double(1);</code>\n` +
+      `    <text tag="narr">Hello</text>\n` +
+      `    <goto script="@Story.done"></goto>\n` +
+      `  </script>\n` +
+      `  <script name="done"><end /></script>\n` +
+      `</module>`;
+
+    const expected =
+      `<module name="Story">\n` +
+      `  <script name="main">\n` +
+      `    <code funcs="double" vars="score">score = double(1);</code>\n` +
+      `    <text tag="narr">Hello</text>\n` +
+      `    <goto script="@Story.done" />\n` +
+      `  </script>\n` +
+      `  <script name="done">\n` +
+      `    <end />\n` +
+      `  </script>\n` +
+      `</module>\n`;
+
+    const formattedA = formatSourceXml(variantA);
+    const formattedB = formatSourceXml(variantB);
+
+    expect(formattedA).toBe(expected);
+    expect(formattedB).toBe(expected);
+    expect(formatSourceXml(formattedA)).toBe(expected);
+    expect(formatSourceXml(formattedB)).toBe(expected);
+
+    const compiledA = await compileSource(formattedA);
+    const compiledB = await compileSource(formattedB);
+    expect(compiledA.diagnostics).toEqual([]);
+    expect(compiledB.diagnostics).toEqual([]);
+    expect(
+      stripSourceLocations(JSON.parse(printPipelineArtifact(compiledA, "ir"))),
+    ).toEqual(
+      stripSourceLocations(JSON.parse(printPipelineArtifact(compiledB, "ir"))),
+    );
+  });
+});

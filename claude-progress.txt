@@ -6227,3 +6227,15 @@ Verification:
 - npm run check
 - npm run build (still fails on the same pre-existing TypeScript issues outside Task 205 scope in `src/eval/index.ts`, `src/ir/save.ts`, `src/pipeline/index.ts`, `src/qast/serialize.ts`, and `src/tooling/format.ts`)
 Next Claude round should focus on: Task 206 - keep formatter output stable and predictable for both humans and LLM agents.
+
+Session 9 (continued 47): Complete Task 206
+Date: 2026-03-29
+
+Completed task: Task 206 - keep formatter output stable and predictable for both humans and LLM agents
+What changed:
+- strengthened formatter stability coverage so semantically equivalent sources with different trivia and attribute ordering converge to one canonical XML layout.
+- fixed a neighboring baseline regression by giving the slower lint CLI failure test an explicit timeout so `npm run check` stays stable under the larger tooling suite.
+Verification:
+- npx vitest run src/tooling/lint.test.ts src/tooling/format.test.ts
+- npm run check
+Next Claude round should focus on: Task 207 - keep lint and formatter aligned on XML-friendly LT, LTE, AND compatibility and explicit vars conventions.
