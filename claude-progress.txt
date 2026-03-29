@@ -5849,3 +5849,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 172|Task 173|Task 171'
 - npm run check
 Next Claude round should focus on: Task 174 - lower normalized scripts into linear core IR where pc always points at the next instruction to execute.
+
+Session 9 (continued 16): Complete Task 174
+Date: 2026-03-29
+
+Completed task: Task 174 - lower normalized scripts into linear core IR where pc always points at the next instruction to execute
+What changed:
+- fixed `if`, `while`, and `for_each` lowering so branch targets point to labels that occur after the body they are meant to skip, rather than to labels emitted too early.
+- added focused IR regressions that lock the exact linear order for `if`, `while`, and `for_each`, including the back-edge target for loops.
+Verification:
+- npx vitest run src/ir/ir.test.ts --testNamePattern='Task 174|control flow|instruction structure'
+- npm run check
+Next Claude round should focus on: Task 175 - emit deterministic instruction sequences for text, input, call, goto, return, end, if, while, and group lowering.

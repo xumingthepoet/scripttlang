@@ -2237,7 +2237,7 @@
     ],
     "implementation_approach": "Complete the IR/VM handoff around a linear instruction stream where pc always points to the next instruction after commit, with scripts lowered once and then executed by the VM instead of tree-walking QAST.",
     "cautions": "Do not keep parallel runtime semantics split between AST walking and VM execution, and do not leave pc pointing at the current instruction ambiguously.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 175,

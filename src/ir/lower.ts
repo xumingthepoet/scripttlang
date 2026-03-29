@@ -399,10 +399,11 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.IF: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
       const nodeSpan = emitter.spanOf(node);
-      const exitLabelId = emitter.emitLabel(nodeSpan);
-      emitter.emit(makeIf(emitter.nextId, nodeSpan, when, exitLabelId));
+      const ifInstr = makeIf(emitter.nextId, nodeSpan, when, -1);
+      emitter.emit(ifInstr);
       lowerBody(node.children, emitter);
-      emitter.emitLabel(nodeSpan);
+      const exitLabelId = emitter.emitLabel(nodeSpan);
+      (ifInstr as { falseLabel: IrId }).falseLabel = exitLabelId;
       break;
     }
 
@@ -410,17 +411,17 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
     case QAST_KIND.WHILE: {
       const when = (node.attrs.get("when") as string | undefined) ?? "false";
       const nodeSpan = emitter.spanOf(node);
-      const continueLabelId = emitter.nextId;
-      emitter.emitLabel(nodeSpan); // continue label
-      const exitLabelId = emitter.emitLabel(nodeSpan); // exit label
-      emitter.emit(makeIf(emitter.nextId, nodeSpan, when, exitLabelId));
-      emitter.pushLoop(exitLabelId);
+      const continueLabelId = emitter.emitLabel(nodeSpan);
+      const ifInstr = makeIf(emitter.nextId, nodeSpan, when, -1);
+      emitter.emit(ifInstr);
+      emitter.pushLoop(-1 as IrId);
       lowerBody(node.children, emitter);
       emitter.popLoop();
       emitter.emit(
         makeGoto(emitter.nextId, nodeSpan, `__ir_label_${continueLabelId}`),
       );
-      emitter.emitLabel(nodeSpan);
+      const exitLabelId = emitter.emitLabel(nodeSpan);
+      (ifInstr as { falseLabel: IrId }).falseLabel = exitLabelId;
       break;
     }
 
@@ -429,14 +430,13 @@ function lowerNode(node: QAst, emitter: IrEmitter): void {
       const as = (node.attrs.get("as") as string | undefined) ?? "";
       const from = (node.attrs.get("from") as string | undefined) ?? "[]";
       const nodeSpan = emitter.spanOf(node);
-      const exitLabelId = emitter.emitLabel(nodeSpan);
-      emitter.emit(
-        makeForEach(emitter.nextId, nodeSpan, as, from, exitLabelId),
-      );
-      emitter.pushLoop(exitLabelId);
+      const forEachInstr = makeForEach(emitter.nextId, nodeSpan, as, from, -1);
+      emitter.emit(forEachInstr);
+      emitter.pushLoop(-1 as IrId);
       lowerBody(node.children, emitter);
       emitter.popLoop();
-      emitter.emitLabel(nodeSpan);
+      const exitLabelId = emitter.emitLabel(nodeSpan);
+      (forEachInstr as { exitLabel: IrId }).exitLabel = exitLabelId;
       break;
     }
 

@@ -167,6 +167,59 @@ describe("lowerToIr: control flow", () => {
     expect(kinds([u])).not.toContain("group");
     expect(kinds([u])).toContain("text");
   });
+
+  it("Task 174: if lowering emits a forward falseLabel that lands on the next instruction after the body", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><if when="flag"><text>yes</text></if><text>after</text></script></module>`,
+    );
+    expect(u.instructions.map((instr) => instr.kind)).toEqual([
+      "if",
+      "text",
+      "label",
+      "text",
+    ]);
+    const ifInstr = u.instructions[0] as { kind: "if"; falseLabel: number };
+    const exitLabel = u.instructions[2] as { kind: "label"; id: number };
+    expect(ifInstr.falseLabel).toBe(exitLabel.id);
+  });
+
+  it("Task 174: while lowering emits start label, condition, body, back-edge, and exit label in linear order", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><while when="flag"><text>loop</text></while><text>after</text></script></module>`,
+    );
+    expect(u.instructions.map((instr) => instr.kind)).toEqual([
+      "label",
+      "if",
+      "text",
+      "goto",
+      "label",
+      "text",
+    ]);
+    const startLabel = u.instructions[0] as { kind: "label"; id: number };
+    const ifInstr = u.instructions[1] as { kind: "if"; falseLabel: number };
+    const backEdge = u.instructions[3] as { kind: "goto"; script: string };
+    const exitLabel = u.instructions[4] as { kind: "label"; id: number };
+    expect(backEdge.script).toBe(`__ir_label_${startLabel.id}`);
+    expect(ifInstr.falseLabel).toBe(exitLabel.id);
+  });
+
+  it("Task 174: for_each lowering keeps exitLabel at the first instruction after the loop body", () => {
+    const u = getScript(
+      `<module name="M"><script name="s1"><for_each as="item" from="items"><text>loop</text></for_each><text>after</text></script></module>`,
+    );
+    expect(u.instructions.map((instr) => instr.kind)).toEqual([
+      "for_each",
+      "text",
+      "label",
+      "text",
+    ]);
+    const forEachInstr = u.instructions[0] as {
+      kind: "for_each";
+      exitLabel: number;
+    };
+    const exitLabel = u.instructions[2] as { kind: "label"; id: number };
+    expect(forEachInstr.exitLabel).toBe(exitLabel.id);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
