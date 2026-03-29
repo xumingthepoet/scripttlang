@@ -328,6 +328,12 @@ export interface PipelineArtifacts {
   readonly diagnostics: readonly PipelineDiagnostic[];
 }
 
+/** One source file input for multi-file pipeline compilation. */
+export interface PipelineSourceInput {
+  readonly source: string;
+  readonly sourceFile: string;
+}
+
 /** A diagnostic produced during the pipeline. */
 export interface PipelineDiagnostic {
   readonly message: string;

@@ -2211,7 +2211,7 @@
     ],
     "implementation_approach": "Add a multi-file compile entry that merges per-file parsed/expanded artifacts into one deterministic module graph while preserving each node's source file for diagnostics and later tooling.",
     "cautions": "Do not discard source-file information, and do not make module resolution depend on incidental file ordering from the host OS.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 173,
@@ -2224,7 +2224,7 @@
     ],
     "implementation_approach": "Drive REPL load-file and normal builds through the same multi-file compile and module-resolution path so module-system semantics stay identical across both entrypoints.",
     "cautions": "Do not fork a second resolver just for REPL convenience, and do not preload extra modules in REPL that normal builds would not see.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 174,

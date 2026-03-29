@@ -5834,3 +5834,18 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 171|Task 170|Task 169'
 - npm run check
 Next Claude round should focus on: Task 172 - expose compile-time macro expansion origin chains and stage metadata to diagnostics and tooling.
+
+Session 9 (continued 15): Complete Tasks 172-173
+Date: 2026-03-29
+
+Completed tasks:
+- Task 172 - compile multiple source files with stable module resolution and source-aware diagnostics
+- Task 173 - keep module-system behavior aligned between normal builds and REPL load-file operations
+What changed:
+- added `compileSources()` to lower each file with its own `sourceFile`, sort inputs deterministically by path, merge them into one synthetic file root, and then reuse the normal pipeline.
+- added `compileSourcesForReplLoad()` as a thin wrapper over the same multi-file pipeline so REPL load-file does not fork module resolution behavior.
+- added focused regressions for stable multi-file ordering, per-file diagnostics, and equivalence between normal multi-file builds and REPL load-file compilation.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 172|Task 173|Task 171'
+- npm run check
+Next Claude round should focus on: Task 174 - lower normalized scripts into linear core IR where pc always points at the next instruction to execute.

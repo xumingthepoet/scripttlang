@@ -61,6 +61,7 @@ import type {
   ModuleInspection,
   PipelineArtifacts,
   PipelineDiagnostic,
+  PipelineSourceInput,
 } from "../ir/types.js";
 import {
   emptyEnv,
@@ -2062,6 +2063,78 @@ export function buildModuleGraphForValidation(
   return Object.freeze(result);
 }
 
+const SYNTHETIC_MULTI_FILE_SPAN = Object.freeze({
+  offsets: Object.freeze({ start: 0, end: 0 }),
+  start: Object.freeze({ line: 1, col: 0 }),
+  end: Object.freeze({ line: 1, col: 0 }),
+});
+
+function cloneAstWithFreshIds(node: QAst, nextId: { value: number }): QAst {
+  const clonedChildren = Object.freeze(
+    node.children.map((child) => cloneAstWithFreshIds(child, nextId)),
+  );
+  return Object.freeze({
+    ...node,
+    id: nextId.value++,
+    children: clonedChildren,
+  }) as QAst;
+}
+
+function mergeParsedFiles(files: readonly QAst[]): QAst {
+  const nextId = { value: 0 };
+  const mergedChildren = Object.freeze(
+    files.flatMap((file) =>
+      ((file.children[0] as QAst | undefined)?.children ?? []).map((child) =>
+        cloneAstWithFreshIds(child, nextId),
+      ),
+    ),
+  );
+  const emptyAttrs = Object.freeze(new Map<Symbol, AttrValue>());
+  const compileBlock = Object.freeze({
+    id: nextId.value++,
+    kind: QAST_KIND.COMPILE_BLOCK,
+    head: QAST_KIND.COMPILE_BLOCK,
+    attrs: emptyAttrs,
+    children: mergedChildren,
+    meta: Object.freeze({
+      span: SYNTHETIC_MULTI_FILE_SPAN,
+    }),
+  }) as QAst;
+  return Object.freeze({
+    id: nextId.value++,
+    kind: QAST_KIND.FILE,
+    head: QAST_KIND.FILE,
+    attrs: emptyAttrs,
+    children: Object.freeze([compileBlock]),
+    meta: Object.freeze({
+      span: SYNTHETIC_MULTI_FILE_SPAN,
+    }),
+  }) as QAst;
+}
+
+function sortSourceInputs(
+  sources: readonly PipelineSourceInput[],
+): readonly PipelineSourceInput[] {
+  return Object.freeze(
+    [...sources].sort((left, right) =>
+      left.sourceFile.localeCompare(right.sourceFile),
+    ),
+  );
+}
+
+function attachSourceFile(
+  diagnostic: PipelineDiagnostic,
+  sourceFile?: string,
+): PipelineDiagnostic {
+  if (sourceFile === undefined || diagnostic.sourceFile !== undefined) {
+    return diagnostic;
+  }
+  return {
+    ...diagnostic,
+    sourceFile,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Main entry point
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2083,36 +2156,77 @@ export async function compileSource(
   sourcePath?: string,
 ): Promise<PipelineArtifacts> {
   const diagnostics: PipelineDiagnostic[] = [];
-
-  // ── Stage 1: Parse XML → CST ────────────────────────────────────────────
   let cst: ReturnType<typeof parseXml>;
   try {
     cst = parseXml(source);
   } catch (err) {
-    diagnostics.push(diagFromError(err, "error"));
-    // Cannot produce any artifacts without a valid CST.
+    diagnostics.push(attachSourceFile(diagFromError(err, "error"), sourcePath));
     return emptyArtifacts(diagnostics, sourcePath);
   }
 
-  // ── Stage 2: Lower CST → QAST (parsed AST) ─────────────────────────────
   let parsedAst: QAst;
   try {
     parsedAst = lowerFile(cst, sourcePath);
   } catch (err) {
-    diagnostics.push(diagFromError(err, "error"));
-    return {
-      sourceFile: sourcePath,
-      parsedAst: null,
-      expandedAst: null,
-      compileEnv: null,
-      normalizedAst: null,
-      ir: [],
-      moduleGraph: Object.freeze([]),
-      moduleMeta: Object.freeze([]),
-      diagnostics,
-    };
+    diagnostics.push(attachSourceFile(diagFromError(err, "error"), sourcePath));
+    return emptyArtifacts(diagnostics, sourcePath);
   }
 
+  return compileParsedAst(parsedAst, diagnostics, sourcePath);
+}
+
+/**
+ * Compile multiple source files through one deterministic pipeline.
+ *
+ * Inputs are sorted by source file path so normal builds and REPL load-file
+ * paths observe the same lexical ordering regardless of host file listing order.
+ */
+export async function compileSources(
+  sources: readonly PipelineSourceInput[],
+): Promise<PipelineArtifacts> {
+  const diagnostics: PipelineDiagnostic[] = [];
+  const loweredFiles: QAst[] = [];
+
+  for (const input of sortSourceInputs(sources)) {
+    let cst: ReturnType<typeof parseXml>;
+    try {
+      cst = parseXml(input.source);
+    } catch (err) {
+      diagnostics.push(
+        attachSourceFile(diagFromError(err, "error"), input.sourceFile),
+      );
+      continue;
+    }
+
+    try {
+      loweredFiles.push(lowerFile(cst, input.sourceFile));
+    } catch (err) {
+      diagnostics.push(
+        attachSourceFile(diagFromError(err, "error"), input.sourceFile),
+      );
+    }
+  }
+
+  if (diagnostics.some((diag) => diag.severity === "error")) {
+    return emptyArtifacts(diagnostics);
+  }
+
+  const parsedAst = mergeParsedFiles(loweredFiles);
+  return compileParsedAst(parsedAst, diagnostics);
+}
+
+/** Keep REPL load-file behavior on the exact same multi-file compile path. */
+export async function compileSourcesForReplLoad(
+  sources: readonly PipelineSourceInput[],
+): Promise<PipelineArtifacts> {
+  return compileSources(sources);
+}
+
+async function compileParsedAst(
+  parsedAst: QAst,
+  diagnostics: PipelineDiagnostic[],
+  sourcePath?: string,
+): Promise<PipelineArtifacts> {
   // ── Stage 3: Validate QAST ──────────────────────────────────────────────
   const validationErrors = validateQast(parsedAst);
   for (const ve of validationErrors) {

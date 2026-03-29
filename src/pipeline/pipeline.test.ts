@@ -38,6 +38,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildModuleGraphForValidation,
   compileSource,
+  compileSources,
+  compileSourcesForReplLoad,
   inspectModulesForRepl,
 } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
@@ -9785,6 +9787,79 @@ describe("Task 171: support compile-time reflection queries over current-module 
 
     const { codes } = collectTextAndCode(result.expandedAst as QAst);
     expect(codes).toContain("false");
+  });
+});
+
+describe("Task 172: compile multiple source files with stable module resolution and source-aware diagnostics", () => {
+  it("compileSources sorts inputs by source file so reversed host order produces the same module graph", async () => {
+    const sources = [
+      {
+        sourceFile: "/story/b.scene.xml",
+        source: `<module name="B"><import function="run" from="A"/><script name="main"><end/></script></module>`,
+      },
+      {
+        sourceFile: "/story/a.scene.xml",
+        source: `<module name="A"><function name="run">"ok"</function></module>`,
+      },
+    ] as const;
+
+    const forward = await compileSources(sources);
+    const reversed = await compileSources([...sources].reverse());
+
+    expect(
+      forward.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(
+      reversed.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    expect(forward.moduleGraph).toEqual(reversed.moduleGraph);
+    expect(forward.moduleGraph.map((node) => node.moduleName)).toEqual([
+      "A",
+      "B",
+    ]);
+  });
+
+  it("compileSources reports parse failures with the originating source file", async () => {
+    const result = await compileSources([
+      {
+        sourceFile: "/story/good.scene.xml",
+        source: `<module name="Good"><script name="main"><end/></script></module>`,
+      },
+      {
+        sourceFile: "/story/bad.scene.xml",
+        source: `<module name="Broken"><script name="main"></module>`,
+      },
+    ]);
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.sourceFile).toBe("/story/bad.scene.xml");
+  });
+});
+
+describe("Task 173: keep module-system behavior aligned between normal builds and REPL load-file operations", () => {
+  it("compileSourcesForReplLoad reuses the same multi-file module pipeline as normal builds", async () => {
+    const sources = [
+      {
+        sourceFile: "/story/a.scene.xml",
+        source: `<module name="A"><function name="run">"ok"</function></module>`,
+      },
+      {
+        sourceFile: "/story/b.scene.xml",
+        source: `<module name="B"><import function="run" from="A"/><use module="stdlib"/><script name="main"><choice><option label="Go" goto="@B.main"/></choice></script></module>`,
+      },
+    ] as const;
+
+    const buildResult = await compileSources(sources);
+    const replLoadResult = await compileSourcesForReplLoad(
+      [...sources].reverse(),
+    );
+
+    expect(buildResult.diagnostics).toEqual(replLoadResult.diagnostics);
+    expect(buildResult.moduleGraph).toEqual(replLoadResult.moduleGraph);
+    expect(inspectModulesForRepl(buildResult)).toEqual(
+      inspectModulesForRepl(replLoadResult),
+    );
   });
 });
 
