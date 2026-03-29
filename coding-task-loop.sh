@@ -9,7 +9,8 @@ cd "${REPO_ROOT}"
 PROMPT_FILE="${REPO_ROOT}/docs/prompts/coding_prompt.md"
 RESUME_PROMPT_FILE="${REPO_ROOT}/docs/prompts/resume-coding_prompt.md"
 CODEX_RECOVERY_PROMPT_FILE="${REPO_ROOT}/docs/prompts/codex-overflow-recovery_prompt.md"
-MAX_ROUNDS="${1:-1000}"
+MAX_ROUNDS="1000"
+ALLOW_CODEX_INTERVENTION=0
 MINIMAX_API_KEY='sk-cp-aeAJDl7VGOCjblST-3fQYvCNi7tYA2tK_2akcvDRsYaQFjgHDLswqPzf8obZkpA5yUgj_qH-NaNenRxGi4rmBcHLGVQLopRm5bTUglttroEi_IIqyHQ19_Q'
 MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 MINIMAX_MODEL_NAME="MiniMax-M*"
@@ -55,7 +56,7 @@ reset_claude_output_metadata() {
 usage() {
   cat <<'EOF'
 Usage:
-  ./coding-task-loop.sh [rounds>=1]
+  ./coding-task-loop.sh [rounds>=1] [--allow-codex-intervention]
 
 Behavior:
   - Read docs/prompts/coding_prompt.md each round and send it as the only prompt.
@@ -64,20 +65,38 @@ Behavior:
   - Never start Claude in a dirty worktree; tracked and untracked changes are reset first.
   - Kill any Claude request that runs longer than 1 hour and continue without Codex recovery.
   - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
-  - If a non-resume Claude call fails with "Prompt is too long", run Codex recovery until one task frontier step is advanced.
-  - If a resume call fails with "Prompt is too long" after running for at least 20 minutes, run the same Codex recovery instead of resetting immediately.
+  - Codex recovery is disabled by default and only enabled when --allow-codex-intervention is passed.
+  - If Codex recovery is enabled, a non-resume Claude call that fails with "Prompt is too long" runs Codex recovery until one task frontier step is advanced.
+  - If Codex recovery is enabled, a resume call that fails with "Prompt is too long" after running for at least 20 minutes runs the same Codex recovery instead of resetting immediately.
   - Other Claude failures do not preserve local state; any dirty worktree is reset immediately before continuing.
   - If a round fails, log the error and continue directly to the next round.
 EOF
 }
 
-if [[ "${MAX_ROUNDS}" == "-h" ]] || [[ "${MAX_ROUNDS}" == "--help" ]]; then
-  usage
-  exit 0
-fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --allow-codex-intervention)
+      ALLOW_CODEX_INTERVENTION=1
+      shift
+      ;;
+    *)
+      if [[ "${MAX_ROUNDS}" == "1000" ]]; then
+        MAX_ROUNDS="$1"
+        shift
+      else
+        echo "Usage: $0 [rounds>=1] [--allow-codex-intervention]" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
 
 if ! [[ "${MAX_ROUNDS}" =~ ^[0-9]+$ ]] || [[ "${MAX_ROUNDS}" -lt 1 ]]; then
-  echo "Usage: $0 [rounds>=1]" >&2
+  echo "Usage: $0 [rounds>=1] [--allow-codex-intervention]" >&2
   exit 1
 fi
 
@@ -86,12 +105,17 @@ if [[ ! -f "${PROMPT_FILE}" ]]; then
   exit 1
 fi
 
-for required_cmd in claude codex curl git jq python3; do
+for required_cmd in claude curl git jq python3; do
   if ! command -v "${required_cmd}" >/dev/null 2>&1; then
     echo "${required_cmd} is required for ./coding-task-loop.sh" >&2
     exit 1
   fi
 done
+
+if [[ "${ALLOW_CODEX_INTERVENTION}" -eq 1 ]] && ! command -v codex >/dev/null 2>&1; then
+  echo "codex is required for ./coding-task-loop.sh when --allow-codex-intervention is enabled" >&2
+  exit 1
+fi
 
 command_exists() {
   command -v "$1" >/dev/null 2>&1
@@ -484,6 +508,10 @@ run_claude_request() {
 
 should_trigger_codex_overflow_recovery() {
   local was_resume_request="$1"
+
+  if [[ "${ALLOW_CODEX_INTERVENTION}" -ne 1 ]]; then
+    return 1
+  fi
 
   if [[ "${LAST_CLAUDE_WAS_TIMEOUT_FAILURE}" -eq 1 ]]; then
     return 1
