@@ -21,7 +21,7 @@
       "Step 5: Verify that diagnostics and spans are unchanged by the wrapper layer.",
       "Step 6: Run targeted macro tests and then run npm run check."
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 2,

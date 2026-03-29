@@ -104,6 +104,7 @@ import {
 import { isSignal, type EvalCtx, type EvalHandlers } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
+import * as Ast from "../ast/index.js";
 
 const MODULE_REFLECTION_TEMP = "__MODULE_REFLECTION__";
 
@@ -1239,6 +1240,11 @@ function makePipelineJsScope(env: Env) {
   const moduleReflect = (query: string, ...args: unknown[]) =>
     moduleReflectionQuery(env, query, args);
 
+  // Inject astOp into the Ast module so Ast.* functions can delegate to it.
+  // Using Object.create so we don't mutate the original module namespace object.
+  const AstWithOp = Object.create(Ast);
+  AstWithOp.__ast_op__ = astOp;
+
   return new Proxy(Object.create(null) as Record<string, unknown>, {
     has(_target, prop) {
       if (typeof prop !== "string") return false;
@@ -1246,6 +1252,7 @@ function makePipelineJsScope(env: Env) {
       if (
         prop === "__ast_op__" ||
         prop === "__module_reflect__" ||
+        prop === "Ast" ||
         prop === "undefined"
       ) {
         return true;
@@ -1259,6 +1266,7 @@ function makePipelineJsScope(env: Env) {
       if (locals.has(prop)) return locals.get(prop);
       if (prop === "__ast_op__") return astOp;
       if (prop === "__module_reflect__") return moduleReflect;
+      if (prop === "Ast") return AstWithOp;
       if (prop === "undefined") return undefined;
       const bound = getValue(env, prop);
       if (bound !== undefined) return valueToJs(bound);

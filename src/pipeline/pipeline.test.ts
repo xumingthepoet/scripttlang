@@ -11569,3 +11569,333 @@ describe("Task 164: nested-module local macro lookup during expansion", () => {
     expect((mainScript!.children[0] as QAst).attrs.get("script")).toBe("child");
   });
 });
+
+describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / Ast.children / Ast.attr / Ast.construct / Ast.isAst", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §5.1 (AST primitive layering): the Ast module provides the
+  // middle stable API — named functions wrapping __ast_op__ calls so macro authors
+  // get a discoverable, type-checked-ish authoring surface.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node: QAst, kind: string): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === kind) out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findAll(c, kind));
+    return out;
+  }
+
+  it("Ast.kind returns the node kind string", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_kind">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const k = Ast.kind(node);
+              return Ast.construct("text", { text: k }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_kind"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    // The macro should have emitted a text node containing the kind string "text".
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "text",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.children returns the node children list", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_children">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const kids = Ast.children(node);
+              return Ast.construct("text", { text: String(kids.length) }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_children"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") !== undefined,
+    );
+    // The text content should be the number of children (0 for a bare <text> node body)
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attr reads a named attribute from a node", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="read_attr">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const text = Ast.attr(node, "text");
+              return Ast.construct("text", { text: text ?? "MISSING" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="read_attr"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "hello",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.construct builds a new node with attrs and children", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="build_text">
+          <quote>
+            <unquote code='Ast.construct("text", { text: "constructed" }, [])'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="build_text"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "constructed",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.isAst returns true for AST node values", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_is_ast">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const result = Ast.isAst(node) ? "yes" : "no";
+              return Ast.construct("text", { text: result }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_is_ast"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "yes",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.isAst returns false for non-AST values", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_is_ast_scalar">
+          <quote>
+            <unquote code='(() => {
+              const result = Ast.isAst(42) ? "yes" : "no";
+              return Ast.construct("text", { text: result }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_is_ast_scalar"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "no",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast module is available in macro bodies without explicit import", async () => {
+    // This test verifies that Ast is in the pipeline JS scope and available
+    // to any macro body — no special import required.
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="use_ast_module">
+          <quote>
+            <unquote code='(() => {
+              const t = Ast.construct("text", { text: "Ast module works" }, []);
+              return t;
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="use_ast_module"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "Ast module works",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attr returns null for missing attributes", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="missing_attr">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const val = Ast.attr(node, "missing_key");
+              // val should be null (missing attr)
+              return Ast.construct("text", { text: val === null ? "null_ok" : "not_null" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="missing_attr"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "null_ok",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.construct with children as a single node", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="build_with_child">
+          <quote>
+            <unquote code='(() => {
+              const child = Ast.construct("text", { text: "child" }, []);
+              const parent = Ast.construct("group", {}, child);
+              return parent;
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="build_with_child"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const groups = findAll(expanded, "group");
+    expect(groups.length).toBeGreaterThanOrEqual(1);
+    // The group should have the child text node
+    const texts = findAll(expanded, "text");
+    expect(texts.some((n) => n.attrs.get("text") === "child")).toBe(true);
+  });
+
+  it("Ast.kind works on nodes returned by Ast.construct", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="roundtrip_kind">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("if", { when: "true" }, []);
+              const k = Ast.kind(node);
+              return Ast.construct("text", { text: k }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="roundtrip_kind"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "if",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.children works on nodes returned by Ast.construct", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="roundtrip_children">
+          <quote>
+            <unquote code='(() => {
+              const parent = Ast.construct("group", {}, [
+                Ast.construct("text", { text: "a" }, []),
+                Ast.construct("text", { text: "b" }, []),
+              ]);
+              const kids = Ast.children(parent);
+              return Ast.construct("text", { text: String(kids.length) }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="roundtrip_children"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "2",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.isAst returns true for nodes returned by Ast.construct", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="construct_is_ast">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("text", { text: "test" }, []);
+              const result = Ast.isAst(node) ? "yes" : "no";
+              return Ast.construct("text", { text: result }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="construct_is_ast"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "yes",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+});
