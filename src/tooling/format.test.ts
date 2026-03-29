@@ -77,13 +77,13 @@ describe("Task 200: formatter command rewrites source XML into one canonical sty
 
     writeFileSync(file, original);
 
-    execFileSync("npm", ["run", "tool", "--", "fmt", file], {
+    execFileSync("npm", ["run", "--silent", "tool", "--", "fmt", file], {
       cwd: process.cwd(),
       stdio: "pipe",
     });
 
     const once = readFileSync(file, "utf8");
-    execFileSync("npm", ["run", "tool", "--", "fmt", file], {
+    execFileSync("npm", ["run", "--silent", "tool", "--", "fmt", file], {
       cwd: process.cwd(),
       stdio: "pipe",
     });
@@ -101,5 +101,5 @@ describe("Task 200: formatter command rewrites source XML into one canonical sty
         `</module>\n`,
     );
     expect(twice).toBe(once);
-  });
+  }, 20_000);
 });

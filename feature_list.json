@@ -2622,7 +2622,7 @@
     ],
     "implementation_approach": "Add a compile CLI that wraps the existing compile pipeline and deterministic printers, selecting expanded AST, normalized AST, or IR outputs from one shared implementation path.",
     "cautions": "Do not create a second compile pipeline just for CLI output, and do not make CLI artifact formatting diverge from the library-side debug printers.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 203,

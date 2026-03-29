@@ -6177,3 +6177,15 @@ Verification:
 - npx vitest run src/tooling/diagnostics.test.ts src/tooling/lint.test.ts --testNamePattern='formatPipelineDiagnostic|Task 201'
 - npm run check
 Next Claude round should focus on: Task 202 - add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand.
+
+Session 9 (continued 43): Complete Task 202
+Date: 2026-03-29
+
+Completed task: Task 202 - add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand
+What changed:
+- extended the shared tooling CLI with a `compile` command that emits `expandedAst`, `normalizedAst`, or `ir` through the same deterministic artifact printers used by tests and debug tooling.
+- kept compile-command failures on the normal diagnostic path: when compilation does not reach the requested artifact, the command prints classified diagnostics to stderr and exits non-zero instead of inventing a parallel error shape.
+Verification:
+- npx vitest run src/tooling/compile.test.ts --testNamePattern='Task 202'
+- npm run check
+Next Claude round should focus on: Task 203 - add a run command that executes scripts against a thin host adapter and feeds text input sequences.
