@@ -2518,7 +2518,7 @@
     ],
     "implementation_approach": "Build on the existing expansion-chain machinery so macro failures always report the outer call site, the chain of expansions, and one primary cause in a deterministic format.",
     "cautions": "Do not print nested duplicate causes or raw JS stacks as the primary message, and do not blame only the provider macro definition span when the call site is what matters most.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 195,

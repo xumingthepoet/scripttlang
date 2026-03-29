@@ -6081,3 +6081,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts src/normalize/index.test.ts --testNamePattern='Task 157|Task 193|directive nodes removed in normalizedAst|directive removal from module body does not disturb sibling order|normalized AST has no directive nodes \\(alias/import/require/use\\)'
 - npm run check
 Next Claude round should focus on: Task 194 - report macro expansion failures with call-site spans, expansion chains, and one primary cause.
+
+Session 9 (continued 35): Complete Task 194
+Date: 2026-03-29
+
+Completed task: Task 194 - report macro expansion failures with call-site spans, expansion chains, and one primary cause
+What changed:
+- stabilized macro expansion diagnostics under a single `[macro-expand]` message shape that always points at the outer call site while preserving the expansion chain separately.
+- stripped nested wrapper text from the primary message so nested macro failures surface one cause instead of repeated expand-call boilerplate.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 142|Task 143|Task 194'
+- npm run check
+Next Claude round should focus on: Task 195 - report runtime failures with script stack, pc or source mapping, and a single actionable message.

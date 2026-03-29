@@ -190,8 +190,17 @@ function makeMacroExpansionError(
   chain: readonly MacroExpansionFrame[],
 ): MacroExpansionErrorShape {
   const primary = chain[0];
+  const primaryCause = message
+    .replace(
+      /^\[macro-expand\]\s+expansion failed(?: at call to "[^"]+")?:\s*/u,
+      "",
+    )
+    .trim();
+  const formattedMessage = primary
+    ? `[macro-expand] expansion failed at call to "${primary.macroName}": ${primaryCause}`
+    : `[macro-expand] expansion failed: ${primaryCause}`;
   return {
-    message,
+    message: formattedMessage,
     span: primary
       ? {
           line: primary.line,

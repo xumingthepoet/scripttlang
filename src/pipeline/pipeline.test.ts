@@ -8106,7 +8106,9 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("deterministic step budget");
+    expect(errors[0]!.message).toBe(
+      '[macro-expand] expansion failed at call to "loop": macro expansion exceeded the deterministic step budget before reaching a fixpoint',
+    );
     expect(errors[0]!.expansionChain).toBeDefined();
     expect(errors[0]!.expansionChain!.length).toBeGreaterThan(0);
     expect(errors[0]!.expansionChain![0]!.macroName).toBe("loop");
@@ -8134,8 +8136,42 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
 
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("inner boom");
+    expect(errors[0]!.message).toBe(
+      '[macro-expand] expansion failed at call to "outer": inner boom',
+    );
     expect(errors[0]!.sourceFile).toBe("/tmp/task-143.script.xml");
+    expect(errors[0]!.expansionChain?.map((frame) => frame.macroName)).toEqual([
+      "outer",
+      "inner",
+    ]);
+    expect(errors[0]!.line).toBe(errors[0]!.expansionChain![0]!.line);
+    expect(errors[0]!.col).toBe(errors[0]!.expansionChain![0]!.col);
+  });
+
+  it("Task 194: macro expansion diagnostics keep one primary cause without nested wrapper text", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inner">
+          <quote>
+            <unquote code='(() => { throw new Error("primary boom"); })()'/>
+          </quote>
+        </macro>
+        <macro name="outer">
+          <quote><call script="inner"/></quote>
+        </macro>
+        <script name="main">
+          <call script="outer"/>
+        </script>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      '[macro-expand] expansion failed at call to "outer": primary boom',
+    );
+    expect(errors[0]!.message).not.toContain("Error:");
+    expect(errors[0]!.message).not.toContain('call to "inner"');
     expect(errors[0]!.expansionChain?.map((frame) => frame.macroName)).toEqual([
       "outer",
       "inner",
