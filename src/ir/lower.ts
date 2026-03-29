@@ -27,6 +27,7 @@ import {
   QAST_KIND,
   type QAst,
   type Symbol,
+  isModule,
   isScript,
   isVar,
 } from "../qast/types.js";
@@ -65,48 +66,62 @@ export function lowerToIr(
   root: QAst,
   sourceFile?: string,
 ): readonly ScriptUnit[] {
-  const scripts: QAst[] = [];
-  collectScripts(root, scripts);
-  // Collect all var names from the file/module level.
-  // Per goal.txt §11.3: var is a module-level runtime global.
-  // Module-level vars are shared across all scripts in the file.
-  const varNames = collectVarNames(root);
-  return scripts.map((s) => lowerScript(s, varNames, sourceFile));
+  const units: ScriptUnit[] = [];
+  collectScriptUnits(root, collectVarNamesInScope(root), sourceFile, units);
+  return Object.freeze(units);
 }
 
-/** Recursively collect all script nodes from the QAST tree. */
-function collectScripts(node: QAst, out: QAst[]): void {
+/** Recursively collect script nodes, carrying the active module/file var scope. */
+function collectScriptUnits(
+  node: QAst,
+  scopeVarNames: readonly string[],
+  sourceFile: string | undefined,
+  out: ScriptUnit[],
+): void {
   if (isScript(node)) {
-    out.push(node);
+    out.push(lowerScript(node, scopeVarNames, sourceFile));
     return;
   }
   for (const child of node.children) {
-    collectScripts(child, out);
+    if (isModule(child)) {
+      collectScriptUnits(child, collectVarNamesInScope(child), sourceFile, out);
+      continue;
+    }
+    collectScriptUnits(child, scopeVarNames, sourceFile, out);
   }
 }
 
 /**
- * Recursively collect all var names from the QAST tree.
- * Per goal.txt §11.3 and §26.2, var declarations are module-scoped runtime
- * globals — they appear at file/module level and are shared across all scripts.
+ * Collect var names for one lexical runtime-global scope.
+ *
+ * Vars belong to the current file scope or the current module scope only.
+ * Nested modules own independent var sets and must not leak into parent script
+ * units.
  */
-function collectVarNames(node: QAst): readonly string[] {
+function collectVarNamesInScope(node: QAst): readonly string[] {
   const names: string[] = [];
-  collectVarNamesImpl(node, names);
+  collectVarNamesInScopeImpl(node, names, true);
   return Object.freeze(names);
 }
 
-function collectVarNamesImpl(node: QAst, out: string[]): void {
+function collectVarNamesInScopeImpl(
+  node: QAst,
+  out: string[],
+  isScopeRoot = false,
+): void {
   if (isVar(node)) {
     const name = node.attrs.get("name" as Symbol) as string | undefined;
     if (name) out.push(name);
     return; // var has no meaningful children to traverse
   }
-  // Recurse into children; skip script bodies (vars don't appear inside scripts)
-  if (!isScript(node)) {
-    for (const child of node.children) {
-      collectVarNamesImpl(child, out);
-    }
+  if (isScript(node)) {
+    return;
+  }
+  if (!isScopeRoot && isModule(node)) {
+    return;
+  }
+  for (const child of node.children) {
+    collectVarNamesInScopeImpl(child, out);
   }
 }
 

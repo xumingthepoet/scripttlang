@@ -709,17 +709,17 @@ function hasNonVarValueBound(env: Env, name: string): boolean {
 }
 
 function hasVisibleVarBound(env: Env, name: string): boolean {
-  for (let i = env.frames.length - 1; i >= 0; i--) {
-    const frame = env.frames[i]!;
-    if (
-      (frame.frameType === FRAME_TYPE.FILE ||
-        frame.frameType === FRAME_TYPE.MODULE) &&
-      frame.vars.has(name)
-    ) {
-      return true;
+  if (env.currentModule !== null) {
+    for (let i = env.frames.length - 1; i >= 0; i--) {
+      const frame = env.frames[i]!;
+      if (frameDefinesCurrentModule(frame, env.currentModule.absoluteName)) {
+        return frame.vars.has(name);
+      }
     }
+    return false;
   }
-  return false;
+  const fileFrame = env.frames[0];
+  return fileFrame?.vars.has(name) ?? false;
 }
 
 /**
@@ -991,15 +991,15 @@ export async function evaluate(
     // Per goal.txt §7.4: file-top temps do NOT automatically enter module bodies.
     //
     // Strategy:
-    //   Phase 1: attrs + var → stored directly in FILE frame (visible to modules)
+    //   Phase 1: attrs + file-scope vars → stored directly in FILE frame
     //   Phase 2: compile-time items (temp, code, if, while, etc.) → evaluated in a
     //             COMPILE_BLOCK frame, which is DISCARDED after Phase 2. This
     //             prevents file-top temps from leaking into module bodies.
     //   Phase 3: module-defining items (module, function, macro, script, alias,
     //             import, require, use) → evaluated in FILE frame, persist in compileEnv.
     //
-    // var is treated like attr (§11.3): module-level mutable runtime global.
-    // It must persist in the FILE frame so it is visible to all scripts at runtime.
+    // File-scope vars persist in the FILE frame. Module-scope vars are stored
+    // in their own MODULE frame when module bodies are evaluated.
     const compileBlock = node.children[0];
     if (!compileBlock) return { value: vNull(), ctx };
 
@@ -1012,7 +1012,7 @@ export async function evaluate(
       if (isAttr(child)) {
         attrNodes.push(child);
       } else if (isVar(child)) {
-        // var persists in the FILE frame (like attr) — it is a module-level global.
+        // File-scope vars persist in the FILE frame.
         varNodes.push(child);
       } else if (
         isModule(child) ||
@@ -1037,8 +1037,7 @@ export async function evaluate(
       if (isSignal(av)) return { value: av, ctx };
     }
 
-    // Phase 1b: evaluate var declarations directly in FILE frame.
-    // Per goal.txt §11.3: var is a module-level runtime global — must persist.
+    // Phase 1b: evaluate file-scope var declarations directly in FILE frame.
     for (const varNode of varNodes) {
       const { value: vv, ctx: varCtx } = await evaluate(varNode, ctx);
       ctx = varCtx;
@@ -1497,10 +1496,9 @@ export async function evaluate(
       );
     }
 
-    // Per goal.txt and Task 158: report duplicate var definitions with
-    // namespace-aware errors. Vars are still tracked in a shared visible
-    // global scope at this stage, so nested module declarations must also
-    // conflict with outer var names.
+    // Per goal.txt §11.3 and Task 168: vars are isolated to the current file
+    // or current module scope. Nested and sibling modules may reuse the same
+    // var names without colliding.
     if (hasVisibleVarBound(ctx.env, name)) {
       const span = nodeSpan(node);
       throw new EvalCodeError(

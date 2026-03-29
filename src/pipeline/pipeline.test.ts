@@ -41,6 +41,7 @@ import type { QAst } from "../qast/types.js";
 import { serializeQast } from "../qast/serialize.js";
 import type { IrSpan } from "../ir/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
+import { getModuleEntry, getValue, setModuleContext } from "../env/index.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Positive: all five artifacts are produced
@@ -9276,9 +9277,7 @@ describe("Task 158: validate duplicate function, macro, script, and var definiti
     expect(errors[0]!.message).toContain("already exists");
   });
 
-  it("var in nested module shadows var in outer module (FILE frame, not per-module)", async () => {
-    // Vars are stored in the FILE frame (not per-module), so defining the same
-    // var in both outer and inner modules produces a duplicate error.
+  it("same var name may appear in nested module without colliding with outer module", async () => {
     const result = await compileSource(
       `<module name="M">
          <var name="x"/>
@@ -9287,9 +9286,9 @@ describe("Task 158: validate duplicate function, macro, script, and var definiti
          </module>
        </module>`,
     );
-    const errors = result.diagnostics.filter((d) => d.severity === "error");
-    expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("cannot define var");
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
   });
 
   it("duplicate var at file top level produces a compile error", async () => {
@@ -9478,6 +9477,47 @@ describe("Task 158: validate duplicate function, macro, script, and var definiti
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(0);
+  });
+});
+
+describe("Task 168: keep runtime globals isolated per module while allowing remote references across module boundaries", () => {
+  function requireModuleRef(
+    env: NonNullable<Awaited<ReturnType<typeof compileSource>>["compileEnv"]>,
+    name: string,
+  ) {
+    const entry = getModuleEntry(env, name);
+    if (!entry || !("node" in entry)) {
+      throw new Error(`expected module "${name}" to be registered`);
+    }
+    return entry;
+  }
+
+  it("module-local vars stay isolated even when remote script refs cross modules", async () => {
+    const result = await compileSource(
+      `<module name="A">
+         <var name="a_only"/>
+         <script name="start"><call script="@B.run"/></script>
+       </module>
+       <module name="B">
+         <var name="b_only"/>
+         <script name="run"><text>ok</text></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const env = result.compileEnv;
+    expect(env).not.toBeNull();
+    if (!env) throw new Error("expected compileEnv");
+
+    const moduleA = requireModuleRef(env, "A");
+    const moduleB = requireModuleRef(env, "B");
+
+    expect(getValue(setModuleContext(env, moduleA), "a_only")).toBeNull();
+    expect(getValue(setModuleContext(env, moduleA), "b_only")).toBeUndefined();
+    expect(getValue(setModuleContext(env, moduleB), "b_only")).toBeNull();
+    expect(getValue(setModuleContext(env, moduleB), "a_only")).toBeUndefined();
   });
 });
 

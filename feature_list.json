@@ -2159,7 +2159,7 @@
     ],
     "implementation_approach": "Model runtime globals per module unit in IR and VM state, and resolve cross-module access only through explicit remote refs so local writes stay isolated while remote reads/writes still work by design.",
     "cautions": "Do not collapse globals into one flat process-wide map, and do not let bare local assignments mutate another module's state accidentally.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 169,

@@ -445,11 +445,12 @@ describe("lowerToIr: ScriptUnit structure", () => {
 // lowerToIr: module-level var declarations are collected as ScriptUnit globals
 // Per goal.txt §11.3: var is a module-level runtime global.
 // var declarations appear at file/module level, not inside scripts.
-// ScriptUnit.varNames must enumerate all var names from the file/module tree.
+// ScriptUnit.varNames must enumerate only the vars visible in that script's
+// current file/module runtime-global scope.
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("lowerToIr: var — module-scoped runtime globals", () => {
-  it("file-level var appears in ScriptUnit.varNames", () => {
+  it("module-level var appears in ScriptUnit.varNames", () => {
     const units = compileIr(
       `<module name="M">
         <var name="score"/>
@@ -471,7 +472,7 @@ describe("lowerToIr: var — module-scoped runtime globals", () => {
     expect(units[0]?.varNames).toEqual(["a", "b", "c"]);
   });
 
-  it("var in nested module appears in varNames", () => {
+  it("nested-module var does not appear in parent script varNames", () => {
     const units = compileIr(
       `<module name="M">
         <module name="Sub">
@@ -480,10 +481,10 @@ describe("lowerToIr: var — module-scoped runtime globals", () => {
         <script name="s1"><text>x</text></script>
       </module>`,
     );
-    expect(units[0]?.varNames).toContain("inner_var");
+    expect(units[0]?.varNames).not.toContain("inner_var");
   });
 
-  it("file-top-level var appears in varNames", () => {
+  it("file-level var does not leak into module script varNames", () => {
     const units = compileIr(
       `<var name="file_var"/>
       <module name="M">
@@ -491,8 +492,8 @@ describe("lowerToIr: var — module-scoped runtime globals", () => {
         <script name="M.s1"><text>hello</text></script>
       </module>`,
     );
-    expect(units[0]?.varNames).toContain("file_var");
     expect(units[0]?.varNames).toContain("global_counter");
+    expect(units[0]?.varNames).not.toContain("file_var");
   });
 
   it("var does NOT appear as instruction inside script body", () => {
@@ -506,7 +507,7 @@ describe("lowerToIr: var — module-scoped runtime globals", () => {
     expect(instrKinds).not.toContain("var");
   });
 
-  it("multiple scripts share the same varNames from the file", () => {
+  it("multiple scripts in the same module share that module's varNames", () => {
     const units = compileIr(
       `<module name="M">
         <var name="shared"/>
@@ -516,6 +517,19 @@ describe("lowerToIr: var — module-scoped runtime globals", () => {
     );
     expect(units.find((u) => u.name === "s1")?.varNames).toContain("shared");
     expect(units.find((u) => u.name === "s2")?.varNames).toContain("shared");
+  });
+
+  it("nested module scripts receive only their own module varNames", () => {
+    const units = compileIr(
+      `<module name="Outer">
+        <var name="outer_var"/>
+        <module name="Inner">
+          <var name="inner_var"/>
+          <script name="s1"><text>hello</text></script>
+        </module>
+      </module>`,
+    );
+    expect(units[0]?.varNames).toEqual(["inner_var"]);
   });
 });
 
