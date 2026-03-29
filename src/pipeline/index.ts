@@ -61,6 +61,7 @@ import type {
   ModuleExportSymbol,
   ModuleInspection,
   PipelineArtifacts,
+  PipelineDiagnosticClass,
   PipelineDiagnostic,
   PipelineSourceInput,
 } from "../ir/types.js";
@@ -996,10 +997,15 @@ function isSourceAuthoredNode(node: QAst): boolean {
 function warningDiagnosticForNode(
   node: QAst,
   message: string,
+  diagnosticClass: Extract<
+    PipelineDiagnosticClass,
+    "lint_warning" | "style_hint"
+  > = "lint_warning",
 ): PipelineDiagnostic {
   return {
     message,
     severity: "warning",
+    diagnosticClass,
     line: node.meta.span.start.line,
     col: node.meta.span.start.col,
     offset: node.meta.span.offsets.start,
@@ -1052,6 +1058,7 @@ function collectCodeStyleLintDiagnostics(
             warningDiagnosticForNode(
               node,
               `[lint] <${node.kind}> ${surface.label} is not in canonical code style; normalize XML-friendly aliases and quote style before committing`,
+              "style_hint",
             ),
           );
           break;
@@ -1999,6 +2006,7 @@ function validateTemplateContractsInModule(
         `in module "${requirement.moduleName}" requires a later local function or script named ` +
         `\`${requirement.expectedName}\``,
       severity: "error",
+      diagnosticClass: "compile_error",
       line: requirement.line,
       col: requirement.col,
       offset: requirement.offset,
@@ -2465,7 +2473,9 @@ export async function compileSource(
   try {
     cst = parseXml(source);
   } catch (err) {
-    diagnostics.push(attachSourceFile(diagFromError(err, "error"), sourcePath));
+    diagnostics.push(
+      attachSourceFile(diagFromError(err, "error", "syntax_error"), sourcePath),
+    );
     return emptyArtifacts(diagnostics, sourcePath);
   }
 
@@ -2473,7 +2483,12 @@ export async function compileSource(
   try {
     parsedAst = lowerFile(cst, sourcePath);
   } catch (err) {
-    diagnostics.push(attachSourceFile(diagFromError(err, "error"), sourcePath));
+    diagnostics.push(
+      attachSourceFile(
+        diagFromError(err, "error", "compile_error"),
+        sourcePath,
+      ),
+    );
     return emptyArtifacts(diagnostics, sourcePath);
   }
 
@@ -2498,7 +2513,10 @@ export async function compileSources(
       cst = parseXml(input.source);
     } catch (err) {
       diagnostics.push(
-        attachSourceFile(diagFromError(err, "error"), input.sourceFile),
+        attachSourceFile(
+          diagFromError(err, "error", "syntax_error"),
+          input.sourceFile,
+        ),
       );
       continue;
     }
@@ -2507,7 +2525,10 @@ export async function compileSources(
       loweredFiles.push(lowerFile(cst, input.sourceFile));
     } catch (err) {
       diagnostics.push(
-        attachSourceFile(diagFromError(err, "error"), input.sourceFile),
+        attachSourceFile(
+          diagFromError(err, "error", "compile_error"),
+          input.sourceFile,
+        ),
       );
     }
   }
@@ -2527,6 +2548,14 @@ export async function compileSourcesForReplLoad(
   return compileSources(sources);
 }
 
+export function diagnosticFromError(
+  err: unknown,
+  severity: "error" | "warning" | "info",
+  diagnosticClass?: PipelineDiagnosticClass,
+): PipelineDiagnostic {
+  return diagFromError(err, severity, diagnosticClass);
+}
+
 async function compileParsedAst(
   parsedAst: QAst,
   diagnostics: PipelineDiagnostic[],
@@ -2538,6 +2567,10 @@ async function compileParsedAst(
     diagnostics.push({
       message: ve.message,
       severity: ve.severity ?? "error",
+      diagnosticClass:
+        (ve.severity ?? "error") === "warning"
+          ? "lint_warning"
+          : "compile_error",
       line: ve.span.line,
       col: ve.span.col,
       offset: ve.span.offset,
@@ -2616,6 +2649,10 @@ async function compileParsedAst(
     diagnostics.push({
       message: ve.message,
       severity: ve.severity ?? "error",
+      diagnosticClass:
+        (ve.severity ?? "error") === "warning"
+          ? "lint_warning"
+          : "compile_error",
       line: ve.span.line,
       col: ve.span.col,
       offset: ve.span.offset,
@@ -2758,11 +2795,17 @@ async function runCompileEvaluation(parsedAst: QAst): Promise<Env> {
 function diagFromError(
   err: unknown,
   severity: "error" | "warning" | "info",
+  diagnosticClass?: PipelineDiagnosticClass,
 ): PipelineDiagnostic {
+  const warningClass =
+    severity === "warning"
+      ? ("lint_warning" as const)
+      : ("compile_error" as const);
   if (isMacroExpansionError(err)) {
     return {
       message: err.message,
       severity,
+      diagnosticClass: diagnosticClass ?? warningClass,
       line: err.span.line,
       col: err.span.col,
       offset: err.span.offset,
@@ -2777,6 +2820,9 @@ function diagFromError(
     return {
       message: err.message,
       severity,
+      diagnosticClass:
+        diagnosticClass ??
+        (scriptStack !== undefined ? "runtime_error" : warningClass),
       line: err.span.line,
       col: err.span.col,
       offset: err.span.offset,
@@ -2791,6 +2837,7 @@ function diagFromError(
     return {
       message: err.message,
       severity,
+      diagnosticClass: diagnosticClass ?? "compile_error",
       line: err.span.line,
       col: err.span.col,
       offset: err.span.offset,
@@ -2807,6 +2854,7 @@ function diagFromError(
     return {
       message: msg,
       severity,
+      diagnosticClass: diagnosticClass ?? warningClass,
       line: span?.line ?? 1,
       col: span?.col ?? 1,
       offset: span?.offset ?? 0,
@@ -2818,6 +2866,7 @@ function diagFromError(
     return {
       message: err.message,
       severity,
+      diagnosticClass: diagnosticClass ?? warningClass,
       line: 1,
       col: 1,
       offset: 0,
@@ -2827,6 +2876,7 @@ function diagFromError(
   return {
     message: String(err),
     severity,
+    diagnosticClass: diagnosticClass ?? warningClass,
     line: 1,
     col: 1,
     offset: 0,

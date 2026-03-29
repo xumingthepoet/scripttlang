@@ -351,9 +351,17 @@ export interface PipelineSourceInput {
 }
 
 /** A diagnostic produced during the pipeline. */
+export type PipelineDiagnosticClass =
+  | "syntax_error"
+  | "compile_error"
+  | "runtime_error"
+  | "lint_warning"
+  | "style_hint";
+
 export interface PipelineDiagnostic {
   readonly message: string;
   readonly severity: "error" | "warning" | "info";
+  readonly diagnosticClass: PipelineDiagnosticClass;
   readonly line: number;
   readonly col: number;
   readonly offset: number;

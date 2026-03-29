@@ -40,6 +40,7 @@ import {
   compileSource,
   compileSources,
   compileSourcesForReplLoad,
+  diagnosticFromError,
   executeCompiledScript,
   inspectModulesForRepl,
   resumeCompiledScriptInput,
@@ -114,6 +115,7 @@ describe("compileSource: produces all five artifacts", () => {
       {
         message: "mismatched closing tag: expected </outer>, got </inner>",
         severity: "error",
+        diagnosticClass: "syntax_error",
         line: 1,
         col: 7,
         offset: 7,
@@ -10327,6 +10329,74 @@ describe("Task 196: emit lint warnings for handwritten group, unreachable code, 
     expect(warnings[0]!.message).toBe(
       "[lint] <code> text is not in canonical code style; normalize XML-friendly aliases and quote style before committing",
     );
+  });
+});
+
+describe("Task 197: classify diagnostics into syntax, compile, runtime, lint, and style classes", () => {
+  it("classifies malformed XML as syntax_error", async () => {
+    const result = await compileSource("<outer></inner>");
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]!.diagnosticClass).toBe("syntax_error");
+  });
+
+  it("classifies compile-time failures as compile_error", async () => {
+    const result = await compileSource(
+      `<module name="Utils">
+         <function name="present"><code>"ok"</code></function>
+       </module>
+       <module name="Consumer">
+         <import function="missing" from="Utils"/>
+         <script name="main"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.diagnosticClass).toBe("compile_error");
+  });
+
+  it("classifies lint and style warnings separately", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="main">
+           <group><text text="hi"/></group>
+           <code text="x LT y"/>
+         </script>
+       </module>`,
+    );
+    const warnings = result.diagnostics.filter((d) => d.severity === "warning");
+    expect(warnings.map((d) => d.diagnosticClass)).toEqual([
+      "style_hint",
+      "lint_warning",
+    ]);
+  });
+
+  it("classifies runtime EvalCodeError diagnostics as runtime_error", async () => {
+    const artifacts = await compileSource(
+      `<module name="M">
+         <script name="main"><code text="explode()"/></script>
+       </module>`,
+    );
+    expect(
+      artifacts.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("runtime boom");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    try {
+      await executeCompiledScript(artifacts, "main", handlers);
+      expect.fail("expected runtime failure");
+    } catch (error) {
+      const diagnostic = diagnosticFromError(error, "error");
+      expect(diagnostic.diagnosticClass).toBe("runtime_error");
+      expect(diagnostic.scriptId).toBe("main");
+      expect(diagnostic.pc).toBe(0);
+    }
   });
 });
 

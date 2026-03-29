@@ -2557,7 +2557,7 @@
     ],
     "implementation_approach": "Introduce a stable diagnostic class/tag layer over syntax, compile, runtime, lint, and style diagnostics so CLI/tooling output can group and filter them without relying on message text.",
     "cautions": "Do not overload severity alone to mean class, and do not let the same underlying failure map to different classes in different entrypoints.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 198,
