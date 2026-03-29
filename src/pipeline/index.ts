@@ -402,6 +402,21 @@ function _makeAttrs(
   return Object.freeze(Object.freeze(new Map<Symbol, AttrValue>(entries)));
 }
 
+function cloneAttrValue(value: AttrValue): AttrValue {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((entry) => cloneAttrValue(entry)));
+  }
+  return value;
+}
+
+function cloneAttrMap(
+  attrs: ReadonlyMap<Symbol, AttrValue>,
+): ReadonlyMap<Symbol, AttrValue> {
+  return _makeAttrs(
+    [...attrs.entries()].map(([key, value]) => [key, cloneAttrValue(value)]),
+  );
+}
+
 /**
  * Check structural equality of two QAST nodes for fixpoint detection.
  * Two nodes are equal if they have the same kind, attrs, children, and span.
@@ -882,7 +897,7 @@ function cloneAstDeep(ast: QAst): QAst {
     id: _nextExpId(),
     kind: ast.kind,
     head: ast.head,
-    attrs: ast.attrs,
+    attrs: cloneAttrMap(ast.attrs),
     children: Object.freeze(clonedChildren),
     meta: ast.meta,
   }) as QAst;
@@ -1093,7 +1108,9 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
       newAttrs.set(attrName, attrValueFromJs(resolvedArgs[2]));
       return vAst(
         deriveAstNode(ast, {
-          attrs: Object.freeze(newAttrs) as ReadonlyMap<Symbol, AttrValue>,
+          attrs: cloneAttrMap(
+            newAttrs as ReadonlyMap<Symbol, AttrValue>,
+          ) as ReadonlyMap<Symbol, AttrValue>,
         }),
       );
     }
@@ -1106,7 +1123,9 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
       newAttrs.delete(attrName);
       return vAst(
         deriveAstNode(ast, {
-          attrs: Object.freeze(newAttrs) as ReadonlyMap<Symbol, AttrValue>,
+          attrs: cloneAttrMap(
+            newAttrs as ReadonlyMap<Symbol, AttrValue>,
+          ) as ReadonlyMap<Symbol, AttrValue>,
         }),
       );
     }

@@ -12340,6 +12340,12 @@ describe("Task 4: AST update helpers — clone, replaceAttr, replaceChildren", (
     return out;
   }
 
+  function findTask4Script(root: QAst, name: string): QAst | undefined {
+    return findAll(root, "script").find(
+      (node) => node.attrs.get("name") === name,
+    );
+  }
+
   it("Ast.clone returns a new node with the same kind and attrs", async () => {
     const result = await compileSource(
       `<module name="M">
@@ -12507,33 +12513,81 @@ describe("Task 4: AST update helpers — clone, replaceAttr, replaceChildren", (
     expect(texts.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("update helpers preserve metadata (span and sourceFile)", async () => {
+  it("update helpers preserve span/sourceFile and add macro provenance at the call site", async () => {
+    const sourcePath = "/story/task4-meta.scene.xml";
     const result = await compileSource(
       `<module name="M">
-        <macro name="test_meta">
+        <macro name="transform_call">
           <quote>
             <unquote code='(() => {
               const node = __arg_0__;
-              const updated = Ast.replaceAttr(node, "text", "replaced");
-              const originalKind = Ast.kind(node);
-              const updatedKind = Ast.kind(updated);
-              const sameKind = originalKind === updatedKind;
-              return Ast.text(sameKind ? "meta_ok" : "meta_fail");
+              const rewritten = Ast.replaceAttr(node, "script", "target2");
+              return Ast.replaceChildren(rewritten, [Ast.text("rewritten child")]);
             })()'/>
           </quote>
         </macro>
-        <script name="main"><call script="test_meta"><text>hello</text></call></script>
+        <script name="main">
+          <call script="transform_call">
+            <call script="target1"><text>original child</text></call>
+          </call>
+        </script>
+        <script name="target1"><end/></script>
+        <script name="target2"><end/></script>
       </module>`,
+      sourcePath,
     );
 
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
-    const expanded = result.expandedAst as QAst;
-    const texts = findAll(expanded, "text").filter(
-      (n) => n.attrs.get("text") === "meta_ok",
+
+    const parsed = result.parsedAst as QAst;
+    const parsedMain = findTask4Script(parsed, "main");
+    expect(parsedMain).toBeDefined();
+    const parsedCalls = findAll(parsedMain!, "call");
+    expect(parsedCalls).toHaveLength(2);
+    const macroCall = parsedCalls.find(
+      (node) => node.attrs.get("script") === "transform_call",
     );
-    expect(texts.length).toBeGreaterThanOrEqual(1);
+    const originalInnerCall = parsedCalls.find(
+      (node) => node.attrs.get("script") === "target1",
+    );
+    expect(macroCall).toBeDefined();
+    expect(originalInnerCall).toBeDefined();
+
+    const expanded = result.expandedAst as QAst;
+    const expandedMain = findTask4Script(expanded, "main");
+    expect(expandedMain).toBeDefined();
+    const transformedCall = findAll(expandedMain!, "call").find(
+      (node) => node.attrs.get("script") === "target2",
+    );
+    expect(transformedCall).toBeDefined();
+    expect(
+      findAll(transformedCall!, "text").some(
+        (node) => node.attrs.get("text") === "rewritten child",
+      ),
+    ).toBe(true);
+
+    expect(transformedCall!.meta.span).toEqual(originalInnerCall!.meta.span);
+    expect(transformedCall!.meta.sourceFile).toBe(sourcePath);
+    expect(transformedCall!.meta.sourceFile).toBe(
+      originalInnerCall!.meta.sourceFile,
+    );
+
+    const origin = transformedCall!.meta.origin as
+      | {
+          _tag: string;
+          macroName?: string;
+          callSite?: { line: number; col: number; offset: number };
+        }
+      | undefined;
+    expect(origin?._tag).toBe("macro");
+    expect(origin?.macroName).toBe("transform_call");
+    expect(origin?.callSite).toEqual({
+      line: macroCall!.meta.span.start.line,
+      col: macroCall!.meta.span.start.col,
+      offset: macroCall!.meta.span.offsets.start,
+    });
   });
 
   it("update helpers can be composed to transform macro arguments", async () => {
