@@ -2322,7 +2322,7 @@
     ],
     "implementation_approach": "Make autosave trigger at the committed runtime boundary after the autosave text side effect has been emitted and the pc has advanced, not at parse or lowering time.",
     "cautions": "Do not snapshot before side effects commit, and do not treat the presence of autosave text syntax as an immediate save event by itself.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 181,

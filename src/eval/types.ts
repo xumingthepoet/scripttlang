@@ -25,6 +25,7 @@
 
 import type { Env, ModuleRef } from "../env/types.js";
 import type { Phase } from "../env/types.js";
+import type { SaveJson, VmSaveState } from "../ir/save.js";
 import type { Value } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -262,6 +263,23 @@ export interface EvalHandlers {
   ) => Promise<string>;
 
   /**
+   * Emit a save snapshot when runtime autosave reaches the committed boundary.
+   *
+   * This hook is distinct from the public Text/Input/End runtime events: it is
+   * the host's save API bridge, triggered only after an autosave-tag TEXT side
+   * effect has committed and the runtime pc has advanced to the next instruction.
+   */
+  readonly emitAutosave?: (save: VmSaveState, env: Env) => void;
+
+  /**
+   * Capture the deterministic RNG state that should enter save payloads.
+   *
+   * When absent, runtime save snapshots fall back to null until a concrete RNG
+   * implementation exists.
+   */
+  readonly captureRngState?: (env: Env) => SaveJson;
+
+  /**
    * AST operation primitive dispatched from evalCode when embedded code calls
    * `__ast_op__("op", args...)`.
    *
@@ -341,4 +359,16 @@ export interface EvalCtx {
    * inside the macro body still resolve against the macro's defining module.
    */
   readonly _definingModuleRef?: ModuleRef | null;
+
+  /**
+   * Internal runtime frame cursors for autosave/save-resume support.
+   *
+   * Each entry tracks the active script id and the next pc position for that
+   * active frame. The current script is the last entry; earlier entries are the
+   * caller stack.
+   */
+  readonly _runtimeFrames?: readonly {
+    readonly scriptId: string;
+    readonly pc: number;
+  }[];
 }

@@ -70,6 +70,7 @@ import {
   enterModule,
   enterFunction,
   enterScript,
+  popFrame,
   enterLoop,
   isInsideLoop,
   enterCompileBlock,
@@ -89,6 +90,7 @@ import {
   moduleRefName,
   setModuleContext,
 } from "../env/index.js";
+import { serializeSaveState } from "../ir/save.js";
 
 import type { Value } from "../value/types.js";
 import {
@@ -613,6 +615,105 @@ function currentScriptId(env: Env): string | undefined {
     }
   }
   return undefined;
+}
+
+function advanceRuntimePc(ctx: EvalCtx, nextPc: number): EvalCtx {
+  if (ctx.phase !== PHASE.RUNTIME || ctx._runtimeFrames === undefined) {
+    return ctx;
+  }
+  if (ctx._runtimeFrames.length === 0) {
+    return ctx;
+  }
+  const frames = [...ctx._runtimeFrames];
+  const top = frames[frames.length - 1]!;
+  frames[frames.length - 1] = Object.freeze({
+    ...top,
+    pc: nextPc,
+  });
+  return {
+    ...ctx,
+    _runtimeFrames: Object.freeze(frames),
+  };
+}
+
+function pushRuntimeFrame(ctx: EvalCtx, scriptId: string): EvalCtx {
+  const existing = ctx._runtimeFrames ?? [];
+  const nextFrames = [...existing, Object.freeze({ scriptId, pc: 0 })];
+  return {
+    ...ctx,
+    _runtimeFrames: Object.freeze(nextFrames),
+  };
+}
+
+function popRuntimeFrame(ctx: EvalCtx): EvalCtx {
+  if (ctx._runtimeFrames === undefined || ctx._runtimeFrames.length === 0) {
+    return ctx;
+  }
+  return {
+    ...ctx,
+    _runtimeFrames: Object.freeze(ctx._runtimeFrames.slice(0, -1)),
+  };
+}
+
+function collectCurrentGlobals(env: Env): ReadonlyMap<string, Value> {
+  if (env.currentModule !== null) {
+    for (let i = env.frames.length - 1; i >= 0; i--) {
+      const frame = env.frames[i]!;
+      if (
+        frame.frameType === FRAME_TYPE.MODULE &&
+        frame.name !== undefined &&
+        frame.name === env.currentModule.name
+      ) {
+        const entry = frame.modules.get(frame.name);
+        if (
+          entry !== undefined &&
+          "absoluteName" in entry &&
+          entry.absoluteName === env.currentModule.absoluteName
+        ) {
+          return frame.vars;
+        }
+      }
+    }
+  }
+  return env.frames[0]!.vars;
+}
+
+function collectActiveScriptTemps(
+  env: Env,
+): readonly ReadonlyMap<string, Value>[] {
+  return Object.freeze(
+    env.frames
+      .filter(
+        (frame) =>
+          frame.frameType === FRAME_TYPE.SCRIPT && frame.name !== undefined,
+      )
+      .map((frame) => frame.temps),
+  );
+}
+
+function buildAutosaveSnapshot(ctx: EvalCtx) {
+  if (ctx._runtimeFrames === undefined || ctx._runtimeFrames.length === 0) {
+    return undefined;
+  }
+  const activeTemps = collectActiveScriptTemps(ctx.env);
+  const currentIndex = ctx._runtimeFrames.length - 1;
+  const currentFrame = ctx._runtimeFrames[currentIndex]!;
+  return serializeSaveState({
+    scriptId: currentFrame.scriptId,
+    pc: currentFrame.pc,
+    stack: Object.freeze(
+      ctx._runtimeFrames.slice(0, -1).map((frame, index) =>
+        Object.freeze({
+          scriptId: frame.scriptId,
+          pc: frame.pc,
+          temps: activeTemps[index] ?? Object.freeze(new Map<string, Value>()),
+        }),
+      ),
+    ),
+    globals: collectCurrentGlobals(ctx.env),
+    temps: activeTemps[currentIndex] ?? Object.freeze(new Map<string, Value>()),
+    rngState: ctx.handlers.captureRngState?.(ctx.env) ?? null,
+  });
 }
 
 function shouldCollapseCompileCodeError(
@@ -1812,16 +1913,30 @@ export async function evaluate(
       setModuleContext(ctx.env, scriptModuleRef),
       script,
     );
-    const callCtx = { ...ctx, env: callEnv };
+    const callerAdvancedCtx = advanceRuntimePc(
+      ctx,
+      (ctx._runtimeFrames?.at(-1)?.pc ?? 0) + 1,
+    );
+    const callCtx = pushRuntimeFrame(
+      { ...callerAdvancedCtx, env: callEnv },
+      script,
+    );
     const { value: callResult, ctx: callResultCtx } = await evalSeq(
       scriptNode.children,
       callCtx,
     );
+    const callExitedCtx = popRuntimeFrame({
+      ...callResultCtx,
+      env:
+        currentFrame(callResultCtx.env).frameType === FRAME_TYPE.SCRIPT
+          ? popFrame(callResultCtx.env)
+          : callResultCtx.env,
+    });
     return {
       value: callResult,
       ctx: {
-        ...callResultCtx,
-        env: setModuleContext(callResultCtx.env, ctx.env.currentModule),
+        ...callExitedCtx,
+        env: setModuleContext(callExitedCtx.env, ctx.env.currentModule),
       },
     };
   }
@@ -2031,7 +2146,8 @@ export async function evalSeq(
   ctx: EvalCtx,
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   let last: Value | EvalSignal = vNull();
-  for (const node of nodes) {
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index]!;
     const { value: nv, ctx: nextCtx } = await evaluate(node, ctx);
     // Unwrap VAst: <quote> returns a GROUP as a VAst value.  Returning
     // VAst(GROUP) here would cause expandNode to skip GROUP's children
@@ -2048,6 +2164,19 @@ export async function evalSeq(
       last = nv;
     }
     ctx = nextCtx;
+    if (!isSignal(last)) {
+      ctx = advanceRuntimePc(ctx, index + 1);
+      if (
+        ctx.phase === PHASE.RUNTIME &&
+        isText(node) &&
+        (node.attrs.get("tag") as string | undefined) === "autosave"
+      ) {
+        const snapshot = buildAutosaveSnapshot(ctx);
+        if (snapshot !== undefined) {
+          ctx.handlers.emitAutosave?.(snapshot, ctx.env);
+        }
+      }
+    }
     if (isSignal(last)) return { value: last, ctx };
   }
   return { value: last, ctx };
@@ -2632,6 +2761,12 @@ export function makeCallableAwareHandlers(
           ...(extraHandlers.emitInput !== undefined
             ? { emitInput: extraHandlers.emitInput }
             : {}),
+          ...(extraHandlers.emitAutosave !== undefined
+            ? { emitAutosave: extraHandlers.emitAutosave }
+            : {}),
+          ...(extraHandlers.captureRngState !== undefined
+            ? { captureRngState: extraHandlers.captureRngState }
+            : {}),
           ...(extraHandlers.astOp !== undefined
             ? { astOp: extraHandlers.astOp }
             : {}),
@@ -2665,6 +2800,12 @@ export function makeCallableAwareHandlers(
       : {}),
     ...(extraHandlers.emitInput !== undefined
       ? { emitInput: extraHandlers.emitInput }
+      : {}),
+    ...(extraHandlers.emitAutosave !== undefined
+      ? { emitAutosave: extraHandlers.emitAutosave }
+      : {}),
+    ...(extraHandlers.captureRngState !== undefined
+      ? { captureRngState: extraHandlers.captureRngState }
       : {}),
     ...(extraHandlers.astOp !== undefined
       ? { astOp: extraHandlers.astOp }
@@ -2720,9 +2861,21 @@ export async function executeScript(
     capabilities: RUNTIME_CAPABILITIES,
     handlers,
     env: runtimeEnv,
+    _runtimeFrames: Object.freeze([{ scriptId: scriptName, pc: 0 }]),
   };
 
   // evalSeq provides pc-compatible semantics: advance through nodes in sequence,
   // commit side effects, and propagate signals (return/end/goto/break/continue).
-  return await evalSeq(scriptDef.node.children, runtimeCtx);
+  const result = await evalSeq(scriptDef.node.children, runtimeCtx);
+  const exitedCtx = popRuntimeFrame({
+    ...result.ctx,
+    env:
+      currentFrame(result.ctx.env).frameType === FRAME_TYPE.SCRIPT
+        ? popFrame(result.ctx.env)
+        : result.ctx.env,
+  });
+  return {
+    value: result.value,
+    ctx: exitedCtx,
+  };
 }

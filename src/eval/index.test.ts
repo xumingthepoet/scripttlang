@@ -9297,6 +9297,99 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     expect(value).toBe("snapshot-available");
   });
 
+  it("Task 180: autosave snapshot fires after the text side effect commits and pc advances to the next instruction", async () => {
+    const events: { text: string; tag: string | undefined }[] = [];
+    const snapshots: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitText: (text: string, tag: string | undefined) => {
+        events.push({ text, tag });
+      },
+      emitAutosave: (save) => {
+        snapshots.push(save);
+      },
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.INPUT, { prompt: "> " }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "checkpoint" }, [scriptBody]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    await executeScript(afterCompile.env, "checkpoint", {
+      ...handlers,
+      emitInput: async () => "ok",
+    });
+
+    expect(events).toEqual([{ text: "", tag: "autosave" }]);
+    expect(snapshots).toEqual([
+      {
+        script_id: "checkpoint",
+        pc: 1,
+        stack: [],
+        globals: {},
+        temps: {},
+        rng_state: null,
+      },
+    ]);
+  });
+
+  it("Task 180: autosave inside a called script snapshots the active callee and caller return pc", async () => {
+    const snapshots: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitAutosave: (save) => {
+        snapshots.push(save);
+      },
+      emitInput: async () => "ok",
+    });
+    const env = emptyEnv();
+    const compileCtx = makeCompileCtx(env, handlers);
+
+    const callerBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.CALL, { script: "callee" }),
+      node(QAST_KIND.TEXT, { text: "after" }),
+    ]);
+    const calleeBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.INPUT, { prompt: "> " }),
+    ]);
+    const callerScript = node(QAST_KIND.SCRIPT, { name: "caller" }, [
+      callerBody,
+    ]);
+    const calleeScript = node(QAST_KIND.SCRIPT, { name: "callee" }, [
+      calleeBody,
+    ]);
+    const { ctx: afterCaller } = await evaluate(callerScript, compileCtx);
+    const { ctx: afterCompile } = await evaluate(calleeScript, afterCaller);
+
+    await executeScript(afterCompile.env, "caller", handlers);
+
+    expect(snapshots).toEqual([
+      {
+        script_id: "callee",
+        pc: 1,
+        stack: [
+          {
+            script_id: "caller",
+            pc: 1,
+            temps: {},
+          },
+        ],
+        globals: {},
+        temps: {},
+        rng_state: null,
+      },
+    ]);
+  });
+
   // ─────────────────────────────────────────────────────────────────────────────
   // Task 96: Keep runtime globals module-scoped and mutable across nested
   // script calls and resumed sessions.
