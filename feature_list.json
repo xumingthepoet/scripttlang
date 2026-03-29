@@ -2459,7 +2459,7 @@
     ],
     "implementation_approach": "Extend validator placement checks so file/module/script/quote context errors report the shortest useful repair hint based on the current node kind and allowed parent set.",
     "cautions": "Do not dump giant allowlists into user-facing text, and do not let placement failures survive until lowering or runtime.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 191,

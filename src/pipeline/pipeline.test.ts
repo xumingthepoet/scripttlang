@@ -1458,8 +1458,8 @@ describe("compileSource: Task 26 — unquote splice-in in source order", () => {
     expect(
       result.diagnostics.some(
         (d) =>
-          d.message.includes("function") &&
-          d.message.includes("expected one of: code"),
+          d.message ===
+          "<quote> is not allowed inside <function>; keep only one inline code chunk.",
       ),
     ).toBe(true);
   });

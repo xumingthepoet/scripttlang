@@ -53,8 +53,7 @@ const COMPILE_BLOCK_ITEMS = new Set<string>([
   QAST_KIND.COMPILE_BLOCK, // explicit <compile_block> inside module bodies (§9.2)
   QAST_KIND.MODULE, // nested module inside a compile_block (e.g. module inside module)
   QAST_KIND.ATTR, // file-top attr is valid (§7.4); file top is a compile block (§7.3)
-  QAST_KIND.QUOTE, // quote/unquote are macro-level constructs in compile block scope
-  QAST_KIND.UNQUOTE,
+  QAST_KIND.QUOTE, // quote is a macro-level construct in compile block scope
 ]);
 
 /** Node kinds allowed inside a script body (goal.txt §9.4). */
@@ -114,7 +113,6 @@ const MODULE_CHILDREN = new Set<string>([
   QAST_KIND.CONTINUE,
   QAST_KIND.GROUP,
   QAST_KIND.QUOTE,
-  QAST_KIND.UNQUOTE,
 ]);
 
 /** Node kinds allowed at file top level (union of §9.1 + §9.2).
@@ -207,15 +205,9 @@ function locOf(node: QAst) {
   return { line, col, offset };
 }
 
-function disallowedChild(
-  child: QAst,
-  allowedSet: Set<string>,
-  containerKind: string,
-): ValidationError {
+function disallowedChild(child: QAst, containerKind: string): ValidationError {
   return {
-    message:
-      `<${child.kind}> is not allowed inside <${containerKind}>; ` +
-      `expected one of: ${[...allowedSet].join(" | ")}`,
+    message: placementMessage(child.kind, containerKind),
     nodeId: child.id,
     kind: child.kind,
     span: locOf(child),
@@ -224,10 +216,36 @@ function disallowedChild(
 
 function disallowedChildInList(
   child: QAst,
-  allowedSet: Set<string>,
   containerKind: string,
 ): ValidationError {
-  return disallowedChild(child, allowedSet, containerKind);
+  return disallowedChild(child, containerKind);
+}
+
+function unquoteOutsideQuote(node: QAst): ValidationError {
+  return {
+    message:
+      "<unquote> is only allowed inside <quote>; wrap it in <quote>...</quote>.",
+    nodeId: node.id,
+    kind: node.kind,
+    span: locOf(node),
+  };
+}
+
+function placementMessage(childKind: string, containerKind: string): string {
+  switch (containerKind) {
+    case QAST_KIND.FILE:
+      return `<${childKind}> is not allowed at file top level; move it into <script> if it runs at runtime.`;
+    case QAST_KIND.MODULE:
+      return `<${childKind}> is not allowed directly inside <module>; move it into <script> if it runs at runtime.`;
+    case QAST_KIND.SCRIPT:
+      return `<${childKind}> is not allowed inside <script>; move it to file or <module> compile-time scope.`;
+    case QAST_KIND.FUNCTION:
+      return `<${childKind}> is not allowed inside <function>; keep only one inline code chunk.`;
+    case QAST_KIND.QUOTE:
+      return `<${childKind}> is not allowed inside <quote>; keep quoted children as plain AST nodes and use <unquote> only for computed inserts.`;
+    default:
+      return `<${childKind}> is not allowed in compile-time scope; move it into <script> if it runs at runtime.`;
+  }
 }
 
 function unexpectedAttr(node: QAst, attrName: string): ValidationError {
@@ -285,10 +303,13 @@ function validateAttrs(node: QAst, errors: ValidationError[]): void {
 export function validateQast(root: QAst): ValidationError[] {
   const errors: ValidationError[] = [];
   walk(root, errors, "compile");
+  if (root.kind === QAST_KIND.UNQUOTE) {
+    errors.push(unquoteOutsideQuote(root));
+  }
   return errors;
 }
 
-type ValidationContext = "compile" | "script";
+type ValidationContext = "compile" | "script" | "quote";
 
 function walk(
   node: QAst,
@@ -297,6 +318,15 @@ function walk(
 ): void {
   // Validate attributes first — applies to every node kind.
   validateAttrs(node, errors);
+  if (context === "quote") {
+    if (node.kind === QAST_KIND.UNQUOTE) {
+      return;
+    }
+    for (const child of node.children) {
+      walk(child, errors, "quote");
+    }
+    return;
+  }
   switch (node.kind) {
     // ── File: validates its compile block children via FILE_TOP_ITEMS ────────
     // NOTE: we deliberately do NOT call walk(topItems, errors) here. Calling
@@ -364,6 +394,14 @@ function walk(
       break;
     }
 
+    // ── Quote: its children are quoted AST nodes; only unquote is context-sensitive ──
+    case QAST_KIND.QUOTE: {
+      for (const child of node.children) {
+        walk(child, errors, "quote");
+      }
+      break;
+    }
+
     // ── if / while / for_each: children follow the surrounding context ───
     case QAST_KIND.IF:
     case QAST_KIND.WHILE:
@@ -414,6 +452,10 @@ function walk(
       break;
     }
 
+    case QAST_KIND.UNQUOTE: {
+      break;
+    }
+
     // ── Alias: check for dotted `from` targets (potential absolute module name) ─
     case QAST_KIND.ALIAS: {
       const from = node.attrs.get("from") as string | undefined;
@@ -451,10 +493,12 @@ function validateCompileBlockItems(
   errors: ValidationError[],
 ): void {
   for (const child of container.children) {
+    if (child.kind === QAST_KIND.UNQUOTE) {
+      errors.push(unquoteOutsideQuote(child));
+      continue;
+    }
     if (!COMPILE_BLOCK_ITEMS.has(child.kind)) {
-      errors.push(
-        disallowedChildInList(child, COMPILE_BLOCK_ITEMS, container.kind),
-      );
+      errors.push(disallowedChildInList(child, container.kind));
     }
   }
 }
@@ -479,7 +523,7 @@ function validateFunctionItems(
   );
   for (const child of container.children) {
     if (!FUNCTION_ITEMS.has(child.kind)) {
-      errors.push(disallowedChildInList(child, FUNCTION_ITEMS, container.kind));
+      errors.push(disallowedChildInList(child, container.kind));
     }
   }
   if (codeChildren.length > 1) {
@@ -497,8 +541,12 @@ function validateFunctionItems(
 
 function validateScriptItems(container: QAst, errors: ValidationError[]): void {
   for (const child of container.children) {
+    if (child.kind === QAST_KIND.UNQUOTE) {
+      errors.push(unquoteOutsideQuote(child));
+      continue;
+    }
     if (!SCRIPT_ITEMS.has(child.kind)) {
-      errors.push(disallowedChildInList(child, SCRIPT_ITEMS, container.kind));
+      errors.push(disallowedChildInList(child, container.kind));
     }
   }
 }
@@ -508,10 +556,12 @@ function validateModuleChildren(
   errors: ValidationError[],
 ): void {
   for (const child of container.children) {
+    if (child.kind === QAST_KIND.UNQUOTE) {
+      errors.push(unquoteOutsideQuote(child));
+      continue;
+    }
     if (!MODULE_CHILDREN.has(child.kind)) {
-      errors.push(
-        disallowedChildInList(child, MODULE_CHILDREN, container.kind),
-      );
+      errors.push(disallowedChildInList(child, container.kind));
     }
   }
 }
@@ -524,10 +574,12 @@ function validateFileTopItems(
   errors: ValidationError[],
 ): void {
   for (const child of fileTopCompileBlock.children) {
+    if (child.kind === QAST_KIND.UNQUOTE) {
+      errors.push(unquoteOutsideQuote(child));
+      continue;
+    }
     if (!FILE_TOP_ITEMS.has(child.kind)) {
-      errors.push(
-        disallowedChildInList(child, FILE_TOP_ITEMS, fileTopCompileBlock.kind),
-      );
+      errors.push(disallowedChildInList(child, QAST_KIND.FILE));
     }
   }
 }
@@ -552,6 +604,7 @@ function recurseChild(
     case QAST_KIND.SCRIPT:
     case QAST_KIND.FUNCTION:
     case QAST_KIND.MACRO:
+    case QAST_KIND.QUOTE:
     case QAST_KIND.IF:
     case QAST_KIND.WHILE:
     case QAST_KIND.FOR_EACH:

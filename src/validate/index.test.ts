@@ -10,7 +10,7 @@
  *     - Script with all allowed script items
  *     - Module with all allowed module children
  *     - Nested containers (compile block in module, script in module)
- *     - Function body with compile block items
+ *     - Function body with a direct code chunk
  *     - Macro body with compile block items
  *     - if/while/for_each/input bodies with compile block items
  *     - Group with allowed items
@@ -374,6 +374,9 @@ describe("validateQast — negative cases", () => {
     const errors = validateQast(m);
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe(QAST_KIND.TEXT);
+    expect(errors[0]!.message).toBe(
+      "<text> is not allowed directly inside <module>; move it into <script> if it runs at runtime.",
+    );
   });
 
   it("accepts <script> as direct child of module", () => {
@@ -477,6 +480,9 @@ describe("validateQast — negative cases", () => {
     const errors = validateQast(s);
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe(QAST_KIND.ATTR);
+    expect(errors[0]!.message).toBe(
+      "<attr> is not allowed inside <script>; move it to file or <module> compile-time scope.",
+    );
   });
 
   it("rejects <compile_block> as direct child of script body", () => {
@@ -698,18 +704,25 @@ describe("validateQast — error shape", () => {
     expect(typeof error.span.offset).toBe("number");
   });
 
-  it("error message mentions the container kind", () => {
+  it("error message gives a short repair hint for compile-time scope", () => {
     const cb = compileBlock([node(QAST_KIND.RETURN, { code: "1" }, [], 1)], 0);
     const [error] = validateQast(cb);
-    expect(error.message).toContain("compile_block");
-    expect(error.message).toContain("not allowed inside");
+    expect(error.message).toBe(
+      "<return> is not allowed in compile-time scope; move it into <script> if it runs at runtime.",
+    );
   });
 
-  it("error message lists allowed alternatives", () => {
-    const cb = compileBlock([node(QAST_KIND.END, {}, [], 1)], 0);
+  it("error message gives a short repair hint for function bodies", () => {
+    const cb = node(
+      QAST_KIND.FUNCTION,
+      { name: "f" },
+      [node(QAST_KIND.END, {}, [], 1)],
+      0,
+    );
     const [error] = validateQast(cb);
-    expect(error.message).toContain("temp");
-    expect(error.message).toContain("|");
+    expect(error.message).toBe(
+      "<end> is not allowed inside <function>; keep only one inline code chunk.",
+    );
   });
 });
 
@@ -868,8 +881,9 @@ describe("validateQast: file top level rejects runtime-only nodes (Task 14)", ()
     const [error] = validateQast(file);
     expect(error.span).toHaveProperty("line");
     expect(error.span).toHaveProperty("col");
-    expect(error.message).toContain("not allowed inside");
-    expect(error.message).toContain("compile_block");
+    expect(error.message).toBe(
+      "<text> is not allowed at file top level; move it into <script> if it runs at runtime.",
+    );
   });
 
   it("accepts <module> at file top (module is a §9.1/§9.2 file-top item)", () => {
@@ -899,24 +913,27 @@ describe("validateQast: file top level rejects runtime-only nodes (Task 14)", ()
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Task 24: quote/unquote validation
-// Per goal.txt §20.4, quote/unquote are macro-level constructs allowed
-// in compile-block contexts (function body, macro body, file top, module body).
+// Per goal.txt §20.4, <quote> is allowed in compile-time contexts and
+// <unquote> is only allowed inside a <quote> body.
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("validateQast: quote/unquote are valid in compile-block contexts (Task 24)", () => {
+describe("validateQast: quote/unquote placement rules (Task 24)", () => {
   it("accepts <quote> in compile block", () => {
     const cb = compileBlock([node(QAST_KIND.QUOTE, {}, [], 1)], 0);
     const errors = validateQast(cb);
     expect(errors).toHaveLength(0);
   });
 
-  it("accepts <unquote> in compile block", () => {
+  it("rejects <unquote> in compile block", () => {
     const cb = compileBlock(
       [node(QAST_KIND.UNQUOTE, { code: "1 + 1" }, [], 1)],
       0,
     );
     const errors = validateQast(cb);
-    expect(errors).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      "<unquote> is only allowed inside <quote>; wrap it in <quote>...</quote>.",
+    );
   });
 
   it("accepts <quote> inside a module body", () => {
@@ -925,13 +942,16 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
     expect(errors).toHaveLength(0);
   });
 
-  it("accepts <unquote> inside a module body", () => {
+  it("rejects <unquote> inside a module body", () => {
     const m = mod("M", [node(QAST_KIND.UNQUOTE, { code: "42" }, [], 1)], 0);
     const errors = validateQast(m);
-    expect(errors).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      "<unquote> is only allowed inside <quote>; wrap it in <quote>...</quote>.",
+    );
   });
 
-  it("accepts <unquote> inside a macro body", () => {
+  it("rejects <unquote> inside a macro body", () => {
     const mac = node(
       QAST_KIND.MACRO,
       { name: "m" },
@@ -939,13 +959,29 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
       0,
     );
     const errors = validateQast(mac);
-    expect(errors).toHaveLength(0);
+    expect(errors).toHaveLength(1);
   });
 
   it("accepts <quote> at file top level", () => {
     const cb = compileBlock([node(QAST_KIND.QUOTE, {}, [], 1)], 0);
     const file = qfile(cb);
     const errors = validateQast(file);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts <unquote> inside <quote>", () => {
+    const cb = compileBlock(
+      [
+        node(
+          QAST_KIND.QUOTE,
+          {},
+          [node(QAST_KIND.UNQUOTE, { code: "1 + 1" }, [], 2)],
+          1,
+        ),
+      ],
+      0,
+    );
+    const errors = validateQast(cb);
     expect(errors).toHaveLength(0);
   });
 
@@ -958,6 +994,29 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
           [
             node(QAST_KIND.TEXT, { tag: "hi" }, [], 2),
             node(QAST_KIND.CODE, { text: "x" }, [], 3),
+          ],
+          1,
+        ),
+      ],
+      0,
+    );
+    const errors = validateQast(cb);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("accepts quoted runtime fragments without applying script placement rules inside the quote", () => {
+    const cb = compileBlock(
+      [
+        node(
+          QAST_KIND.QUOTE,
+          {},
+          [
+            node(
+              QAST_KIND.IF,
+              { when: "true" },
+              [node(QAST_KIND.TEXT, { tag: "quoted" }, [], 3)],
+              2,
+            ),
           ],
           1,
         ),
@@ -983,7 +1042,9 @@ describe("validateQast: quote/unquote are valid in compile-block contexts (Task 
     );
     const errors = validateQast(s);
     expect(errors).toHaveLength(1);
-    expect(errors[0].kind).toBe(QAST_KIND.UNQUOTE);
+    expect(errors[0]!.message).toBe(
+      "<unquote> is only allowed inside <quote>; wrap it in <quote>...</quote>.",
+    );
   });
 });
 
@@ -1635,11 +1696,12 @@ describe("validateQast — attribute validation (Task 43)", () => {
   });
 
   it("rejects an unexpected 'bad' attr on unquote (unquote has code)", () => {
-    // UNQUOTE is valid inside a compile block (insideQuote context is a QAST-level
-    // marker, not enforced by structural validation).  We place it directly in a
-    // compile block so the walk function visits it.
-    const cb = compileBlock([node(QAST_KIND.UNQUOTE, { code: "42" })], 0);
-    const unqNode = cb.children[0] as QAst;
+    const cb = compileBlock(
+      [node(QAST_KIND.QUOTE, {}, [node(QAST_KIND.UNQUOTE, { code: "42" })], 1)],
+      0,
+    );
+    const quoteNode = cb.children[0] as QAst;
+    const unqNode = quoteNode.children[0] as QAst;
     (unqNode.attrs as Map<string, unknown>).set("bad", "val");
     const errors = validateQast(cb);
     expect(errors).toHaveLength(1);

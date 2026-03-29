@@ -6033,3 +6033,15 @@ Verification:
 - npx vitest run src/parser/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 189|parseXml — error cases|compileSource: produces all five artifacts'
 - npm run check
 Next Claude round should focus on: Task 190 - report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint.
+
+Session 9 (continued 31): Complete Task 190
+Date: 2026-03-29
+
+Completed task: Task 190 - report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint
+What changed:
+- shortened validator placement errors for file top level, module body, script body, function body, and compile-time scope instead of dumping full allowlists.
+- restricted <unquote> to <quote> only in validation, while keeping quoted AST fragments inert so macro templates can still contain runtime-shaped nodes.
+Verification:
+- npx vitest run src/validate/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 165|quote inside function body|quote/unquote placement rules'
+- npm run check
+Next Claude round should focus on: Task 191 - report illegal attribute names and missing required attributes with node-aware messages.
