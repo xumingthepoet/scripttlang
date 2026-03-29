@@ -1026,6 +1026,22 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
       );
       return escaped.length > 0 ? vAst(escaped[0]!) : vNull();
     }
+    case "has_attr": {
+      const ast = asAstNode(resolvedArgs[0]);
+      const attrName =
+        typeof resolvedArgs[1] === "string" ? resolvedArgs[1] : undefined;
+      if (!ast || attrName === undefined) return false;
+      return ast.attrs.has(attrName as Symbol);
+    }
+    case "attrs": {
+      const ast = asAstNode(resolvedArgs[0]);
+      if (!ast) return vMap();
+      const entries: [Value, Value][] = [];
+      for (const [key, value] of ast.attrs) {
+        entries.push([key, value as Value]);
+      }
+      return vMap(entries);
+    }
     case "is_ast":
       return asAstNode(resolvedArgs[0]) !== undefined;
     default:

@@ -11973,3 +11973,229 @@ describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / 
     expect(errors[0]!.sourceFile).toBe("/task1-wrapper.xml");
   });
 });
+
+describe("Task 2: immutable read helpers — Ast.attrs and Ast.hasAttr", () => {
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Per goal.txt §5.2: the public Ast API must cover reading attrs as an
+  // immutable snapshot and checking for attribute existence.  These helpers
+  // let macro authors inspect nodes without learning internal QAST shapes.
+  // ═══════════════════════════════════════════════════════════════════════════════
+
+  function findAll(node: QAst, kind: string): QAst[] {
+    const out: QAst[] = [];
+    if (node.kind === kind) out.push(node);
+    for (const c of node.children as QAst[]) out.push(...findAll(c, kind));
+    return out;
+  }
+
+  it("Ast.hasAttr returns true for existing attribute", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_has">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const hasText = Ast.hasAttr(node, "text");
+              return Ast.construct("text", { text: hasText ? "yes" : "no" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_has"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "yes",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.hasAttr returns false for missing attribute", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_missing">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const hasMissing = Ast.hasAttr(node, "nonexistent");
+              return Ast.construct("text", { text: hasMissing ? "yes" : "no" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_missing"><text>hello</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "no",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.hasAttr returns false for non-AST values", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="check_non_ast">
+          <quote>
+            <unquote code='(() => {
+              const hasIt = Ast.hasAttr(42, "anything");
+              return Ast.construct("text", { text: hasIt ? "yes" : "no" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="check_non_ast"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "no",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs returns all attributes as a plain object", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="read_attrs">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("text", { text: "hello", lang: "en" }, []);
+              const all = Ast.attrs(node);
+              const keys = Object.keys(all).sort().join(",");
+              return Ast.construct("text", { text: keys }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="read_attrs"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "lang,text",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs returns attribute values correctly", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="read_attr_values">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("text", { text: "world" }, []);
+              const all = Ast.attrs(node);
+              return Ast.construct("text", { text: all.text ?? "MISSING" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="read_attr_values"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "world",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs returns empty object for node with no custom attrs", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="read_empty_attrs">
+          <quote>
+            <unquote code='(() => {
+              const node = Ast.construct("group", {}, []);
+              const all = Ast.attrs(node);
+              const count = Object.keys(all).length;
+              return Ast.construct("text", { text: String(count) }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="read_empty_attrs"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "0",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs returns empty object for non-AST values", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="attrs_non_ast">
+          <quote>
+            <unquote code='(() => {
+              const all = Ast.attrs("not_a_node");
+              const count = Object.keys(all).length;
+              return Ast.construct("text", { text: String(count) }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="attrs_non_ast"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "0",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.attrs and Ast.hasAttr work on macro argument nodes from quote", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="inspect_arg">
+          <quote>
+            <unquote code='(() => {
+              const node = __arg_0__;
+              const hasText = Ast.hasAttr(node, "text");
+              const all = Ast.attrs(node);
+              const textVal = all.text ?? "NONE";
+              return Ast.construct("text", { text: hasText ? ("has:" + textVal) : "no_attr" }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="inspect_arg"><text>payload</text></call></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "has:payload",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+});

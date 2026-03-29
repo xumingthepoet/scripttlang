@@ -24,6 +24,8 @@ export interface AstApi {
   readonly kind: (node: unknown) => string;
   readonly children: (node: unknown) => unknown[];
   readonly attr: (node: unknown, name: string) => unknown;
+  readonly attrs: (node: unknown) => Readonly<Record<string, unknown>>;
+  readonly hasAttr: (node: unknown, name: string) => boolean;
   readonly construct: (
     kind: string,
     attrs?: Record<string, unknown>,
@@ -62,6 +64,22 @@ function isAstWith(astOp: AstOpFn, value: unknown): boolean {
   return astOp("is_ast", value) as boolean;
 }
 
+function hasAttrWith(astOp: AstOpFn, node: unknown, name: string): boolean {
+  return astOp("has_attr", node, name) as boolean;
+}
+
+function attrsWith(
+  astOp: AstOpFn,
+  node: unknown,
+): Readonly<Record<string, unknown>> {
+  const map = astOp("attrs", node) as Map<string, unknown>;
+  const obj: Record<string, unknown> = {};
+  for (const [key, value] of map) {
+    obj[key] = value;
+  }
+  return Object.freeze(obj);
+}
+
 /**
  * Create a stable public `Ast` helper object bound to a concrete `astOp`.
  *
@@ -74,6 +92,8 @@ export function createAstApi(astOp: AstOpFn): AstApi {
     kind: (node: unknown) => kindWith(astOp, node),
     children: (node: unknown) => childrenWith(astOp, node),
     attr: (node: unknown, name: string) => attrWith(astOp, node, name),
+    attrs: (node: unknown) => attrsWith(astOp, node),
+    hasAttr: (node: unknown, name: string) => hasAttrWith(astOp, node, name),
     construct: (
       kind: string,
       attrs?: Record<string, unknown>,
