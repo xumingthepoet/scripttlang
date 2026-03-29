@@ -5949,3 +5949,15 @@ Verification:
 - npx vitest run src/eval/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 181|Task 182|Task 180|Task 102|Task 88|Task 86'
 - npm run check
 Next Claude round should focus on: Task 183 - keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs.
+
+Session 9 (continued 24): Complete Task 183
+Date: 2026-03-29
+
+Completed task: Task 183 - keep runtime thin by representing choice, options, and similar narrative DSL features as macro-expanded core constructs
+What changed:
+- added a focused pipeline regression that compiles a real `choice` program and proves `choice/option/options` are absent from normalized AST and Core IR.
+- locked the artifact boundary so runtime-facing lowered output contains only core constructs, matching the thin-runtime direction already established by the stdlib choice expansion path.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 183|Task 136|Task 127|Task 135|require enables macro resolution from the required module'
+- npm run check
+Next Claude round should focus on: Task 184 - capture and restore deterministic RNG state so saved games resume reproducibly.

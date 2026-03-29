@@ -8617,6 +8617,39 @@ describe("Task 153: support require directives that enable macro resolution with
     ).toBe(true);
   });
 
+  it("Task 183: compiled choice leaves only core constructs in normalized AST and IR", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <require module="stdlib"/>
+         <script name="main">
+           <choice prompt="Choose:">
+             <option text="Stay"><end/></option>
+           </choice>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const normalized = result.normalizedAst as QAst;
+    expect(
+      findAll(normalized, "choice").length +
+        findAll(normalized, "option").length +
+        findAll(normalized, "options").length,
+    ).toBe(0);
+    const irKinds = result.ir.flatMap((unit) =>
+      unit.instructions.map((instruction) => instruction.kind),
+    );
+    expect(irKinds).not.toContain("choice");
+    expect(irKinds).not.toContain("option");
+    expect(irKinds).not.toContain("options");
+    expect(irKinds).toEqual(
+      expect.arrayContaining(["text", "input", "if", "end"]),
+    );
+  });
+
   it("require does NOT add functions to the callable namespace as IMPORTED_FUNCTION (unlike import)", async () => {
     // require loads the module for macro resolution but must NOT populate
     // the imports namespace.  Contrast with import which DOES add functions

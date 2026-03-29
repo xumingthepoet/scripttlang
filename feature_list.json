@@ -2368,7 +2368,7 @@
     ],
     "implementation_approach": "Keep enforcing that choice, options, and similar narrative sugar are fully gone before IR/VM by adding artifact-level assertions and lowering only the macro-expanded core constructs.",
     "cautions": "Do not add runtime choice opcodes, host events, or save-state branches for high-level sugar that should have been expanded away already.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 184,
