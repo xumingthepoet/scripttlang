@@ -54,7 +54,12 @@ import { validateQast } from "../validate/index.js";
 import { normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import type { ModuleMeta } from "../ir/types.js";
-import type { PipelineArtifacts, PipelineDiagnostic } from "../ir/types.js";
+import type {
+  ModuleExportSymbol,
+  ModuleInspection,
+  PipelineArtifacts,
+  PipelineDiagnostic,
+} from "../ir/types.js";
 import {
   emptyEnv,
   callerRefName,
@@ -1676,6 +1681,76 @@ function collectModuleMetaImpl(node: QAst, out: ModuleMeta[]): void {
       collectModuleMetaImpl(child, out);
     }
   }
+}
+
+function collectModuleInspectionExports(
+  moduleNode: QAst,
+): readonly ModuleExportSymbol[] {
+  const exported: ModuleExportSymbol[] = [];
+  for (const child of moduleNode.children) {
+    const name = child.attrs.get("name" as Symbol) as string | undefined;
+    if (!name) continue;
+    if (isFunction(child)) {
+      exported.push(Object.freeze({ namespace: "function", name }));
+      continue;
+    }
+    if (isMacro(child)) {
+      exported.push(Object.freeze({ namespace: "macro", name }));
+      continue;
+    }
+    if (isScript(child)) {
+      exported.push(Object.freeze({ namespace: "script", name }));
+      continue;
+    }
+    if (isModule(child)) {
+      exported.push(Object.freeze({ namespace: "module", name }));
+    }
+  }
+  return Object.freeze(exported);
+}
+
+function collectModuleInspections(
+  node: QAst,
+  metaByName: ReadonlyMap<string, readonly { name: string; value: unknown }[]>,
+  out: ModuleInspection[],
+): void {
+  if (isModule(node)) {
+    const moduleName =
+      (node.attrs.get("name" as Symbol) as string | undefined) ?? "";
+    out.push(
+      Object.freeze({
+        moduleName,
+        metadata: Object.freeze([...(metaByName.get(moduleName) ?? [])]),
+        exports: collectModuleInspectionExports(node),
+      }),
+    );
+  }
+  for (const child of node.children) {
+    collectModuleInspections(child, metaByName, out);
+  }
+}
+
+/**
+ * Build read-only module inspection data for REPL and tooling surfaces.
+ *
+ * The result is derived solely from existing pipeline artifacts. It must not
+ * trigger recompilation or runtime execution side effects.
+ */
+export function inspectModulesForRepl(
+  artifacts: PipelineArtifacts,
+): readonly ModuleInspection[] {
+  const normalizedAst = artifacts.normalizedAst;
+  if (!normalizedAst || typeof normalizedAst !== "object") {
+    return Object.freeze([]);
+  }
+  const metaByName = new Map(
+    artifacts.moduleMeta.map(
+      (entry) => [entry.moduleName, entry.attrs] as const,
+    ),
+  );
+  const result: ModuleInspection[] = [];
+  collectModuleInspections(normalizedAst as QAst, metaByName, result);
+  return Object.freeze(result);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

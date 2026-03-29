@@ -259,6 +259,19 @@ export interface ModuleMeta {
   readonly attrs: readonly { name: string; value: unknown }[];
 }
 
+/** A symbol exposed from a module for inspection tooling and REPL views. */
+export interface ModuleExportSymbol {
+  readonly namespace: "function" | "macro" | "script" | "module";
+  readonly name: string;
+}
+
+/** Read-only module inspection data suitable for REPL and tooling surfaces. */
+export interface ModuleInspection {
+  readonly moduleName: string;
+  readonly metadata: readonly { name: string; value: unknown }[];
+  readonly exports: readonly ModuleExportSymbol[];
+}
+
 /**
  * The five stable artifacts produced by the compile pipeline.
  *

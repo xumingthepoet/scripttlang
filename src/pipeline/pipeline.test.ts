@@ -35,7 +35,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { compileSource } from "./index.js";
+import { compileSource, inspectModulesForRepl } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
 import { serializeQast } from "../qast/serialize.js";
@@ -9518,6 +9518,76 @@ describe("Task 168: keep runtime globals isolated per module while allowing remo
     expect(getValue(setModuleContext(env, moduleA), "b_only")).toBeUndefined();
     expect(getValue(setModuleContext(env, moduleB), "b_only")).toBeNull();
     expect(getValue(setModuleContext(env, moduleB), "a_only")).toBeUndefined();
+  });
+});
+
+describe("Task 169: expose module metadata and exported symbols to REPL inspection commands", () => {
+  it("reports metadata and exported symbols for each module from existing artifacts", async () => {
+    const result = await compileSource(
+      `<module name="Game">
+         <attr name="version" value='"1.0"'/>
+         <function name="greet">"hi"</function>
+         <macro name="decorate"><quote><text>!</text></quote></macro>
+         <script name="start"><text>ok</text></script>
+         <module name="Shop">
+           <script name="enter"><text>shop</text></script>
+         </module>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    expect(inspectModulesForRepl(result)).toEqual([
+      {
+        moduleName: "Game",
+        metadata: [{ name: "version", value: '"1.0"' }],
+        exports: [
+          { namespace: "function", name: "greet" },
+          { namespace: "macro", name: "decorate" },
+          { namespace: "script", name: "start" },
+          { namespace: "module", name: "Shop" },
+        ],
+      },
+      {
+        moduleName: "Shop",
+        metadata: [],
+        exports: [{ namespace: "script", name: "enter" }],
+      },
+    ]);
+  });
+
+  it("reflects use-injected symbols without recompiling the source", async () => {
+    const result = await compileSource(
+      `<module name="Tools">
+         <macro name="__using__">
+           <quote>
+             <script name="injected"><text>injected</text></script>
+             <function name="helper">"ok"</function>
+           </quote>
+         </macro>
+       </module>
+       <module name="Consumer">
+         <use module="Tools"/>
+         <script name="start"><call script="injected"/></script>
+       </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = inspectModulesForRepl(result).find(
+      (entry) => entry.moduleName === "Consumer",
+    );
+    expect(consumer).toEqual({
+      moduleName: "Consumer",
+      metadata: [],
+      exports: [
+        { namespace: "script", name: "injected" },
+        { namespace: "function", name: "helper" },
+        { namespace: "script", name: "start" },
+      ],
+    });
   });
 });
 
