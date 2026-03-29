@@ -7702,6 +7702,91 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
     ]);
   });
 
+  it("Task 165: use templates inject definitions and helper nodes into the consumer module body in lexical order", async () => {
+    const result = await compileSource(
+      `<module name="Toolkit">
+        <macro name="__using__">
+          <quote>
+            <attr name="injected_attr" mode="compile" value="toolkit"/>
+            <temp name="use_label"/>
+            <code vars="use_label">use_label = "ready";</code>
+            <function name="helper_fn">use_label</function>
+            <macro name="emit_helper">
+              <quote><text tag="from_use_macro">macro helper</text></quote>
+            </macro>
+            <script name="helper_script">
+              <text tag="from_use_script">script helper</text>
+            </script>
+          </quote>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <use module="Toolkit"/>
+        <macro name="emit_fn">
+          <quote>
+            <if when="helper_fn()">
+              <text tag="from_use_fn">ready</text>
+            </if>
+          </quote>
+        </macro>
+        <script name="main">
+          <call script="emit_helper"/>
+          <call script="emit_fn"/>
+        </script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const consumer = findNamedModule(result.expandedAst as QAst, "Consumer");
+    expect(consumer).toBeDefined();
+
+    const consumerChildren = consumer!.children as QAst[];
+    expect(
+      consumerChildren.slice(0, 8).map((node) => ({
+        kind: node.kind,
+        name:
+          (node.attrs.get("name" as const) as string | undefined) ?? undefined,
+      })),
+    ).toEqual([
+      { kind: "attr", name: "injected_attr" },
+      { kind: "temp", name: "use_label" },
+      { kind: "code", name: undefined },
+      { kind: "function", name: "helper_fn" },
+      { kind: "macro", name: "emit_helper" },
+      { kind: "script", name: "helper_script" },
+      { kind: "macro", name: "emit_fn" },
+      { kind: "script", name: "main" },
+    ]);
+
+    const consumerAttrs = consumerChildren.filter(
+      (node) => node.kind === "attr",
+    );
+    expect(consumerAttrs).toHaveLength(1);
+    expect(consumerAttrs[0]!.attrs.get("mode" as const)).toBe("compile");
+
+    const mainScript = findNamedScript(consumer!, "main");
+    expect(mainScript).toBeDefined();
+    const injectedMacroTexts = findAll(mainScript!, "text").filter(
+      (node) => node.attrs.get("tag" as const) === "from_use_macro",
+    );
+    expect(injectedMacroTexts).toHaveLength(1);
+    expect(injectedMacroTexts[0]!.attrs.get("text" as const)).toBe(
+      "macro helper",
+    );
+
+    const fnTexts = findAll(mainScript!, "text").filter(
+      (node) => node.attrs.get("tag" as const) === "from_use_fn",
+    );
+    expect(fnTexts).toHaveLength(1);
+    expect(fnTexts[0]!.attrs.get("text" as const)).toBe("ready");
+
+    const helperScript = findNamedScript(consumer!, "helper_script");
+    expect(helperScript).toBeDefined();
+  });
+
   it("Task 141: macro output stays in the shared QAST expansion loop before lowering to IR", async () => {
     const result = await compileSource(
       `<module name="M">

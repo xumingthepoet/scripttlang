@@ -5743,3 +5743,16 @@ Verification:
 - npm run check
 - npm run build
 Next Claude round should focus on: Task 165 - allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body.
+
+Session 9 (continued 8): Complete Task 165
+Date: 2026-03-29
+
+Completed task: Task 165 - allow use templates to inject functions, macros, scripts, attrs, and helper nodes into the current module body
+What changed:
+- use-injected module-body nodes now re-enter the shared expand/eval path in lexical order, so injected attrs, helper nodes, functions, macros, and scripts affect later sibling expansion like handwritten module items.
+- kept Task 123 conflict diagnostics on the dedicated use-conflict path instead of falling back to generic duplicate-definition errors during integration.
+- added a focused pipeline regression that proves injected macro lookup works later in the same consumer module and that injected helper nodes/functions are visible to later handwritten macro expansion.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 120|Task 121|Task 122|Task 123|Task 124|Task 126|Task 139|Task 145|Task 165'
+- npm run check
+Next Claude round should focus on: Task 166 - detect ambiguous use-injected definitions from multiple sources when local code does not shadow them.

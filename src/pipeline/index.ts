@@ -82,7 +82,7 @@ import {
   escapeToAst,
   EvalCodeError,
 } from "../eval/index.js";
-import type { EvalCtx } from "../eval/types.js";
+import { isSignal, type EvalCtx } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 
@@ -1228,10 +1228,27 @@ async function expandNode(
           col: useSpanRaw.start.col,
           offset: useSpanRaw.offsets.start,
         };
-        for (const n of expanded) {
+        const filtered = expanded.filter((n) => {
+          const defName = getDefinitionName(n);
+          return defName === undefined || !preExpandedLocalNames.has(defName);
+        });
+
+        for (const n of filtered) {
           const defName = getDefinitionName(n);
           if (defName !== undefined) {
             const injections = nameToInjections.get(defName) ?? [];
+            if (injections.length > 0) {
+              throw {
+                message:
+                  `conflicting injected definition \`${defName}\` from multiple \`use\` expansions; ` +
+                  `injected by ${[...injections, { moduleName: useModuleName }].map((i) => `"${i.moduleName}"`).join(", ")} with no local override`,
+                span: {
+                  line: useSpan.line,
+                  col: useSpan.col,
+                  offset: useSpan.offset,
+                },
+              };
+            }
             injections.push({ moduleName: useModuleName, span: useSpan });
             nameToInjections.set(defName, injections);
           }
@@ -1239,38 +1256,13 @@ async function expandNode(
 
         // Per Task 124: local definitions take priority over use-injected definitions.
         // Filter out any injected definitions from USE that would shadow a local name.
-        const filtered = expanded.filter((n) => {
-          const defName = getDefinitionName(n);
-          return defName === undefined || !preExpandedLocalNames.has(defName);
-        });
         result.push(...filtered);
+        currentCtx = await integrateExpandedModuleNodes(filtered, childCtx);
       } else {
         result.push(...expanded);
-      }
-
-      currentCtx = childCtx;
-    }
-
-    // Conflict detection: any name injected by more than one USE without local override.
-    // Use preExpandedLocalNames (from original source children) so that injected
-    // definitions don't incorrectly shadow the conflict check.
-    for (const [name, injections] of nameToInjections) {
-      if (injections.length > 1 && !preExpandedLocalNames.has(name)) {
-        // Report conflict at the second injection's span.
-        const secondInjection = injections[1]!;
-        throw {
-          message:
-            `conflicting injected definition \`${name}\` from multiple \`use\` expansions; ` +
-            `injected by ${injections.map((i) => `"${i.moduleName}"`).join(", ")} with no local override`,
-          span: {
-            line: secondInjection.span.line,
-            col: secondInjection.span.col,
-            offset: secondInjection.span.offset,
-          },
-        };
+        currentCtx = childCtx;
       }
     }
-
     const newModule = Object.freeze({
       ...node,
       children: Object.freeze(result),
@@ -1420,6 +1412,44 @@ function getDefinitionName(n: QAst): string | undefined {
     return getDefinitionName(n.children[0]!);
   }
   return undefined;
+}
+
+const MODULE_INTEGRATION_NODE_KINDS = new Set<string>([
+  QAST_KIND.MODULE,
+  QAST_KIND.ATTR,
+  QAST_KIND.VAR,
+  QAST_KIND.FUNCTION,
+  QAST_KIND.MACRO,
+  QAST_KIND.SCRIPT,
+  QAST_KIND.COMPILE_BLOCK,
+  QAST_KIND.TEMP,
+  QAST_KIND.CODE,
+  QAST_KIND.IF,
+  QAST_KIND.WHILE,
+  QAST_KIND.FOR_EACH,
+  QAST_KIND.BREAK,
+  QAST_KIND.CONTINUE,
+  QAST_KIND.GROUP,
+]);
+
+async function integrateExpandedModuleNodes(
+  nodes: readonly QAst[],
+  ctx: EvalCtx,
+): Promise<EvalCtx> {
+  let currentCtx = ctx;
+  for (const node of nodes) {
+    if (!MODULE_INTEGRATION_NODE_KINDS.has(node.kind)) {
+      continue;
+    }
+    const { value, ctx: nextCtx } = await evaluate(node, currentCtx);
+    if (isSignal(value)) {
+      throw new Error(
+        `[expand] injected <${node.kind}> produced an unexpected control signal during module integration`,
+      );
+    }
+    currentCtx = nextCtx;
+  }
+  return currentCtx;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

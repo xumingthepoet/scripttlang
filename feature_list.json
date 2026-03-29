@@ -2113,7 +2113,7 @@
     ],
     "implementation_approach": "Extend the existing use-expansion path so injected attrs, helpers, functions, macros, and scripts are inserted into the consumer module body in lexical order and then go through the same shared expand/validate pipeline as handwritten nodes.",
     "cautions": "Do not mutate the provider module in place, and do not bypass duplicate/conflict checks just because definitions came from use expansion.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 166,
