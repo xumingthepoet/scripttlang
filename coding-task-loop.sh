@@ -14,12 +14,16 @@ MINIMAX_API_KEY='sk-cp-aeAJDl7VGOCjblST-3fQYvCNi7tYA2tK_2akcvDRsYaQFjgHDLswqPzf8
 MINIMAX_REMAINS_URL="https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 MINIMAX_MODEL_NAME="MiniMax-M*"
 MINIMAX_RETRY_SLEEP_SECONDS=300
+CLAUDE_MAX_RUNTIME_SECONDS=3600
 CODEX_RECOVERY_RETRY_SLEEP_SECONDS=600
 CODEX_RESUME_PROMPT_TOO_LONG_MIN_SECONDS=1200
 
 child_pid=""
+watchdog_pid=""
 interrupted=0
 LAST_OUTPUT_FILE=""
+LAST_STATUS=0
+LAST_COMMAND_TIMED_OUT=0
 CLAUDE_OUTPUT_VALID=0
 CLAUDE_CONTEXT_TOKENS=""
 CLAUDE_REMAINING_CONTEXT_TOKENS=""
@@ -27,6 +31,7 @@ CLAUDE_SESSION_ID=""
 LAST_CLAUDE_RAW_OUTPUT=""
 LAST_CLAUDE_WAS_RESUME_REQUEST=0
 LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=0
+LAST_CLAUDE_WAS_TIMEOUT_FAILURE=0
 LAST_CLAUDE_REQUEST_START_LABEL=""
 LAST_CLAUDE_REQUEST_DURATION_SECONDS=0
 
@@ -42,6 +47,7 @@ reset_claude_output_metadata() {
   LAST_CLAUDE_RAW_OUTPUT=""
   LAST_CLAUDE_WAS_RESUME_REQUEST=0
   LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=0
+  LAST_CLAUDE_WAS_TIMEOUT_FAILURE=0
   LAST_CLAUDE_REQUEST_START_LABEL=""
   LAST_CLAUDE_REQUEST_DURATION_SECONDS=0
 }
@@ -56,6 +62,7 @@ Behavior:
   - Run 1000 rounds by default.
   - Before each LLM call, check MiniMax-M* quota pace and wait if usage is ahead of time progress.
   - Never start Claude in a dirty worktree; tracked and untracked changes are reset first.
+  - Kill any Claude request that runs longer than 1 hour and continue without Codex recovery.
   - After a successful round, recursively resume the Claude session while remaining context is above 50000 tokens.
   - If a non-resume Claude call fails with "Prompt is too long", run Codex recovery until one task frontier step is advanced.
   - If a resume call fails with "Prompt is too long" after running for at least 20 minutes, run the same Codex recovery instead of resetting immediately.
@@ -171,6 +178,20 @@ cleanup_last_output_file() {
   LAST_OUTPUT_FILE=""
 }
 
+terminate_watchdog() {
+  local pid="${watchdog_pid:-}"
+  if [[ -z "${pid}" ]]; then
+    return
+  fi
+
+  if kill -0 "${pid}" 2>/dev/null; then
+    kill -TERM "${pid}" 2>/dev/null || true
+  fi
+
+  wait "${pid}" 2>/dev/null || true
+  watchdog_pid=""
+}
+
 terminate_child() {
   local pid="${child_pid:-}"
   if [[ -z "${pid}" ]]; then
@@ -191,10 +212,12 @@ on_interrupt() {
   interrupted=1
   echo
   echo "Interrupted, stopping current child process..."
+  terminate_watchdog
   terminate_child
 }
 
 cleanup() {
+  terminate_watchdog
   terminate_child
   cleanup_last_output_file
 }
@@ -224,6 +247,7 @@ run_and_capture() {
   cleanup_last_output_file
   output_file="$(mktemp)"
   LAST_OUTPUT_FILE="${output_file}"
+  LAST_COMMAND_TIMED_OUT=0
 
   if command_exists setsid; then
     setsid "$@" > "${output_file}" 2>&1 &
@@ -238,6 +262,82 @@ run_and_capture() {
   set -e
 
   child_pid=""
+  LAST_STATUS="${status}"
+}
+
+run_and_capture_with_timeout() {
+  local timeout_seconds="$1"
+  shift
+
+  local output_file=""
+  local status=0
+  local watchdog_status=0
+
+  cleanup_last_output_file
+  output_file="$(mktemp)"
+  LAST_OUTPUT_FILE="${output_file}"
+  LAST_COMMAND_TIMED_OUT=0
+
+  if command_exists setsid; then
+    setsid "$@" > "${output_file}" 2>&1 &
+  else
+    "$@" > "${output_file}" 2>&1 &
+  fi
+  child_pid=$!
+
+  (
+    sleep "${timeout_seconds}"
+    if kill -0 "${child_pid}" 2>/dev/null; then
+      printf 'Claude request timed out after %s seconds\n' "${timeout_seconds}" > "${output_file}"
+      if command_exists pkill; then
+        pkill -TERM -P "${child_pid}" 2>/dev/null || true
+      fi
+      kill -TERM "${child_pid}" 2>/dev/null || true
+      sleep 5
+      if kill -0 "${child_pid}" 2>/dev/null; then
+        if command_exists pkill; then
+          pkill -KILL -P "${child_pid}" 2>/dev/null || true
+        fi
+        kill -KILL "${child_pid}" 2>/dev/null || true
+      fi
+      exit 124
+    fi
+    exit 0
+  ) &
+  watchdog_pid=$!
+
+  set +e
+  wait "${child_pid}"
+  status=$?
+  set -e
+  child_pid=""
+
+  if kill -0 "${watchdog_pid}" 2>/dev/null; then
+    kill -TERM "${watchdog_pid}" 2>/dev/null || true
+  fi
+
+  set +e
+  wait "${watchdog_pid}"
+  watchdog_status=$?
+  set -e
+  watchdog_pid=""
+
+  if [[ "${watchdog_status}" -eq 124 ]]; then
+    LAST_COMMAND_TIMED_OUT=1
+    LAST_STATUS=124
+    if [[ -s "${output_file}" ]]; then
+      cat "${output_file}" > "${output_file}.tmp"
+      mv "${output_file}.tmp" "${output_file}"
+    fi
+    return
+  fi
+
+  if [[ "${status}" -eq 124 ]] && [[ -s "${output_file}" ]] && rg -q '^Claude request timed out after [0-9]+ seconds$' "${output_file}" 2>/dev/null; then
+    LAST_COMMAND_TIMED_OUT=1
+    LAST_STATUS=124
+    return
+  fi
+
   LAST_STATUS="${status}"
 }
 
@@ -355,14 +455,16 @@ run_claude_request() {
   request_start_seconds="$(date +%s)"
   LAST_CLAUDE_REQUEST_START_LABEL="${request_start_label}"
   echo "llm start time: ${request_start_label}"
-  run_and_capture "${claude_cmd[@]}"
+  run_and_capture_with_timeout "${CLAUDE_MAX_RUNTIME_SECONDS}" "${claude_cmd[@]}"
   claude_status="${LAST_STATUS}"
   request_duration_seconds="$(( $(date +%s) - request_start_seconds ))"
   LAST_CLAUDE_REQUEST_DURATION_SECONDS="${request_duration_seconds}"
 
   if [[ "${claude_status}" -ne 0 ]]; then
     LAST_CLAUDE_RAW_OUTPUT="$(cat "${LAST_OUTPUT_FILE}")"
-    if [[ "${LAST_CLAUDE_RAW_OUTPUT}" == *"Prompt is too long"* ]]; then
+    if [[ "${LAST_COMMAND_TIMED_OUT}" -eq 1 ]]; then
+      LAST_CLAUDE_WAS_TIMEOUT_FAILURE=1
+    elif [[ "${LAST_CLAUDE_RAW_OUTPUT}" == *"Prompt is too long"* ]]; then
       LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE=1
     fi
   fi
@@ -382,6 +484,10 @@ run_claude_request() {
 
 should_trigger_codex_overflow_recovery() {
   local was_resume_request="$1"
+
+  if [[ "${LAST_CLAUDE_WAS_TIMEOUT_FAILURE}" -eq 1 ]]; then
+    return 1
+  fi
 
   if [[ "${LAST_CLAUDE_WAS_PROMPT_TOO_LONG_FAILURE}" -ne 1 ]]; then
     return 1
@@ -661,6 +767,7 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
   resume_count=0
   round_first_false_index=0
   resume_handed_off_to_codex=0
+  resume_timed_out=0
 
   if [[ "${interrupted}" -ne 0 ]]; then
     echo "Interrupted before round ${round}, exiting."
@@ -676,6 +783,13 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
   round_first_false_index="$(get_first_false_task_index)"
   if ! run_claude_request "${prompt}" 1; then
+    if [[ "${LAST_CLAUDE_WAS_TIMEOUT_FAILURE}" -eq 1 ]]; then
+      echo "resume triggered: no"
+      reset_worktree_if_dirty "Round ${round} timed out; discarding leftover worktree state before the next round."
+      echo "Round ${round} timed out after $(format_duration "${CLAUDE_MAX_RUNTIME_SECONDS}"); continuing to next round."
+      continue
+    fi
+
     if should_trigger_codex_overflow_recovery 0; then
       echo "resume triggered: no"
       if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}" "round ${round}" 0; then
@@ -719,6 +833,13 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
     fi
 
     if ! run_claude_request "${resume_prompt}" 0 "${resume_session_id}"; then
+      if [[ "${LAST_CLAUDE_WAS_TIMEOUT_FAILURE}" -eq 1 ]]; then
+        hard_reset_worktree
+        resume_timed_out=1
+        echo "Resume ${resume_count} timed out after $(format_duration "${CLAUDE_MAX_RUNTIME_SECONDS}"); leaving the resume loop."
+        break
+      fi
+
       if should_trigger_codex_overflow_recovery 1; then
         if ! run_codex_overflow_recovery "${round}" "${round_first_false_index}" "resume ${resume_count} after round ${round}" 1; then
           echo "Codex overflow recovery could not start; exiting."
@@ -744,6 +865,11 @@ for ((round = 1; round <= MAX_ROUNDS; round++)); do
 
   if [[ "${resume_handed_off_to_codex}" -eq 1 ]]; then
     echo "Round ${round} handed off to Codex recovery during resume; continuing to next round."
+    continue
+  fi
+
+  if [[ "${resume_timed_out}" -eq 1 ]]; then
+    echo "Round ${round} hit a resume timeout; continuing to next round."
     continue
   fi
 
