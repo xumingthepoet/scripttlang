@@ -11570,7 +11570,7 @@ describe("Task 164: nested-module local macro lookup during expansion", () => {
   });
 });
 
-describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / Ast.children / Ast.attr / Ast.construct / Ast.isAst", () => {
+describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / Ast.children / Ast.attr / Ast.construct / Ast.escape / Ast.isAst", () => {
   // ═══════════════════════════════════════════════════════════════════════════════
   // Per goal.txt §5.1 (AST primitive layering): the Ast module provides the
   // middle stable API — named functions wrapping __ast_op__ calls so macro authors
@@ -11764,6 +11764,32 @@ describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / 
     expect(texts.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("Ast helpers remain stable after destructuring from the public Ast object", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="destructure_ast">
+          <quote>
+            <unquote code='(() => {
+              const { kind, construct, isAst } = Ast;
+              const node = construct("text", { text: "bound" }, []);
+              return construct("text", { text: kind(node) + ":" + String(isAst(node)) }, []);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="destructure_ast"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const texts = findAll(expanded, "text").filter(
+      (n) => n.attrs.get("text") === "text:true",
+    );
+    expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
   it("Ast.attr returns null for missing attributes", async () => {
     const result = await compileSource(
       `<module name="M">
@@ -11897,5 +11923,53 @@ describe("Task 1: stable public Ast helper API — macro authors use Ast.kind / 
       (n) => n.attrs.get("text") === "yes",
     );
     expect(texts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast.escape is usable through the real macro pipeline", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="escape_string">
+          <quote>
+            <unquote code='(() => {
+              const escaped = Ast.escape("hello");
+              return Ast.construct("group", {}, [escaped]);
+            })()'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="escape_string"/></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const expanded = result.expandedAst as QAst;
+    const codeNodes = findAll(expanded, "code").filter(
+      (n) => n.attrs.get("text") === '"hello"',
+    );
+    expect(codeNodes.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Ast wrapper failures preserve macro call-site spans and source file context", async () => {
+    const source = `<module name="M">
+  <macro name="emit_invalid">
+    <quote>
+      <unquote code='(() => {
+        const { construct } = Ast;
+        return construct("definitely_not_a_real_node", {}, []);
+      })()'/>
+    </quote>
+  </macro>
+  <script name="main">
+    <call script="emit_invalid"/>
+  </script>
+</module>`;
+    const result = await compileSource(source, "/task1-wrapper.xml");
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("definitely_not_a_real_node");
+    expect(errors[0]!.line).toBe(11);
+    expect(errors[0]!.sourceFile).toBe("/task1-wrapper.xml");
   });
 });

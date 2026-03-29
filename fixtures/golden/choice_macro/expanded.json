@@ -36,12 +36,12 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -55,12 +55,12 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -74,12 +74,12 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -93,12 +93,12 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -113,12 +113,12 @@
                       "children": [],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -152,12 +152,12 @@
                       ],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -191,12 +191,12 @@
                       ],
                       "meta": {
                         "span": {
-                          "offset": 0,
-                          "endOffset": 0,
-                          "line": 0,
-                          "col": 0,
-                          "endLine": 0,
-                          "endCol": 0
+                          "offset": 79,
+                          "endOffset": 290,
+                          "line": 4,
+                          "col": 4,
+                          "endLine": 11,
+                          "endCol": 13
                         },
                         "origin": "macro"
                       }
@@ -204,12 +204,12 @@
                   ],
                   "meta": {
                     "span": {
-                      "offset": 0,
-                      "endOffset": 0,
-                      "line": 0,
-                      "col": 0,
-                      "endLine": 0,
-                      "endCol": 0
+                      "offset": 79,
+                      "endOffset": 290,
+                      "line": 4,
+                      "col": 4,
+                      "endLine": 11,
+                      "endCol": 13
                     },
                     "origin": "macro"
                   }

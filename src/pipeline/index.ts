@@ -104,7 +104,7 @@ import {
 import { isSignal, type EvalCtx, type EvalHandlers } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
-import * as Ast from "../ast/index.js";
+import { createAstApi } from "../ast/index.js";
 
 const MODULE_REFLECTION_TEMP = "__MODULE_REFLECTION__";
 
@@ -824,8 +824,13 @@ function makeAstPrimitiveNode(
   kind: string,
   attrs: ReadonlyMap<Symbol, AttrValue>,
   children: readonly QAst[],
+  sourceMeta?: {
+    span: QAst["meta"]["span"];
+    sourceFile?: string;
+    callSite?: { line: number; col: number; offset: number };
+  },
 ): QAst {
-  const span = {
+  const span = sourceMeta?.span ?? {
     start: { line: 0, col: 0 },
     end: { line: 0, col: 0 },
     offsets: { start: 0, end: 0 },
@@ -838,7 +843,12 @@ function makeAstPrimitiveNode(
     children: Object.freeze([...children]),
     meta: Object.freeze({
       span,
-      origin: { _tag: "compiler" as const, reason: "ast_op" },
+      sourceFile: sourceMeta?.sourceFile,
+      origin: {
+        _tag: "compiler" as const,
+        reason: "ast_op",
+        callSite: sourceMeta?.callSite,
+      },
     }),
   }) as QAst;
 }
@@ -852,6 +862,31 @@ function macroCallSite(node: QAst): {
     line: node.meta.span.start.line,
     col: node.meta.span.start.col,
     offset: node.meta.span.offsets.start,
+  };
+}
+
+function astOpSourceMeta(env: Env): {
+  span: QAst["meta"]["span"];
+  sourceFile?: string;
+  callSite?: { line: number; col: number; offset: number };
+} {
+  const siteBinding =
+    env.compileTemps.get("__CALLER_SITE__") ??
+    env.compileTemps.get("__CALL_SITE__");
+  const siteNode = asAstNode(siteBinding);
+  if (siteNode !== undefined) {
+    return {
+      span: siteNode.meta.span,
+      sourceFile: siteNode.meta.sourceFile,
+      callSite: macroCallSite(siteNode),
+    };
+  }
+  return {
+    span: {
+      start: { line: 0, col: 0 },
+      end: { line: 0, col: 0 },
+      offsets: { start: 0, end: 0 },
+    },
   };
 }
 
@@ -965,6 +1000,7 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
       );
     }
     case "construct": {
+      const sourceMeta = astOpSourceMeta(env);
       const kind =
         typeof resolvedArgs[0] === "string" ? resolvedArgs[0] : "group";
       const attrs =
@@ -975,19 +1011,18 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
         resolvedArgs.length >= 3
           ? coerceAstChildren(resolvedArgs[2])
           : coerceAstChildren(resolvedArgs[1]);
-      return vAst(makeAstPrimitiveNode(kind, attrs, children));
+      return vAst(makeAstPrimitiveNode(kind, attrs, children, sourceMeta));
     }
     case "escape": {
+      const sourceMeta = astOpSourceMeta(env);
       const escaped = escapeToAst(
         (resolvedArgs[0] as Value | undefined) ?? vNull(),
         {
-          span: {
-            start: { line: 0, col: 0 },
-            end: { line: 0, col: 0 },
-            offsets: { start: 0, end: 0 },
-          },
+          span: sourceMeta.span,
+          sourceFile: sourceMeta.sourceFile,
         },
         _nextExpId(),
+        sourceMeta.callSite,
       );
       return escaped.length > 0 ? vAst(escaped[0]!) : vNull();
     }
@@ -1239,11 +1274,7 @@ function makePipelineJsScope(env: Env) {
     valueToJs(handlePipelineAstOp(op, args, env));
   const moduleReflect = (query: string, ...args: unknown[]) =>
     moduleReflectionQuery(env, query, args);
-
-  // Inject astOp into the Ast module so Ast.* functions can delegate to it.
-  // Using Object.create so we don't mutate the original module namespace object.
-  const AstWithOp = Object.create(Ast);
-  AstWithOp.__ast_op__ = astOp;
+  const Ast = createAstApi(astOp);
 
   return new Proxy(Object.create(null) as Record<string, unknown>, {
     has(_target, prop) {
@@ -1266,7 +1297,7 @@ function makePipelineJsScope(env: Env) {
       if (locals.has(prop)) return locals.get(prop);
       if (prop === "__ast_op__") return astOp;
       if (prop === "__module_reflect__") return moduleReflect;
-      if (prop === "Ast") return AstWithOp;
+      if (prop === "Ast") return Ast;
       if (prop === "undefined") return undefined;
       const bound = getValue(env, prop);
       if (bound !== undefined) return valueToJs(bound);
@@ -2669,6 +2700,7 @@ async function compileParsedAst(
       line: ve.span.line,
       col: ve.span.col,
       offset: ve.span.offset,
+      sourceFile: sourcePath,
     });
   }
   if (validationErrors.some((ve) => (ve.severity ?? "error") === "error")) {
@@ -2751,6 +2783,7 @@ async function compileParsedAst(
       line: ve.span.line,
       col: ve.span.col,
       offset: ve.span.offset,
+      sourceFile: sourcePath,
     });
   }
   if (
