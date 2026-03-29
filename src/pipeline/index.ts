@@ -2596,6 +2596,8 @@ function diagFromError(
   }
   // Handle EvalCodeError with full script/span/callStack context (Task 104).
   if (err instanceof EvalCodeError) {
+    const scriptStack =
+      err.scriptStack.length > 0 ? err.scriptStack : undefined;
     return {
       message: err.message,
       severity,
@@ -2604,7 +2606,9 @@ function diagFromError(
       offset: err.span.offset,
       sourceFile: err.sourceFile,
       scriptId: err.scriptId,
+      pc: scriptStack?.at(-1)?.pc,
       callStack: err.callStack,
+      scriptStack,
     };
   }
   if (isXmlSyntaxError(err)) {

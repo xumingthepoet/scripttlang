@@ -50,7 +50,7 @@ import { serializeQast } from "../qast/serialize.js";
 import type { IrSpan } from "../ir/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { getModuleEntry, getValue, setModuleContext } from "../env/index.js";
-import { isSignal } from "../eval/index.js";
+import { EvalCodeError, isSignal } from "../eval/index.js";
 import type { EvalHandlers } from "../eval/types.js";
 import { vNull, vString } from "../value/types.js";
 
@@ -10181,6 +10181,81 @@ describe("Task 188: share runtime semantics across normal execution, resumed exe
     expect(replResumed.value).toBe("Ada");
     expect(replResumed.value).toBe(normalResumed.value);
     expect(replEvents).toEqual(normalEvents);
+  });
+});
+
+describe("Task 195: runtime failures surface script stack, pc, and source mapping", () => {
+  it("executeCompiledScript wraps runtime code failures with source mapping and active script pcs", async () => {
+    const artifacts = await compileSource(
+      `<module name="M">
+         <script name="child"><code text="explode()"/></script>
+         <script name="main"><call script="child"/></script>
+       </module>`,
+      "/tmp/task-195-runtime.xml",
+    );
+    expect(
+      artifacts.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => {
+        throw new Error("runtime boom");
+      },
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+    });
+
+    try {
+      await executeCompiledScript(artifacts, "main", handlers);
+      expect.fail("expected executeCompiledScript to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EvalCodeError);
+      const err = error as EvalCodeError;
+      expect(err.message).toBe("runtime boom");
+      expect(err.sourceFile).toBe("/tmp/task-195-runtime.xml");
+      expect(err.scriptId).toBe("child");
+      expect(err.scriptStack).toEqual([
+        { scriptId: "main", pc: 1 },
+        { scriptId: "child", pc: 0 },
+      ]);
+      expect(err.span.line).toBeGreaterThan(0);
+      expect(err.callStack.some((frame) => frame.name === "main")).toBe(true);
+      expect(err.callStack.some((frame) => frame.name === "child")).toBe(true);
+    }
+  });
+
+  it("executeCompiledScript wraps host runtime-event failures without leaking raw stacks", async () => {
+    const artifacts = await compileSource(
+      `<module name="M">
+         <script name="main"><text text="hi"/></script>
+       </module>`,
+      "/tmp/task-195-host.xml",
+    );
+    expect(
+      artifacts.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitRuntimeEvent: async () => {
+        throw new Error("speaker offline");
+      },
+    });
+
+    try {
+      await executeCompiledScript(artifacts, "main", handlers);
+      expect.fail("expected executeCompiledScript to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EvalCodeError);
+      const err = error as EvalCodeError;
+      expect(err.message).toBe("speaker offline");
+      expect(err.sourceFile).toBe("/tmp/task-195-host.xml");
+      expect(err.scriptStack).toEqual([{ scriptId: "main", pc: 0 }]);
+      expect(err.message).not.toContain("Error:");
+      expect(err.callStack.some((frame) => frame.name === "main")).toBe(true);
+    }
   });
 });
 

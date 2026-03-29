@@ -277,6 +277,11 @@ export interface CallStackEntry {
   readonly name: string | undefined;
 }
 
+export interface ScriptStackEntry {
+  readonly scriptId: string;
+  readonly pc: number;
+}
+
 /**
  * An error thrown during code evaluation that carries a source span.
  *
@@ -289,6 +294,9 @@ export interface CallStackEntry {
  *
  * Task 104: Carry the enclosing script id, source file path, and call stack
  * so that diagnostics can show full runtime context.
+ *
+ * Task 195: Carry the active runtime script stack with pcs so runtime failures
+ * can report the current execution state as well as source mapping.
  */
 export class EvalCodeError extends Error {
   readonly _tag = "EvalCodeError";
@@ -317,6 +325,11 @@ export class EvalCodeError extends Error {
      * Each entry describes the frame type and name of an active scope.
      */
     readonly callStack: readonly CallStackEntry[] = [],
+    /**
+     * The active runtime script stack, outermost frame first, including the pc
+     * for each active script. Empty outside runtime execution.
+     */
+    readonly scriptStack: readonly ScriptStackEntry[] = [],
   ) {
     super(message);
     this.name = "EvalCodeError";
@@ -708,6 +721,85 @@ function buildCallStack(env: Env): readonly CallStackEntry[] {
   return entries;
 }
 
+function buildScriptStack(ctx: EvalCtx): readonly ScriptStackEntry[] {
+  return Object.freeze(
+    (ctx._runtimeFrames ?? []).map((frame) =>
+      Object.freeze({
+        scriptId: frame.scriptId,
+        pc: frame.pc,
+      }),
+    ),
+  );
+}
+
+function runtimeFailureLocation(ctx: EvalCtx): {
+  span: {
+    line: number;
+    col: number;
+    offset: number;
+  };
+  sourceFile?: string;
+  scriptId?: string;
+} {
+  const active = ctx._runtimeFrames?.at(-1);
+  if (active === undefined) {
+    return {
+      span: { line: 1, col: 1, offset: 0 },
+      scriptId: currentScriptId(ctx.env),
+    };
+  }
+
+  const scriptDef = getScriptDefinition(ctx.env, active.scriptId);
+  if (!scriptDef) {
+    return {
+      span: { line: 1, col: 1, offset: 0 },
+      scriptId: active.scriptId,
+    };
+  }
+
+  const activeNode =
+    runtimeScriptBodyNodes(scriptDef.node)[active.pc] ?? scriptDef.node;
+  const offset =
+    (activeNode.meta.span as { offsets?: { start: number } }).offsets?.start ??
+    0;
+  return {
+    span: {
+      line: activeNode.meta.span.start.line,
+      col: activeNode.meta.span.start.col,
+      offset,
+    },
+    sourceFile: activeNode.meta.sourceFile,
+    scriptId: active.scriptId,
+  };
+}
+
+function wrapRuntimeError(err: unknown, ctx: EvalCtx): EvalCodeError {
+  const scriptStack = buildScriptStack(ctx);
+  if (err instanceof EvalCodeError) {
+    if (err.scriptStack.length > 0 || scriptStack.length === 0) {
+      return err;
+    }
+    return new EvalCodeError(
+      err.message,
+      err.span,
+      err.sourceFile,
+      err.scriptId ?? currentScriptId(ctx.env),
+      err.callStack.length > 0 ? err.callStack : buildCallStack(ctx.env),
+      scriptStack,
+    );
+  }
+
+  const { span, sourceFile, scriptId } = runtimeFailureLocation(ctx);
+  return new EvalCodeError(
+    err instanceof Error ? err.message : String(err),
+    span,
+    sourceFile,
+    scriptId,
+    buildCallStack(ctx.env),
+    scriptStack,
+  );
+}
+
 /**
  * Build a one-line description of the innermost active script frame, if any.
  */
@@ -929,59 +1021,68 @@ async function continueRuntime(ctx: EvalCtx): Promise<{
     const active = nextCtx._runtimeFrames!.at(-1)!;
     const scriptDef = getScriptDefinition(nextCtx.env, active.scriptId);
     if (!scriptDef) {
-      throw new Error(
-        `[runtime] cannot resume script "${active.scriptId}"; no script with this name is registered`,
+      throw wrapRuntimeError(
+        new Error(
+          `[runtime] cannot resume script "${active.scriptId}"; no script with this name is registered`,
+        ),
+        nextCtx,
       );
     }
     const runCtx: EvalCtx = {
       ...nextCtx,
       env: setModuleContext(nextCtx.env, scriptDef.moduleRef),
     };
-    const result = await evalSeq(
-      runtimeScriptBodyNodes(scriptDef.node).slice(active.pc),
-      runCtx,
-    );
-    nextCtx = result.ctx;
-    if (isSignal(result.value)) {
-      if (result.value.type === "input_waiting") {
-        await emitRuntimeTrace(nextCtx, {
-          type: "input_waiting",
-          scriptId: active.scriptId,
-          pc: nextCtx._runtimeFrames?.at(-1)?.pc ?? active.pc,
-          prompt: result.value.prompt,
-        });
+    let failureCtx = runCtx;
+    try {
+      const result = await evalSeq(
+        runtimeScriptBodyNodes(scriptDef.node).slice(active.pc),
+        runCtx,
+      );
+      nextCtx = result.ctx;
+      failureCtx = nextCtx;
+      if (isSignal(result.value)) {
+        if (result.value.type === "input_waiting") {
+          await emitRuntimeTrace(nextCtx, {
+            type: "input_waiting",
+            scriptId: active.scriptId,
+            pc: nextCtx._runtimeFrames?.at(-1)?.pc ?? active.pc,
+            prompt: result.value.prompt,
+          });
+          return { value: result.value, ctx: nextCtx };
+        }
+        if (result.value.type === "end") {
+          await emitRuntimeTrace(nextCtx, {
+            type: "script_exit",
+            scriptId: active.scriptId,
+            depth: nextCtx._runtimeFrames?.length ?? 1,
+            outcome: "end",
+          });
+          await emitRuntimeEvent(nextCtx, { type: "end" });
+        } else if (result.value.type === "return") {
+          await emitRuntimeTrace(nextCtx, {
+            type: "script_exit",
+            scriptId: active.scriptId,
+            depth: nextCtx._runtimeFrames?.length ?? 1,
+            outcome: "return",
+          });
+        }
+        return {
+          value: result.value,
+          ctx: drainRuntimeScripts(nextCtx),
+        };
+      }
+      await emitRuntimeTrace(nextCtx, {
+        type: "script_exit",
+        scriptId: active.scriptId,
+        depth: nextCtx._runtimeFrames?.length ?? 1,
+        outcome: "value",
+      });
+      nextCtx = exitCurrentRuntimeScript(nextCtx);
+      if ((nextCtx._runtimeFrames?.length ?? 0) === 0) {
         return { value: result.value, ctx: nextCtx };
       }
-      if (result.value.type === "end") {
-        await emitRuntimeTrace(nextCtx, {
-          type: "script_exit",
-          scriptId: active.scriptId,
-          depth: nextCtx._runtimeFrames?.length ?? 1,
-          outcome: "end",
-        });
-        await emitRuntimeEvent(nextCtx, { type: "end" });
-      } else if (result.value.type === "return") {
-        await emitRuntimeTrace(nextCtx, {
-          type: "script_exit",
-          scriptId: active.scriptId,
-          depth: nextCtx._runtimeFrames?.length ?? 1,
-          outcome: "return",
-        });
-      }
-      return {
-        value: result.value,
-        ctx: drainRuntimeScripts(nextCtx),
-      };
-    }
-    await emitRuntimeTrace(nextCtx, {
-      type: "script_exit",
-      scriptId: active.scriptId,
-      depth: nextCtx._runtimeFrames?.length ?? 1,
-      outcome: "value",
-    });
-    nextCtx = exitCurrentRuntimeScript(nextCtx);
-    if ((nextCtx._runtimeFrames?.length ?? 0) === 0) {
-      return { value: result.value, ctx: nextCtx };
+    } catch (err) {
+      throw wrapRuntimeError(err, failureCtx);
     }
   }
   return { value: vNull(), ctx: nextCtx };
@@ -1195,6 +1296,7 @@ async function evalCodeWithSpan(
       sourceFile,
       scriptId,
       callStack,
+      buildScriptStack(ctx),
     );
   }
 }
@@ -2202,6 +2304,7 @@ export async function evaluate(
         node.meta.sourceFile,
         currentScriptId(ctx.env),
         buildCallStack(ctx.env),
+        buildScriptStack(ctx),
       );
     }
 
@@ -2278,6 +2381,7 @@ export async function evaluate(
         node.meta.sourceFile,
         currentScriptId(ctx.env),
         buildCallStack(ctx.env),
+        buildScriptStack(ctx),
       );
     }
     return { value: { type: "end" }, ctx };
@@ -3206,7 +3310,14 @@ export async function executeScript(
 ): Promise<{ value: Value | EvalSignal; ctx: EvalCtx }> {
   const scriptDef = getScriptDefinition(env, scriptName);
   if (!scriptDef) {
-    throw new Error(unresolvedScriptLookupMessage(scriptName, "execute", env));
+    throw new EvalCodeError(
+      unresolvedScriptLookupMessage(scriptName, "execute", env),
+      { line: 1, col: 1, offset: 0 },
+      undefined,
+      undefined,
+      buildCallStack(env),
+      Object.freeze([]),
+    );
   }
   // Set up the runtime context: pc-compatible evaluation via evalSeq.
   const runtimeEnv = enterScript(
@@ -3221,12 +3332,16 @@ export async function executeScript(
     _runtimeFrames: Object.freeze([{ scriptId: scriptName, pc: 0 }]),
   };
 
-  await emitRuntimeTrace(runtimeCtx, {
-    type: "script_enter",
-    scriptId: scriptName,
-    depth: runtimeCtx._runtimeFrames?.length ?? 0,
-  });
-  return continueRuntime(runtimeCtx);
+  try {
+    await emitRuntimeTrace(runtimeCtx, {
+      type: "script_enter",
+      scriptId: scriptName,
+      depth: runtimeCtx._runtimeFrames?.length ?? 0,
+    });
+    return await continueRuntime(runtimeCtx);
+  } catch (err) {
+    throw wrapRuntimeError(err, runtimeCtx);
+  }
 }
 
 export async function resumeRuntimeInput(
@@ -3242,19 +3357,23 @@ export async function resumeRuntimeInput(
   if (ctx._runtimeFrames === undefined || ctx._runtimeFrames.length === 0) {
     throw new Error("[runtime] cannot resume input; no active runtime frame");
   }
-  const inputValue = await applyInputTransform(
-    hostText,
-    ctx._pendingInput.transform,
-    ctx,
-  );
-  let nextCtx = clearPendingInput(ctx);
-  if (ctx._pendingInput.bind.length > 0) {
-    nextCtx = {
-      ...nextCtx,
-      env: setTemp(nextCtx.env, ctx._pendingInput.bind, inputValue),
-    };
+  try {
+    const inputValue = await applyInputTransform(
+      hostText,
+      ctx._pendingInput.transform,
+      ctx,
+    );
+    let nextCtx = clearPendingInput(ctx);
+    if (ctx._pendingInput.bind.length > 0) {
+      nextCtx = {
+        ...nextCtx,
+        env: setTemp(nextCtx.env, ctx._pendingInput.bind, inputValue),
+      };
+    }
+    const currentPc = nextCtx._runtimeFrames.at(-1)!.pc;
+    nextCtx = advanceRuntimePc(nextCtx, currentPc + 1);
+    return await continueRuntime(nextCtx);
+  } catch (err) {
+    throw wrapRuntimeError(err, ctx);
   }
-  const currentPc = nextCtx._runtimeFrames.at(-1)!.pc;
-  nextCtx = advanceRuntimePc(nextCtx, currentPc + 1);
-  return continueRuntime(nextCtx);
 }

@@ -361,10 +361,17 @@ export interface PipelineDiagnostic {
   readonly sourceFile?: string;
   /** The active script id at the point the diagnostic was raised (Task 104). */
   readonly scriptId?: string;
+  /** The active pc of the innermost runtime script, if known (Task 195). */
+  readonly pc?: number;
   /** The call stack at the point the diagnostic was raised (Task 104). */
   readonly callStack?: readonly {
     readonly type: string;
     readonly name: string | undefined;
+  }[];
+  /** Active runtime script frames with their pcs, outermost first (Task 195). */
+  readonly scriptStack?: readonly {
+    readonly scriptId: string;
+    readonly pc: number;
   }[];
   /** Macro expansion frames from the outermost call site to the failing macro. */
   readonly expansionChain?: readonly {

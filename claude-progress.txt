@@ -6093,3 +6093,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 142|Task 143|Task 194'
 - npm run check
 Next Claude round should focus on: Task 195 - report runtime failures with script stack, pc or source mapping, and a single actionable message.
+
+Session 9 (continued 36): Complete Task 195
+Date: 2026-03-29
+
+Completed task: Task 195 - report runtime failures with script stack, pc or source mapping, and a single actionable message
+What changed:
+- enriched runtime errors with an explicit script stack and per-frame pc, and taught runtime wrappers to convert plain host/runtime failures into one EvalCodeError with source mapping where available.
+- surfaced the same runtime context through pipeline diagnostics so later tooling can read scriptId, active pc, callStack, and scriptStack without reconstructing them from message text.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts src/eval/index.test.ts --testNamePattern='Task 195|call node: undefined script|goto node: undefined script|executeScript rejects a bare child-module script name|EvalCodeError fields are accessible for pipeline diagnostics'
+- npm run check
+Next Claude round should focus on: Task 196 - emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues.

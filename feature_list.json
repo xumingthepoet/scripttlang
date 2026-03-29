@@ -2531,7 +2531,7 @@
     ],
     "implementation_approach": "Enrich runtime diagnostics from VM execution with script stack plus pc-to-source mapping so a failure points to one actionable location and state context.",
     "cautions": "Do not emit multiple competing runtime messages, and do not expose raw host-language stack traces as the primary user-facing diagnostic.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 196,
