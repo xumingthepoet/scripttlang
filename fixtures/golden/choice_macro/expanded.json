@@ -1,0 +1,370 @@
+{
+  "id": 0,
+  "kind": "file",
+  "attrs": {},
+  "children": [
+    {
+      "id": 1,
+      "kind": "compile_block",
+      "attrs": {},
+      "children": [
+        {
+          "id": 16,
+          "kind": "module",
+          "attrs": {
+            "name": "Story"
+          },
+          "children": [
+            {
+              "id": 9,
+              "kind": "script",
+              "attrs": {
+                "name": "main"
+              },
+              "children": [
+                {
+                  "id": 100007,
+                  "kind": "group",
+                  "attrs": {},
+                  "children": [
+                    {
+                      "id": 100000,
+                      "kind": "text",
+                      "attrs": {
+                        "tag": "autosave"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100001,
+                      "kind": "text",
+                      "attrs": {
+                        "text": "Pick one:"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100002,
+                      "kind": "text",
+                      "attrs": {
+                        "text": "1. Go left"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100003,
+                      "kind": "text",
+                      "attrs": {
+                        "text": "2. Go right"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100004,
+                      "kind": "input",
+                      "attrs": {
+                        "bind": "__choice__",
+                        "prompt": "> "
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100005,
+                      "kind": "if",
+                      "attrs": {
+                        "when": "__choice__ == 1"
+                      },
+                      "children": [
+                        {
+                          "id": 3,
+                          "kind": "goto",
+                          "attrs": {
+                            "script": "@Story.left"
+                          },
+                          "children": [],
+                          "meta": {
+                            "span": {
+                              "offset": 145,
+                              "endOffset": 174,
+                              "line": 6,
+                              "col": 8,
+                              "endLine": 6,
+                              "endCol": 37
+                            },
+                            "origin": "macro"
+                          }
+                        }
+                      ],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    },
+                    {
+                      "id": 100006,
+                      "kind": "if",
+                      "attrs": {
+                        "when": "__choice__ == 2"
+                      },
+                      "children": [
+                        {
+                          "id": 5,
+                          "kind": "goto",
+                          "attrs": {
+                            "script": "@Story.right"
+                          },
+                          "children": [],
+                          "meta": {
+                            "span": {
+                              "offset": 230,
+                              "endOffset": 260,
+                              "line": 9,
+                              "col": 8,
+                              "endLine": 9,
+                              "endCol": 38
+                            },
+                            "origin": "macro"
+                          }
+                        }
+                      ],
+                      "meta": {
+                        "span": {
+                          "offset": 0,
+                          "endOffset": 0,
+                          "line": 0,
+                          "col": 0,
+                          "endLine": 0,
+                          "endCol": 0
+                        },
+                        "origin": "macro"
+                      }
+                    }
+                  ],
+                  "meta": {
+                    "span": {
+                      "offset": 0,
+                      "endOffset": 0,
+                      "line": 0,
+                      "col": 0,
+                      "endLine": 0,
+                      "endCol": 0
+                    },
+                    "origin": "macro"
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 54,
+                  "endOffset": 302,
+                  "line": 3,
+                  "col": 2,
+                  "endLine": 12,
+                  "endCol": 11
+                }
+              }
+            },
+            {
+              "id": 12,
+              "kind": "script",
+              "attrs": {
+                "name": "left"
+              },
+              "children": [
+                {
+                  "id": 10,
+                  "kind": "text",
+                  "attrs": {
+                    "text": "left"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 330,
+                      "endOffset": 347,
+                      "line": 14,
+                      "col": 4,
+                      "endLine": 14,
+                      "endCol": 21
+                    }
+                  }
+                },
+                {
+                  "id": 11,
+                  "kind": "end",
+                  "attrs": {},
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 352,
+                      "endOffset": 359,
+                      "line": 15,
+                      "col": 4,
+                      "endLine": 15,
+                      "endCol": 11
+                    }
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 305,
+                  "endOffset": 371,
+                  "line": 13,
+                  "col": 2,
+                  "endLine": 16,
+                  "endCol": 11
+                }
+              }
+            },
+            {
+              "id": 15,
+              "kind": "script",
+              "attrs": {
+                "name": "right"
+              },
+              "children": [
+                {
+                  "id": 13,
+                  "kind": "text",
+                  "attrs": {
+                    "text": "right"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 400,
+                      "endOffset": 418,
+                      "line": 18,
+                      "col": 4,
+                      "endLine": 18,
+                      "endCol": 22
+                    }
+                  }
+                },
+                {
+                  "id": 14,
+                  "kind": "end",
+                  "attrs": {},
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 423,
+                      "endOffset": 430,
+                      "line": 19,
+                      "col": 4,
+                      "endLine": 19,
+                      "endCol": 11
+                    }
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 374,
+                  "endOffset": 442,
+                  "line": 17,
+                  "col": 2,
+                  "endLine": 20,
+                  "endCol": 11
+                }
+              }
+            }
+          ],
+          "meta": {
+            "span": {
+              "offset": 0,
+              "endOffset": 452,
+              "line": 1,
+              "col": 0,
+              "endLine": 21,
+              "endCol": 9
+            }
+          }
+        }
+      ],
+      "meta": {
+        "span": {
+          "offset": 0,
+          "endOffset": 453,
+          "line": 1,
+          "col": 0,
+          "endLine": 22,
+          "endCol": 0
+        }
+      }
+    }
+  ],
+  "meta": {
+    "span": {
+      "offset": 0,
+      "endOffset": 453,
+      "line": 1,
+      "col": 0,
+      "endLine": 22,
+      "endCol": 0
+    }
+  }
+}

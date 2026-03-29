@@ -3,3 +3,5 @@ dist
 node_modules
 package-lock.json
 feature_list.json
+fixtures/golden/**/*.xml
+fixtures/golden/**/*.json

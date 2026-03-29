@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "scripts": [
+    {
+      "name": "done",
+      "varNames": [
+        "score"
+      ],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 15,
+            "col": 4,
+            "offset": 462
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 15,
+                "col": 4,
+                "offset": 462
+              },
+              "text": "Done"
+            }
+          ],
+          "text": "Done",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "end",
+          "id": 1,
+          "span": {
+            "line": 16,
+            "col": 4,
+            "offset": 484
+          }
+        }
+      ]
+    },
+    {
+      "name": "main",
+      "varNames": [
+        "score"
+      ],
+      "instructions": [
+        {
+          "kind": "temp",
+          "id": 0,
+          "span": {
+            "line": 6,
+            "col": 4,
+            "offset": 179
+          },
+          "name": "choice_text"
+        },
+        {
+          "kind": "code",
+          "id": 1,
+          "span": {
+            "line": 7,
+            "col": 4,
+            "offset": 211
+          },
+          "code": "choice_text = format_score();"
+        },
+        {
+          "kind": "text",
+          "id": 2,
+          "span": {
+            "line": 8,
+            "col": 4,
+            "offset": 298
+          },
+          "segments": [
+            {
+              "kind": "interpolation",
+              "span": {
+                "line": 8,
+                "col": 4,
+                "offset": 298
+              },
+              "code": "choice_text"
+            }
+          ],
+          "text": "",
+          "interpolations": [
+            "choice_text"
+          ],
+          "tag": null
+        },
+        {
+          "kind": "if",
+          "id": 3,
+          "span": {
+            "line": 9,
+            "col": 4,
+            "offset": 330
+          },
+          "when": "choice_text &lt; \"zzz\"",
+          "falseLabel": 5
+        },
+        {
+          "kind": "goto",
+          "id": 4,
+          "span": {
+            "line": 10,
+            "col": 6,
+            "offset": 371
+          },
+          "script": "@Story.done"
+        },
+        {
+          "kind": "label",
+          "id": 5,
+          "span": {
+            "line": 9,
+            "col": 4,
+            "offset": 330
+          }
+        },
+        {
+          "kind": "end",
+          "id": 6,
+          "span": {
+            "line": 12,
+            "col": 4,
+            "offset": 415
+          }
+        }
+      ]
+    }
+  ]
+}

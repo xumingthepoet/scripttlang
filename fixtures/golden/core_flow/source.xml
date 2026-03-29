@@ -1,0 +1,18 @@
+<module name="Story">
+  <attr name="title" mode="persist" value="Quest" />
+  <var name="score" />
+  <function name="format_score">"Score: 1"</function>
+  <script name="main">
+    <temp name="choice_text" />
+    <code vars="choice_text" funcs="format_score">choice_text = format_score();</code>
+    <text>${choice_text}</text>
+    <if when='choice_text &lt; "zzz"'>
+      <goto script="@Story.done" />
+    </if>
+    <end />
+  </script>
+  <script name="done">
+    <text>Done</text>
+    <end />
+  </script>
+</module>

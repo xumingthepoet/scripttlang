@@ -1,0 +1,21 @@
+<module name="Story">
+  <require module="stdlib" />
+  <script name="main">
+    <choice prompt="Pick one:">
+      <option text="Go left">
+        <goto script="@Story.left" />
+      </option>
+      <option text="Go right">
+        <goto script="@Story.right" />
+      </option>
+    </choice>
+  </script>
+  <script name="left">
+    <text>left</text>
+    <end />
+  </script>
+  <script name="right">
+    <text>right</text>
+    <end />
+  </script>
+</module>

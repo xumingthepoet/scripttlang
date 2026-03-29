@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "scripts": [
+    {
+      "name": "left",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 14,
+            "col": 4,
+            "offset": 330
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 14,
+                "col": 4,
+                "offset": 330
+              },
+              "text": "left"
+            }
+          ],
+          "text": "left",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "end",
+          "id": 1,
+          "span": {
+            "line": 15,
+            "col": 4,
+            "offset": 352
+          }
+        }
+      ]
+    },
+    {
+      "name": "main",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 0,
+                "col": 0,
+                "offset": 0
+              },
+              "text": ""
+            }
+          ],
+          "text": "",
+          "interpolations": [],
+          "tag": "autosave"
+        },
+        {
+          "kind": "text",
+          "id": 1,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 0,
+                "col": 0,
+                "offset": 0
+              },
+              "text": "Pick one:"
+            }
+          ],
+          "text": "Pick one:",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "text",
+          "id": 2,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 0,
+                "col": 0,
+                "offset": 0
+              },
+              "text": "1. Go left"
+            }
+          ],
+          "text": "1. Go left",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "text",
+          "id": 3,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 0,
+                "col": 0,
+                "offset": 0
+              },
+              "text": "2. Go right"
+            }
+          ],
+          "text": "2. Go right",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "input",
+          "id": 4,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "bind": "__choice__",
+          "prompt": "> ",
+          "transform": null
+        },
+        {
+          "kind": "if",
+          "id": 5,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "when": "__choice__ == 1",
+          "falseLabel": 7
+        },
+        {
+          "kind": "goto",
+          "id": 6,
+          "span": {
+            "line": 6,
+            "col": 8,
+            "offset": 145
+          },
+          "script": "@Story.left"
+        },
+        {
+          "kind": "label",
+          "id": 7,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          }
+        },
+        {
+          "kind": "if",
+          "id": 8,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          },
+          "when": "__choice__ == 2",
+          "falseLabel": 10
+        },
+        {
+          "kind": "goto",
+          "id": 9,
+          "span": {
+            "line": 9,
+            "col": 8,
+            "offset": 230
+          },
+          "script": "@Story.right"
+        },
+        {
+          "kind": "label",
+          "id": 10,
+          "span": {
+            "line": 0,
+            "col": 0,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "right",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 18,
+            "col": 4,
+            "offset": 400
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 18,
+                "col": 4,
+                "offset": 400
+              },
+              "text": "right"
+            }
+          ],
+          "text": "right",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "end",
+          "id": 1,
+          "span": {
+            "line": 19,
+            "col": 4,
+            "offset": 423
+          }
+        }
+      ]
+    }
+  ]
+}

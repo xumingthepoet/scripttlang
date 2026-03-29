@@ -2583,7 +2583,7 @@
     ],
     "implementation_approach": "Create a representative golden-fixture corpus and snapshot parser, expander, normalizer, and IR outputs separately so each stage can regress independently.",
     "cautions": "Do not snapshot unstable fields such as transient IDs or nondeterministic ordering, and do not cover only tiny micro-cases while missing representative language programs.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 200,
