@@ -1,0 +1,249 @@
+{
+  "id": 0,
+  "kind": "file",
+  "attrs": {},
+  "children": [
+    {
+      "id": 1,
+      "kind": "compile_block",
+      "attrs": {},
+      "children": [
+        {
+          "id": 12,
+          "kind": "module",
+          "attrs": {
+            "name": "Story"
+          },
+          "children": [
+            {
+              "id": 6,
+              "kind": "script",
+              "attrs": {
+                "name": "main"
+              },
+              "children": [
+                {
+                  "id": 2,
+                  "kind": "text",
+                  "attrs": {
+                    "text": "Before"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 49,
+                      "endOffset": 68,
+                      "line": 3,
+                      "col": 4,
+                      "endLine": 3,
+                      "endCol": 23
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                },
+                {
+                  "id": 3,
+                  "kind": "call",
+                  "attrs": {
+                    "script": "ask_name"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 73,
+                      "endOffset": 99,
+                      "line": 4,
+                      "col": 4,
+                      "endLine": 4,
+                      "endCol": 30
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                },
+                {
+                  "id": 4,
+                  "kind": "text",
+                  "attrs": {
+                    "text": "After"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 104,
+                      "endOffset": 122,
+                      "line": 5,
+                      "col": 4,
+                      "endLine": 5,
+                      "endCol": 22
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                },
+                {
+                  "id": 5,
+                  "kind": "end",
+                  "attrs": {},
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 127,
+                      "endOffset": 134,
+                      "line": 6,
+                      "col": 4,
+                      "endLine": 6,
+                      "endCol": 11
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 24,
+                  "endOffset": 146,
+                  "line": 2,
+                  "col": 2,
+                  "endLine": 7,
+                  "endCol": 11
+                },
+                "sourceFile": "nested_save_resume.xml"
+              }
+            },
+            {
+              "id": 11,
+              "kind": "script",
+              "attrs": {
+                "name": "ask_name"
+              },
+              "children": [
+                {
+                  "id": 7,
+                  "kind": "text",
+                  "attrs": {
+                    "tag": "autosave"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 178,
+                      "endOffset": 201,
+                      "line": 9,
+                      "col": 4,
+                      "endLine": 9,
+                      "endCol": 27
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                },
+                {
+                  "id": 8,
+                  "kind": "input",
+                  "attrs": {
+                    "bind": "name",
+                    "prompt": "Name?",
+                    "transform": "input.trim()"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 206,
+                      "endOffset": 267,
+                      "line": 10,
+                      "col": 4,
+                      "endLine": 10,
+                      "endCol": 65
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                },
+                {
+                  "id": 10,
+                  "kind": "if",
+                  "attrs": {
+                    "when": "name === \"Ada\""
+                  },
+                  "children": [
+                    {
+                      "id": 9,
+                      "kind": "text",
+                      "attrs": {
+                        "text": "Ada"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 305,
+                          "endOffset": 321,
+                          "line": 12,
+                          "col": 6,
+                          "endLine": 12,
+                          "endCol": 22
+                        },
+                        "sourceFile": "nested_save_resume.xml"
+                      }
+                    }
+                  ],
+                  "meta": {
+                    "span": {
+                      "offset": 272,
+                      "endOffset": 331,
+                      "line": 11,
+                      "col": 4,
+                      "endLine": 13,
+                      "endCol": 9
+                    },
+                    "sourceFile": "nested_save_resume.xml"
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 149,
+                  "endOffset": 343,
+                  "line": 8,
+                  "col": 2,
+                  "endLine": 14,
+                  "endCol": 11
+                },
+                "sourceFile": "nested_save_resume.xml"
+              }
+            }
+          ],
+          "meta": {
+            "span": {
+              "offset": 0,
+              "endOffset": 353,
+              "line": 1,
+              "col": 0,
+              "endLine": 15,
+              "endCol": 9
+            },
+            "sourceFile": "nested_save_resume.xml"
+          }
+        }
+      ],
+      "meta": {
+        "span": {
+          "offset": 0,
+          "endOffset": 354,
+          "line": 1,
+          "col": 0,
+          "endLine": 16,
+          "endCol": 0
+        },
+        "sourceFile": "nested_save_resume.xml"
+      }
+    }
+  ],
+  "meta": {
+    "span": {
+      "offset": 0,
+      "endOffset": 354,
+      "line": 1,
+      "col": 0,
+      "endLine": 16,
+      "endCol": 0
+    },
+    "sourceFile": "nested_save_resume.xml"
+  }
+}

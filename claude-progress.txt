@@ -6251,3 +6251,15 @@ Verification:
 - npx vitest run src/tooling/format.test.ts src/tooling/lint.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 196|Task 197' src/pipeline/golden.test.ts
 - npm run check
 Next Claude round should focus on: Task 208 - add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs.
+
+Session 9 (continued 49): Complete Task 208
+Date: 2026-03-29
+
+Completed task: Task 208 - add end-to-end fixture coverage for parse, expand, normalize, IR, run, save, and resume flows of representative narrative programs
+What changed:
+- added two representative e2e fixtures under `fixtures/e2e/`: one for nested call + autosave + input resume, and one for deterministic autosave-before-suspend behavior when input is missing.
+- added a dedicated cross-stage harness in `src/pipeline/e2e.test.ts` that compiles fixture source, checks parsed/expanded/normalized/IR artifacts, runs the high-level runtime adapter, captures autosave snapshots, and verifies resume continuity plus save roundtrips.
+Verification:
+- npx vitest run src/pipeline/e2e.test.ts
+- npx vitest run src/pipeline/golden.test.ts src/tooling/run.test.ts src/ir/save.test.ts
+- npm run check

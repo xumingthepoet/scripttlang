@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "scripts": [
+    {
+      "name": "ask_name",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 9,
+            "col": 4,
+            "offset": 178
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 9,
+                "col": 4,
+                "offset": 178
+              },
+              "text": ""
+            }
+          ],
+          "text": "",
+          "interpolations": [],
+          "tag": "autosave"
+        },
+        {
+          "kind": "input",
+          "id": 1,
+          "span": {
+            "line": 10,
+            "col": 4,
+            "offset": 206
+          },
+          "bind": "name",
+          "prompt": "Name?",
+          "transform": "input.trim()"
+        },
+        {
+          "kind": "if",
+          "id": 2,
+          "span": {
+            "line": 11,
+            "col": 4,
+            "offset": 272
+          },
+          "when": "name === \"Ada\"",
+          "falseLabel": 4
+        },
+        {
+          "kind": "text",
+          "id": 3,
+          "span": {
+            "line": 12,
+            "col": 6,
+            "offset": 305
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 12,
+                "col": 6,
+                "offset": 305
+              },
+              "text": "Ada"
+            }
+          ],
+          "text": "Ada",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "label",
+          "id": 4,
+          "span": {
+            "line": 11,
+            "col": 4,
+            "offset": 272
+          }
+        }
+      ]
+    },
+    {
+      "name": "main",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 3,
+            "col": 4,
+            "offset": 49
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 3,
+                "col": 4,
+                "offset": 49
+              },
+              "text": "Before"
+            }
+          ],
+          "text": "Before",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "call",
+          "id": 1,
+          "span": {
+            "line": 4,
+            "col": 4,
+            "offset": 73
+          },
+          "script": "ask_name"
+        },
+        {
+          "kind": "text",
+          "id": 2,
+          "span": {
+            "line": 5,
+            "col": 4,
+            "offset": 104
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 5,
+                "col": 4,
+                "offset": 104
+              },
+              "text": "After"
+            }
+          ],
+          "text": "After",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "end",
+          "id": 3,
+          "span": {
+            "line": 6,
+            "col": 4,
+            "offset": 127
+          }
+        }
+      ]
+    }
+  ]
+}

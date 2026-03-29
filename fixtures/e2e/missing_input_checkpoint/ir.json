@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "scripts": [
+    {
+      "name": "main",
+      "varNames": [],
+      "instructions": [
+        {
+          "kind": "text",
+          "id": 0,
+          "span": {
+            "line": 3,
+            "col": 4,
+            "offset": 49
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 3,
+                "col": 4,
+                "offset": 49
+              },
+              "text": "Intro"
+            }
+          ],
+          "text": "Intro",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "text",
+          "id": 1,
+          "span": {
+            "line": 4,
+            "col": 4,
+            "offset": 72
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 4,
+                "col": 4,
+                "offset": 72
+              },
+              "text": ""
+            }
+          ],
+          "text": "",
+          "interpolations": [],
+          "tag": "autosave"
+        },
+        {
+          "kind": "input",
+          "id": 2,
+          "span": {
+            "line": 5,
+            "col": 4,
+            "offset": 100
+          },
+          "bind": "name",
+          "prompt": "Name?",
+          "transform": "input.trim()"
+        },
+        {
+          "kind": "if",
+          "id": 3,
+          "span": {
+            "line": 6,
+            "col": 4,
+            "offset": 166
+          },
+          "when": "name === \"Ada\"",
+          "falseLabel": 5
+        },
+        {
+          "kind": "text",
+          "id": 4,
+          "span": {
+            "line": 7,
+            "col": 6,
+            "offset": 199
+          },
+          "segments": [
+            {
+              "kind": "literal",
+              "span": {
+                "line": 7,
+                "col": 6,
+                "offset": 199
+              },
+              "text": "Ada"
+            }
+          ],
+          "text": "Ada",
+          "interpolations": [],
+          "tag": null
+        },
+        {
+          "kind": "label",
+          "id": 5,
+          "span": {
+            "line": 6,
+            "col": 4,
+            "offset": 166
+          }
+        },
+        {
+          "kind": "end",
+          "id": 6,
+          "span": {
+            "line": 9,
+            "col": 4,
+            "offset": 230
+          }
+        }
+      ]
+    }
+  ]
+}

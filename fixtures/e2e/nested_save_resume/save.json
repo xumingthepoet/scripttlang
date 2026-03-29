@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "script_id": "ask_name",
+  "pc": 1,
+  "stack": [
+    {
+      "script_id": "main",
+      "pc": 2,
+      "temps": {}
+    }
+  ],
+  "globals": {},
+  "temps": {},
+  "rng_state": null
+}

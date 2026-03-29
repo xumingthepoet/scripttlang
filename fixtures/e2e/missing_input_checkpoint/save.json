@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "script_id": "main",
+  "pc": 2,
+  "stack": [],
+  "globals": {},
+  "temps": {},
+  "rng_state": null
+}

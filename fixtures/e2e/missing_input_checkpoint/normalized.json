@@ -1,0 +1,191 @@
+{
+  "id": 0,
+  "kind": "file",
+  "attrs": {},
+  "children": [
+    {
+      "id": 1,
+      "kind": "compile_block",
+      "attrs": {},
+      "children": [
+        {
+          "id": 9,
+          "kind": "module",
+          "attrs": {
+            "name": "Story"
+          },
+          "children": [
+            {
+              "id": 8,
+              "kind": "script",
+              "attrs": {
+                "name": "main"
+              },
+              "children": [
+                {
+                  "id": 2,
+                  "kind": "text",
+                  "attrs": {
+                    "text": "Intro"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 49,
+                      "endOffset": 67,
+                      "line": 3,
+                      "col": 4,
+                      "endLine": 3,
+                      "endCol": 22
+                    },
+                    "sourceFile": "missing_input_checkpoint.xml"
+                  }
+                },
+                {
+                  "id": 3,
+                  "kind": "text",
+                  "attrs": {
+                    "tag": "autosave"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 72,
+                      "endOffset": 95,
+                      "line": 4,
+                      "col": 4,
+                      "endLine": 4,
+                      "endCol": 27
+                    },
+                    "sourceFile": "missing_input_checkpoint.xml"
+                  }
+                },
+                {
+                  "id": 4,
+                  "kind": "input",
+                  "attrs": {
+                    "bind": "name",
+                    "prompt": "Name?",
+                    "transform": "input.trim()"
+                  },
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 100,
+                      "endOffset": 161,
+                      "line": 5,
+                      "col": 4,
+                      "endLine": 5,
+                      "endCol": 65
+                    },
+                    "sourceFile": "missing_input_checkpoint.xml"
+                  }
+                },
+                {
+                  "id": 6,
+                  "kind": "if",
+                  "attrs": {
+                    "when": "name === \"Ada\""
+                  },
+                  "children": [
+                    {
+                      "id": 5,
+                      "kind": "text",
+                      "attrs": {
+                        "text": "Ada"
+                      },
+                      "children": [],
+                      "meta": {
+                        "span": {
+                          "offset": 199,
+                          "endOffset": 215,
+                          "line": 7,
+                          "col": 6,
+                          "endLine": 7,
+                          "endCol": 22
+                        },
+                        "sourceFile": "missing_input_checkpoint.xml"
+                      }
+                    }
+                  ],
+                  "meta": {
+                    "span": {
+                      "offset": 166,
+                      "endOffset": 225,
+                      "line": 6,
+                      "col": 4,
+                      "endLine": 8,
+                      "endCol": 9
+                    },
+                    "sourceFile": "missing_input_checkpoint.xml"
+                  }
+                },
+                {
+                  "id": 7,
+                  "kind": "end",
+                  "attrs": {},
+                  "children": [],
+                  "meta": {
+                    "span": {
+                      "offset": 230,
+                      "endOffset": 237,
+                      "line": 9,
+                      "col": 4,
+                      "endLine": 9,
+                      "endCol": 11
+                    },
+                    "sourceFile": "missing_input_checkpoint.xml"
+                  }
+                }
+              ],
+              "meta": {
+                "span": {
+                  "offset": 24,
+                  "endOffset": 249,
+                  "line": 2,
+                  "col": 2,
+                  "endLine": 10,
+                  "endCol": 11
+                },
+                "sourceFile": "missing_input_checkpoint.xml"
+              }
+            }
+          ],
+          "meta": {
+            "span": {
+              "offset": 0,
+              "endOffset": 259,
+              "line": 1,
+              "col": 0,
+              "endLine": 11,
+              "endCol": 9
+            },
+            "sourceFile": "missing_input_checkpoint.xml"
+          }
+        }
+      ],
+      "meta": {
+        "span": {
+          "offset": 0,
+          "endOffset": 260,
+          "line": 1,
+          "col": 0,
+          "endLine": 12,
+          "endCol": 0
+        },
+        "sourceFile": "missing_input_checkpoint.xml"
+      }
+    }
+  ],
+  "meta": {
+    "span": {
+      "offset": 0,
+      "endOffset": 260,
+      "line": 1,
+      "col": 0,
+      "endLine": 12,
+      "endCol": 0
+    },
+    "sourceFile": "missing_input_checkpoint.xml"
+  }
+}

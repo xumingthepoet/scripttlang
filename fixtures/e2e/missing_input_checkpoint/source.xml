@@ -1,0 +1,11 @@
+<module name="Story">
+  <script name="main">
+    <text>Intro</text>
+    <text tag="autosave" />
+    <input bind="name" prompt="Name?" transform="input.trim()" />
+    <if when='name === "Ada"'>
+      <text>Ada</text>
+    </if>
+    <end />
+  </script>
+</module>
