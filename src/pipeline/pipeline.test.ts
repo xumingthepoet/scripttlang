@@ -40,7 +40,9 @@ import {
   compileSource,
   compileSources,
   compileSourcesForReplLoad,
+  executeCompiledScript,
   inspectModulesForRepl,
+  resumeCompiledScriptInput,
 } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
@@ -48,6 +50,9 @@ import { serializeQast } from "../qast/serialize.js";
 import type { IrSpan } from "../ir/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { getModuleEntry, getValue, setModuleContext } from "../env/index.js";
+import { isSignal } from "../eval/index.js";
+import type { EvalHandlers } from "../eval/types.js";
+import { vNull, vString } from "../value/types.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Positive: all five artifacts are produced
@@ -9902,6 +9907,81 @@ describe("Task 173: keep module-system behavior aligned between normal builds an
     expect(inspectModulesForRepl(buildResult)).toEqual(
       inspectModulesForRepl(replLoadResult),
     );
+  });
+});
+
+describe("Task 188: share runtime semantics across normal execution, resumed execution, and REPL script execution", () => {
+  it("reuses the same execute/resume runtime path for normal builds and REPL load-file artifacts", async () => {
+    const sources = [
+      {
+        sourceFile: "/story/main.scene.xml",
+        source: `<module name="Story"><script name="main"><input bind="name" prompt="Name?" transform="input.trim()"/><code>name</code></script></module>`,
+      },
+    ] as const;
+
+    const buildResult = await compileSources(sources);
+    const replLoadResult = await compileSourcesForReplLoad(sources);
+    const normalEvents: Array<Record<string, unknown>> = [];
+    const replEvents: Array<Record<string, unknown>> = [];
+
+    const makeHandlers = (
+      events: Array<Record<string, unknown>>,
+    ): EvalHandlers =>
+      Object.freeze({
+        evalCode: (code, env) => {
+          if (code === "input.trim()") {
+            const input = getValue(env, "input");
+            return typeof input === "string" ? vString(input.trim()) : vNull();
+          }
+          if (code === "name") {
+            return getValue(env, "name") ?? vNull();
+          }
+          return vNull();
+        },
+        lookupCallable: () => undefined,
+        resolveModule: () => undefined,
+        emitRuntimeEvent: async (event) => {
+          events.push({ ...event });
+        },
+      });
+
+    const normalHandlers = makeHandlers(normalEvents);
+    const replHandlers = makeHandlers(replEvents);
+
+    const normalSuspended = await executeCompiledScript(
+      buildResult,
+      "main",
+      normalHandlers,
+    );
+    const replSuspended = await executeCompiledScript(
+      replLoadResult,
+      "main",
+      replHandlers,
+    );
+
+    expect(isSignal(normalSuspended.value)).toBe(true);
+    expect(isSignal(replSuspended.value)).toBe(true);
+    if (isSignal(normalSuspended.value) && isSignal(replSuspended.value)) {
+      expect(normalSuspended.value).toEqual({
+        type: "input_waiting",
+        prompt: "Name?",
+      });
+      expect(replSuspended.value).toEqual(normalSuspended.value);
+    }
+
+    const normalResumed = await resumeCompiledScriptInput(
+      normalSuspended.ctx,
+      "  Ada  ",
+    );
+    const replResumed = await resumeCompiledScriptInput(
+      replSuspended.ctx,
+      "  Ada  ",
+    );
+
+    expect(normalResumed.value).toBe("Ada");
+    expect(replResumed.value).toBe("Ada");
+    expect(replResumed.value).toBe(normalResumed.value);
+    expect(replEvents).toEqual(normalEvents);
   });
 });
 

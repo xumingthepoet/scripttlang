@@ -90,8 +90,10 @@ import {
   lowerQuote,
   escapeToAst,
   EvalCodeError,
+  executeScript,
+  resumeRuntimeInput,
 } from "../eval/index.js";
-import { isSignal, type EvalCtx } from "../eval/types.js";
+import { isSignal, type EvalCtx, type EvalHandlers } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 
@@ -1908,6 +1910,36 @@ export function inspectModulesForRepl(
   const result: ModuleInspection[] = [];
   collectModuleInspections(normalizedAst as QAst, metaByName, result);
   return Object.freeze(result);
+}
+
+/**
+ * Execute a compiled script from pipeline artifacts without introducing a
+ * second runtime entrypoint for REPL or tooling surfaces.
+ */
+export async function executeCompiledScript(
+  artifacts: PipelineArtifacts,
+  scriptName: string,
+  handlers: EvalHandlers,
+) {
+  if (
+    artifacts.compileEnv === null ||
+    typeof artifacts.compileEnv !== "object"
+  ) {
+    throw new Error(
+      `[pipeline] cannot execute script "${scriptName}"; compileEnv is unavailable`,
+    );
+  }
+  return executeScript(artifacts.compileEnv as Env, scriptName, handlers);
+}
+
+/**
+ * Resume a suspended runtime input through the shared evaluator/VM path.
+ */
+export async function resumeCompiledScriptInput(
+  ctx: EvalCtx,
+  hostText: string,
+) {
+  return resumeRuntimeInput(ctx, hostText);
 }
 
 function freezeDependency(

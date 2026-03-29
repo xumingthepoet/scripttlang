@@ -6009,3 +6009,15 @@ Verification:
 - npx vitest run src/ir/serialize.test.ts
 - npm run check
 Next Claude round should focus on: Task 188 - share runtime semantics across normal execution, resumed execution, and REPL script execution.
+
+Session 9 (continued 29): Complete Task 188
+Date: 2026-03-29
+
+Completed task: Task 188 - share runtime semantics across normal execution, resumed execution, and REPL script execution
+What changed:
+- added thin pipeline-level runtime wrappers so normal compiled artifacts and REPL load-file artifacts both enter the exact same `executeScript` and `resumeRuntimeInput` path.
+- added a focused regression proving normal builds and REPL load-file artifacts suspend on the same input event and resume to the same final result through the shared runtime loop.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 188|Task 173'
+- npm run check
+Next Claude round should focus on: Task 189 - report XML syntax errors with concise primary messages and exact source spans.

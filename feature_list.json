@@ -2433,7 +2433,7 @@
     ],
     "implementation_approach": "Run normal execution, resumed execution, and REPL script execution through the same VM/state model, varying only the host adapter and entrypoint wiring.",
     "cautions": "Do not fork separate semantics for REPL or resume paths, and do not bypass the shared VM loop just because one entrypoint seems simpler.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 189,
