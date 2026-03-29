@@ -6214,3 +6214,16 @@ Verification:
 - npm run check
 - npm run build (still fails on pre-existing TypeScript issues outside Task 204 scope in `src/eval/index.ts`, `src/ir/save.ts`, `src/pipeline/index.ts`, `src/qast/serialize.ts`, and `src/tooling/format.ts`)
 Next Claude round should focus on: Task 205 - add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules.
+
+Session 9 (continued 46): Complete Task 205
+Date: 2026-03-29
+
+Completed task: Task 205 - add REPL inspection commands for AST, expanded AST, normalized AST, and IR of loaded modules
+What changed:
+- extended the shared REPL command dispatcher with `:ast`, `:expanded`, `:normalized`, and `:ir`, all of which pretty-print the already loaded session artifacts through the existing stable printers.
+- kept inspection read-only: the commands fail before `:load`, do not trigger recompilation, and do not execute host/runtime code.
+Verification:
+- npx vitest run src/tooling/repl.test.ts src/tooling/run.test.ts src/tooling/compile.test.ts
+- npm run check
+- npm run build (still fails on the same pre-existing TypeScript issues outside Task 205 scope in `src/eval/index.ts`, `src/ir/save.ts`, `src/pipeline/index.ts`, `src/qast/serialize.ts`, and `src/tooling/format.ts`)
+Next Claude round should focus on: Task 206 - keep formatter output stable and predictable for both humans and LLM agents.

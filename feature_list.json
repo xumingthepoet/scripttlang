@@ -2668,7 +2668,7 @@
     ],
     "implementation_approach": "Expose already-loaded parsed, expanded, normalized, and IR artifacts through REPL inspection commands that simply pretty-print the current session state.",
     "cautions": "Do not trigger hidden recompilation or host execution during inspection, and do not print unstable internal node data that will make REPL output noisy.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 206,

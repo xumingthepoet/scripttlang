@@ -3,6 +3,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { printPipelineArtifact } from "../pipeline/index.js";
+import { printSerializedQast } from "../qast/serialize.js";
+import type { QAst } from "../qast/types.js";
 import { createReplSession, executeReplCommand } from "./repl.js";
 
 describe("Task 204: REPL commands share compile/runtime services through one session model", () => {
@@ -75,4 +78,56 @@ describe("Task 204: REPL commands share compile/runtime services through one ses
     expect(result.stdout).toBe('loaded 1 file(s)\n=> "Hello"\nHello\nDone\n');
     expect(result.stderr).toBe("input pending: Name?\n");
   }, 20_000);
+});
+
+describe("Task 205: REPL inspection commands expose loaded artifacts", () => {
+  it("prints parsed, expanded, normalized, and IR artifacts from the loaded session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "scriptlang-repl-artifacts-"));
+    const file = join(dir, "story.xml");
+    const source =
+      `<module name="Story">` +
+      `<require module="stdlib" />` +
+      `<script name="main">` +
+      `<choice prompt="Pick one:">` +
+      `<option text="Left"><goto script="@Story.left" /></option>` +
+      `<option text="Right"><goto script="@Story.right" /></option>` +
+      `</choice>` +
+      `</script>` +
+      `<script name="left"><text>left</text><end /></script>` +
+      `<script name="right"><text>right</text><end /></script>` +
+      `</module>`;
+    writeFileSync(file, source);
+
+    let session = createReplSession();
+    const loaded = await executeReplCommand(session, `:load ${file}`);
+    session = loaded.session;
+    expect(loaded.stderr).toBe("");
+    expect(session.artifacts).not.toBeNull();
+
+    const loadedArtifacts = session.artifacts!;
+
+    const parsed = await executeReplCommand(session, ":ast");
+    const expanded = await executeReplCommand(session, ":expanded");
+    const normalized = await executeReplCommand(session, ":normalized");
+    const ir = await executeReplCommand(session, ":ir");
+
+    expect(parsed.stdout).toBe(
+      printSerializedQast(loadedArtifacts.parsedAst as QAst),
+    );
+    expect(expanded.stdout).toBe(
+      printPipelineArtifact(loadedArtifacts, "expandedAst"),
+    );
+    expect(normalized.stdout).toBe(
+      printPipelineArtifact(loadedArtifacts, "normalizedAst"),
+    );
+    expect(ir.stdout).toBe(printPipelineArtifact(loadedArtifacts, "ir"));
+  });
+
+  it("rejects artifact inspection before any files are loaded", async () => {
+    const result = await executeReplCommand(createReplSession(), ":expanded");
+    expect(result.stderr).toBe(
+      "[repl] no files loaded; use :load before inspection\n",
+    );
+    expect(result.hadError).toBe(true);
+  });
 });

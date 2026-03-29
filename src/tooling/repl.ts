@@ -11,9 +11,11 @@ import type { EvalCtx } from "../eval/types.js";
 import {
   compileSourcesForReplLoad,
   executeCompiledScript,
+  printPipelineArtifact,
   resumeCompiledScriptInput,
+  type PrintablePipelineArtifact,
 } from "../pipeline/index.js";
-import { serializeValue } from "../qast/serialize.js";
+import { printSerializedQast, serializeValue } from "../qast/serialize.js";
 import {
   QAST_KIND,
   type AttrValue,
@@ -192,6 +194,36 @@ function withRuntimeTranscriptHandlers(
 
 function transcriptToStdout(lines: readonly string[]): string {
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+}
+
+function inspectReplArtifact(
+  session: ReplSession,
+  artifact: "parsedAst" | "expandedAst" | "normalizedAst" | "ir",
+): ReplCommandResult {
+  if (session.artifacts === null) {
+    return {
+      session,
+      stdout: "",
+      stderr: "[repl] no files loaded; use :load before inspection\n",
+      shouldExit: false,
+      hadError: true,
+    };
+  }
+
+  const stdout =
+    artifact === "parsedAst"
+      ? printSerializedQast(session.artifacts.parsedAst as QAst)
+      : printPipelineArtifact(
+          session.artifacts,
+          artifact as PrintablePipelineArtifact,
+        );
+  return {
+    session,
+    stdout,
+    stderr: "",
+    shouldExit: false,
+    hadError: false,
+  };
 }
 
 async function evalReplCode(
@@ -404,6 +436,14 @@ export async function executeReplCommand(
           shouldExit: false,
           hadError: false,
         };
+      case "ast":
+        return inspectReplArtifact(session, "parsedAst");
+      case "expanded":
+        return inspectReplArtifact(session, "expandedAst");
+      case "normalized":
+        return inspectReplArtifact(session, "normalizedAst");
+      case "ir":
+        return inspectReplArtifact(session, "ir");
       case "continue":
         return await continueReplInput(session, rest);
       default:
