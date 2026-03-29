@@ -7836,7 +7836,10 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
   });
 
   it("Task 140_1: stdlib choice source no longer uses __expand_choice__", () => {
-    expect(STDLIB_SOURCE).toContain('__ast_op__("construct"');
+    expect(STDLIB_SOURCE).toContain(
+      "const { kind, attr, children, construct, text, group, if_, goto } = Ast;",
+    );
+    expect(STDLIB_SOURCE).not.toContain('__ast_op__("construct"');
     expect(STDLIB_SOURCE).not.toContain("__expand_choice__");
   });
 
@@ -12337,6 +12340,12 @@ describe("Task 3: builder helpers for core node construction", () => {
     return out;
   }
 
+  function findTask3Script(root: QAst, name: string): QAst | undefined {
+    return findAll(root, "script").find(
+      (node) => node.attrs.get("name") === name,
+    );
+  }
+
   it("Ast.text builds a text node with the given content", async () => {
     const result = await compileSource(
       `<module name="M">
@@ -12566,6 +12575,56 @@ describe("Task 3: builder helpers for core node construction", () => {
     expect(callNodes[0]!.attrs.get("script")).toBe("target");
     const childTexts = findAll(callNodes[0]!, "text");
     expect(childTexts.length).toBe(2);
+  });
+
+  it("builder-produced nodes survive expanded, normalized, and IR lowering", async () => {
+    const result = await compileSource(
+      `<module name="M">
+        <macro name="build_flow">
+          <quote>
+            <unquote code='Ast.group([Ast.text("hello"), Ast.call("callee"), Ast.goto("done")])'/>
+          </quote>
+        </macro>
+        <script name="main"><call script="build_flow"/></script>
+        <script name="callee"><text>callee</text></script>
+        <script name="done"><text>done</text></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const expanded = result.expandedAst as QAst;
+    const expandedMain = findTask3Script(expanded, "main");
+    expect(expandedMain).toBeDefined();
+    const expandedGroup = findAll(expandedMain!, "group")[0];
+    expect(expandedGroup).toBeDefined();
+    expect(
+      (expandedGroup!.children as QAst[]).map((node) => node.kind),
+    ).toEqual(["text", "call", "goto"]);
+
+    const normalized = result.normalizedAst as QAst;
+    const normalizedMain = findTask3Script(normalized, "main");
+    expect(normalizedMain).toBeDefined();
+    const normalizedGroup = findAll(normalizedMain!, "group")[0];
+    expect(normalizedGroup).toBeDefined();
+    expect(
+      (normalizedGroup!.children as QAst[]).map((node) => node.kind),
+    ).toEqual(["text", "call", "goto"]);
+
+    const mainUnit = result.ir.find((unit) => unit.name === "main");
+    expect(mainUnit).toBeDefined();
+    const instructionKinds = mainUnit!.instructions.map((instr) => instr.kind);
+    expect(instructionKinds).toEqual(
+      expect.arrayContaining(["text", "call", "goto"]),
+    );
+    expect(instructionKinds.indexOf("text")).toBeLessThan(
+      instructionKinds.indexOf("call"),
+    );
+    expect(instructionKinds.indexOf("call")).toBeLessThan(
+      instructionKinds.indexOf("goto"),
+    );
   });
 
   it("builder nodes are real AST nodes (isAst returns true)", async () => {

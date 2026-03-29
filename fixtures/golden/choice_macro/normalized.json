@@ -66,7 +66,7 @@
                       }
                     },
                     {
-                      "id": 100002,
+                      "id": 100003,
                       "kind": "text",
                       "attrs": {
                         "text": "1. Go left"
@@ -85,7 +85,7 @@
                       }
                     },
                     {
-                      "id": 100003,
+                      "id": 100004,
                       "kind": "text",
                       "attrs": {
                         "text": "2. Go right"
@@ -104,7 +104,7 @@
                       }
                     },
                     {
-                      "id": 100004,
+                      "id": 100002,
                       "kind": "input",
                       "attrs": {
                         "bind": "__choice__",

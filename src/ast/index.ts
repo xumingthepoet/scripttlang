@@ -130,19 +130,19 @@ function attrsWith(
 // delegates to the canonical construction path.
 
 function textWith(astOp: AstOpFn, text: string, children?: unknown[]): unknown {
-  return astOp("construct", "text", { text }, children ?? []);
+  return constructWith(astOp, "text", { text }, children ?? []);
 }
 
 function codeWith(astOp: AstOpFn, text: string): unknown {
-  return astOp("construct", "code", { text }, []);
+  return constructWith(astOp, "code", { text }, []);
 }
 
 function groupWith(astOp: AstOpFn, children: unknown[]): unknown {
-  return astOp("construct", "group", {}, children);
+  return constructWith(astOp, "group", {}, children);
 }
 
 function ifWith(astOp: AstOpFn, when: string, children: unknown[]): unknown {
-  return astOp("construct", "if", { when }, children);
+  return constructWith(astOp, "if", { when }, children);
 }
 
 function callWith(
@@ -150,23 +150,23 @@ function callWith(
   script: string,
   children?: unknown[],
 ): unknown {
-  return astOp("construct", "call", { script }, children ?? []);
+  return constructWith(astOp, "call", { script }, children ?? []);
 }
 
 function gotoWith(astOp: AstOpFn, script: string): unknown {
-  return astOp("construct", "goto", { script }, []);
+  return constructWith(astOp, "goto", { script }, []);
 }
 
 function attrNodeWith(astOp: AstOpFn, name: string): unknown {
-  return astOp("construct", "attr", { name }, []);
+  return constructWith(astOp, "attr", { name }, []);
 }
 
 function frefWith(astOp: AstOpFn, name: string): unknown {
-  return astOp("construct", "fref", { name }, []);
+  return constructWith(astOp, "fref", { name }, []);
 }
 
 function scriptRefWith(astOp: AstOpFn, name: string): unknown {
-  return astOp("construct", "script_ref", { name }, []);
+  return constructWith(astOp, "script_ref", { name }, []);
 }
 
 /**
