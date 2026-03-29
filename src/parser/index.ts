@@ -36,6 +36,16 @@ export interface XmlSyntaxError {
   };
 }
 
+export function isXmlSyntaxError(value: unknown): value is XmlSyntaxError {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "message" in value &&
+    "span" in value &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}
+
 function errAt(snapshot: PosSnapshot, message: string): XmlSyntaxError {
   return {
     message,
@@ -82,10 +92,7 @@ export function parseXml(source: string): XmlDocument {
   skipProlog(cursor);
   const children = parseTopLevelChildren(cursor);
   if (!cursor.eof) {
-    throw err(
-      cursor,
-      `unexpected content after end of document: ${reprChar(cursor.peek())}`,
-    );
+    throw err(cursor, "unexpected content after end of document");
   }
   return {
     kind: CST_KIND.DOCUMENT,
@@ -201,8 +208,7 @@ function parseElement(cur: SrcCursor): XmlElement {
     };
   }
 
-  if (!match(cur, ">"))
-    throw err(cur, `expected '>' after <${tag}, got ${reprChar(cur.peek())}`);
+  if (!match(cur, ">")) throw err(cur, `expected '>' after <${tag}`);
   cur.advance(); // '>'
   const { children, rawSeps } = parseElementContent(cur, tag);
   return {
@@ -232,10 +238,7 @@ function parseElementContent(
         const closeTag = parseName(cur);
         skipSpaces(cur);
         if (!match(cur, ">"))
-          throw err(
-            cur,
-            `expected '>' after </${closeTag}, got ${reprChar(cur.peek())}`,
-          );
+          throw err(cur, `expected '>' after </${closeTag}`);
         cur.advance();
         if (closeTag !== tag) {
           throw errAt(
@@ -350,10 +353,7 @@ function parseAttr(cur: SrcCursor): XmlAttr {
   skipSpaces(cur);
   const quote = cur.peek();
   if (quote !== 0x22 /* '"' */ && quote !== 0x27 /* "'" */) {
-    throw err(
-      cur,
-      `expected quote for attribute value, got ${reprChar(quote)}`,
-    );
+    throw err(cur, "expected quote for attribute value");
   }
   cur.advance();
   const valueStart = cur.snapshot();
@@ -505,13 +505,4 @@ function skipSpaces(cur: SrcCursor): void {
 
 function charCode(ch: string): number {
   return ch.charCodeAt(0);
-}
-
-function reprChar(c: number): string {
-  if (c < 0) return "<EOF>";
-  if (c === 0x0a) return "\\n";
-  if (c === 0x0d) return "\\r";
-  if (c === 0x09) return "\\t";
-  if (c < 0x20 || c > 0x7e) return `0x${c.toString(16)}`;
-  return `'${String.fromCharCode(c)}'`;
 }

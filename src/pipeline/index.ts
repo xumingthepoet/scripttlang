@@ -48,7 +48,7 @@ import {
   isAttr,
 } from "../qast/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
-import { parseXml } from "../parser/index.js";
+import { isXmlSyntaxError, parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
 import { normalizeQast } from "../normalize/index.js";
@@ -2493,6 +2493,15 @@ function diagFromError(
       sourceFile: err.sourceFile,
       scriptId: err.scriptId,
       callStack: err.callStack,
+    };
+  }
+  if (isXmlSyntaxError(err)) {
+    return {
+      message: err.message,
+      severity,
+      line: err.span.line,
+      col: err.span.col,
+      offset: err.span.offset,
     };
   }
   // Handle CompileError plain objects (thrown by lower.ts)

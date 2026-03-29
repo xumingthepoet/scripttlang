@@ -2446,7 +2446,7 @@
     ],
     "implementation_approach": "Keep XML syntax diagnostics parser-owned with one concise primary message, exact span, and source file, then stop before later phases try to reinterpret malformed input.",
     "cautions": "Do not emit a noisy cascade of follow-up diagnostics for one syntax break, and do not sacrifice exact span information for generic messaging.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 190,

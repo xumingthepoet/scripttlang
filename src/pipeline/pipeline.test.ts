@@ -104,6 +104,26 @@ describe("compileSource: produces all five artifacts", () => {
     const result = await compileSource(`<module name="M"/>`);
     expect(Array.isArray(result.diagnostics)).toBe(true);
   });
+
+  it("Task 189: malformed XML produces one concise syntax diagnostic with exact span and source file", async () => {
+    const result = await compileSource(
+      "<outer></inner>",
+      "/story/bad.scene.xml",
+    );
+    expect(result.diagnostics).toEqual([
+      {
+        message: "mismatched closing tag: expected </outer>, got </inner>",
+        severity: "error",
+        line: 1,
+        col: 7,
+        offset: 7,
+        sourceFile: "/story/bad.scene.xml",
+      },
+    ]);
+    expect(result.expandedAst).toBeNull();
+    expect(result.normalizedAst).toBeNull();
+    expect(result.ir).toEqual([]);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

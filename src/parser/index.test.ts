@@ -407,6 +407,15 @@ describe("parseXml — error cases", () => {
       expect(typeof err.span.offset).toBe("number");
     }
   });
+
+  it("keeps syntax messages concise for malformed element and attribute syntax", () => {
+    expect(() => parseXml("<module")).toThrowError(
+      "expected '>' after <module",
+    );
+    expect(() => parseXml("<tag a=1/>")).toThrowError(
+      "expected quote for attribute value",
+    );
+  });
 });
 
 describe("parseXml — ordering guarantee", () => {

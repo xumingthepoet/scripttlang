@@ -6021,3 +6021,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 188|Task 173'
 - npm run check
 Next Claude round should focus on: Task 189 - report XML syntax errors with concise primary messages and exact source spans.
+
+Session 9 (continued 30): Complete Task 189
+Date: 2026-03-29
+
+Completed task: Task 189 - report XML syntax errors with concise primary messages and exact source spans
+What changed:
+- tightened XML parser diagnostics to keep malformed-tag and malformed-attribute messages concise while preserving the parser-owned span.
+- taught the pipeline diagnostic adapter to preserve XML syntax diagnostics as a single primary error with exact source-file context, without disturbing macro/runtime diagnostic paths.
+Verification:
+- npx vitest run src/parser/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 189|parseXml — error cases|compileSource: produces all five artifacts'
+- npm run check
+Next Claude round should focus on: Task 190 - report illegal node placement for file, module, script, and quote contexts with the shortest practical repair hint.
