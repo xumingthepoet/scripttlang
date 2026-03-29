@@ -34,6 +34,7 @@
 import {
   QAST_KIND,
   type QAst,
+  type QAstKind,
   type Symbol,
   type AttrValue,
   isModule,
@@ -51,7 +52,7 @@ import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { isXmlSyntaxError, parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
 import { validateQast } from "../validate/index.js";
-import { normalizeQast } from "../normalize/index.js";
+import { normalizeCodeSurface, normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
 import type { ModuleMeta } from "../ir/types.js";
 import type {
@@ -986,6 +987,179 @@ function handlePipelineAstOp(op: string, args: unknown[], env: Env): Value {
     default:
       return vNull();
   }
+}
+
+function isSourceAuthoredNode(node: QAst): boolean {
+  return node.meta.origin === undefined || node.meta.origin._tag === "source";
+}
+
+function warningDiagnosticForNode(
+  node: QAst,
+  message: string,
+): PipelineDiagnostic {
+  return {
+    message,
+    severity: "warning",
+    line: node.meta.span.start.line,
+    col: node.meta.span.start.col,
+    offset: node.meta.span.offsets.start,
+    sourceFile: node.meta.sourceFile,
+  };
+}
+
+function collectCodeStyleLintDiagnostics(
+  root: QAst,
+): readonly PipelineDiagnostic[] {
+  const diagnostics: PipelineDiagnostic[] = [];
+
+  const visit = (node: QAst): void => {
+    if (isSourceAuthoredNode(node)) {
+      const surfaces: Array<{ label: string; text: string }> = [];
+      switch (node.kind) {
+        case QAST_KIND.CODE: {
+          const text = node.attrs.get("text") as string | undefined;
+          if (text !== undefined) surfaces.push({ label: "text", text });
+          break;
+        }
+        case QAST_KIND.IF:
+        case QAST_KIND.WHILE: {
+          const when = node.attrs.get("when") as string | undefined;
+          if (when !== undefined) surfaces.push({ label: "when", text: when });
+          break;
+        }
+        case QAST_KIND.FOR_EACH: {
+          const from = node.attrs.get("from") as string | undefined;
+          if (from !== undefined) surfaces.push({ label: "from", text: from });
+          break;
+        }
+        case QAST_KIND.RETURN: {
+          const code = node.attrs.get("code") as string | undefined;
+          if (code !== undefined) surfaces.push({ label: "code", text: code });
+          break;
+        }
+        case QAST_KIND.INPUT: {
+          const transform = node.attrs.get("transform") as string | undefined;
+          if (transform !== undefined) {
+            surfaces.push({ label: "transform", text: transform });
+          }
+          break;
+        }
+      }
+
+      for (const surface of surfaces) {
+        if (normalizeCodeSurface(surface.text) !== surface.text) {
+          diagnostics.push(
+            warningDiagnosticForNode(
+              node,
+              `[lint] <${node.kind}> ${surface.label} is not in canonical code style; normalize XML-friendly aliases and quote style before committing`,
+            ),
+          );
+          break;
+        }
+      }
+    }
+
+    for (const child of node.children) {
+      visit(child);
+    }
+  };
+
+  visit(root);
+  return Object.freeze(diagnostics);
+}
+
+function collectControlFlowLintDiagnostics(
+  root: QAst,
+): readonly PipelineDiagnostic[] {
+  const diagnostics: PipelineDiagnostic[] = [];
+
+  const visit = (
+    node: QAst,
+    currentModule: string | null,
+    currentScript: string | null,
+  ): void => {
+    let nextModule = currentModule;
+    let nextScript = currentScript;
+
+    if (isModule(node)) {
+      nextModule = (node.attrs.get("name") as string | undefined) ?? null;
+      nextScript = null;
+    } else if (isScript(node)) {
+      nextScript = (node.attrs.get("name") as string | undefined) ?? null;
+    }
+
+    if (
+      node.kind === QAST_KIND.GROUP &&
+      isSourceAuthoredNode(node) &&
+      node.children.length <= 1
+    ) {
+      diagnostics.push(
+        warningDiagnosticForNode(
+          node,
+          `[lint] handwritten <group> with ${node.children.length === 0 ? "no children" : "a single child"} is usually redundant; inline the child sequence directly`,
+        ),
+      );
+    }
+
+    if (node.kind === QAST_KIND.GOTO && nextScript !== null) {
+      const target = (node.attrs.get("script") as string | undefined) ?? "";
+      const bareTarget = target.startsWith("@") ? target.slice(1) : target;
+      const qualifiedCurrent =
+        nextModule !== null ? `${nextModule}.${nextScript}` : nextScript;
+      if (bareTarget === nextScript || bareTarget === qualifiedCurrent) {
+        diagnostics.push(
+          warningDiagnosticForNode(
+            node,
+            `[lint] suspicious <goto> target "${target}"; it jumps to the current script`,
+          ),
+        );
+      }
+    }
+
+    const terminators = new Set<QAstKind>([
+      QAST_KIND.GOTO,
+      QAST_KIND.RETURN,
+      QAST_KIND.END,
+    ]);
+    let terminator: QAst | null = null;
+    node.children.forEach((child, index) => {
+      if (child.kind === QAST_KIND.END && index < node.children.length - 1) {
+        diagnostics.push(
+          warningDiagnosticForNode(
+            child,
+            `[lint] suspicious <end> before the end of the enclosing sequence; later nodes are unreachable`,
+          ),
+        );
+      }
+      if (terminator !== null) {
+        diagnostics.push(
+          warningDiagnosticForNode(
+            child,
+            `[lint] unreachable <${child.kind}> after <${terminator.kind}> in the same sequence`,
+          ),
+        );
+      } else if (terminators.has(child.kind)) {
+        terminator = child;
+      }
+    });
+
+    for (const child of node.children) {
+      visit(child, nextModule, nextScript);
+    }
+  };
+
+  visit(root, null, null);
+  return Object.freeze(diagnostics);
+}
+
+function collectLintDiagnostics(
+  expandedAst: QAst,
+  normalizedAst: QAst,
+): readonly PipelineDiagnostic[] {
+  return Object.freeze([
+    ...collectCodeStyleLintDiagnostics(expandedAst),
+    ...collectControlFlowLintDiagnostics(normalizedAst),
+  ]);
 }
 
 function makePipelineJsScope(env: Env) {
@@ -2498,6 +2672,8 @@ async function compileParsedAst(
       diagnostics,
     };
   }
+
+  diagnostics.push(...collectLintDiagnostics(expandedAst, normalizedAst));
 
   // ── Stage 7: Lower to Core IR ──────────────────────────────────────────
   let ir: ReturnType<typeof lowerToIr>;

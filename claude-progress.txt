@@ -6105,3 +6105,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts src/eval/index.test.ts --testNamePattern='Task 195|call node: undefined script|goto node: undefined script|executeScript rejects a bare child-module script name|EvalCodeError fields are accessible for pipeline diagnostics'
 - npm run check
 Next Claude round should focus on: Task 196 - emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues.
+
+Session 9 (continued 37): Complete Task 196
+Date: 2026-03-29
+
+Completed task: Task 196 - emit lint warnings for handwritten group, unreachable code, suspicious goto, suspicious end, and code-normalize style issues
+What changed:
+- added a separate lint pass after normalization that emits warning-only diagnostics for redundant single-child groups, unreachable nodes after hard terminators, self-goto loops, mid-sequence end markers, and non-canonical embedded code surface syntax.
+- kept the lint pass deliberately narrow so normal group containers and common explicit final end markers remain warning-free.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts src/ir/serialize.test.ts --testNamePattern='Task 44|Task 187|Task 196'
+- npm run check
+Next Claude round should focus on: Task 197 - classify diagnostics into syntax error, compile error, runtime error, lint warning, and style hint.

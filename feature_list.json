@@ -2544,7 +2544,7 @@
     ],
     "implementation_approach": "Add a separate lint pass over normalized AST, code surface, and simple control-flow patterns so handwritten group, unreachable code, suspicious goto/end, and style issues become warnings not compile errors.",
     "cautions": "Do not make lint block successful compilation by default, and do not duplicate existing hard compile/runtime errors as lint warnings.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 197,

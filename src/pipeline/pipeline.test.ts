@@ -10259,6 +10259,77 @@ describe("Task 195: runtime failures surface script stack, pc, and source mappin
   });
 });
 
+describe("Task 196: emit lint warnings for handwritten group, unreachable code, suspicious goto/end, and code-surface style issues", () => {
+  it("emits a lint warning for redundant single-child groups without failing compilation", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="main">
+           <group><text text="hi"/></group>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const warnings = result.diagnostics.filter((d) => d.severity === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toBe(
+      "[lint] handwritten <group> with a single child is usually redundant; inline the child sequence directly",
+    );
+  });
+
+  it("emits lint warnings for unreachable nodes, self-goto, and mid-sequence end", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="main">
+           <goto script="main"/>
+           <text text="after"/>
+         </script>
+         <script name="tail">
+           <end/>
+           <text text="after"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const warnings = result.diagnostics
+      .filter((d) => d.severity === "warning")
+      .map((d) => d.message);
+    expect(warnings).toContain(
+      '[lint] suspicious <goto> target "main"; it jumps to the current script',
+    );
+    expect(warnings).toContain(
+      "[lint] unreachable <text> after <goto> in the same sequence",
+    );
+    expect(warnings).toContain(
+      "[lint] suspicious <end> before the end of the enclosing sequence; later nodes are unreachable",
+    );
+  });
+
+  it("emits a code-surface style warning when XML-friendly aliases need normalization", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <script name="main">
+           <code text="x LT y AND z"/>
+         </script>
+       </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+    const warnings = result.diagnostics.filter((d) => d.severity === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toBe(
+      "[lint] <code> text is not in canonical code style; normalize XML-friendly aliases and quote style before committing",
+    );
+  });
+});
+
 describe("Task 159: compile persist attrs into module metadata that reflection APIs can read after normalization", () => {
   // ═══════════════════════════════════════════════════════════════════════════════
   // Per goal.txt §24 and Task 159: attr mode="persist" is compiled into module
