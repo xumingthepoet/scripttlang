@@ -5,6 +5,20 @@ Milestone 2 setup
 - `docs/feature_list_milestone1.json` is the archived milestone 1 task ledger.
 - `feature_list.json` is the active milestone 2 backlog and currently contains 45 ordered tasks.
 - Every active task includes `implementation_approach` and `cautions`; future coding agents should treat them as binding task-local constraints.
-- Default next task: Task 1 — introduce the stable public Ast helper entrypoint.
-- Current completion status: `0/45 tasks passing`.
+- Default next task: Task 2 — (check feature_list.json for current first unfinished task).
+- Current completion status: `1/45 tasks passing` (Task 1: stable public Ast helper API).
 - Recommended first verification command: `npm run check`.
+
+Session 2026-03-30 (this session):
+- IMPLEMENTED: Task 1 — stable public Ast helper API (src/ast/index.ts).
+  The module provides: Ast.kind(), Ast.children(), Ast.attr(), Ast.construct(),
+  Ast.escape(), Ast.isAst() — wrapping __ast_op__ behind named functions.
+  Key implementation detail: __ast_op__ is injected into the Ast module via
+  Object.create(Ast) prototype chain in makePipelineJsScope, so Ast.* functions
+  can delegate to the pipeline's astOp handler using `this.__ast_op__`.
+- ADDED: 12 integration tests covering all Ast functions via real macro evaluation.
+- VERIFIED: npm run check passes (2100 tests, 0 errors, lint + format clean).
+- COMMITTED: fe8612f — "Implement Task 1: stable public Ast helper API for macro authors"
+- UPDATED: feature_list.json — Task 1 marked as passes=true.
+- Note: npm run build has pre-existing type errors (not from this session's changes).
+  The project uses tsconfig.json (noEmit, skipLibCheck) for tests which avoids these.
