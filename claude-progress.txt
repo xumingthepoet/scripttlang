@@ -5886,3 +5886,15 @@ Verification:
 - npx vitest run src/ir/ir.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 176|Task 141|IrText preserves|IR: text interpolation QCode children lower'
 - npm run check
 Next Claude round should focus on: Task 177 - serialize save state using script_id, pc, stack, globals, temps, and rng_state only.
+
+Session 9 (continued 19): Complete Task 177
+Date: 2026-03-29
+
+Completed task: Task 177 - serialize save state using script_id, pc, stack, globals, temps, and rng_state only
+What changed:
+- added `src/ir/save.ts` with a strict save serializer that emits only `script_id`, `pc`, `stack`, `globals`, `temps`, and `rng_state` in a stable layout.
+- added focused serializer regressions for exact top-level field shape, deterministic key ordering, and nested save-safe list/map payloads.
+Verification:
+- npx vitest run src/ir/save.test.ts
+- npm run check
+Next Claude round should focus on: Task 178 - exclude waiting, input_context, host payload, function values, script values, and Ast values from save state.

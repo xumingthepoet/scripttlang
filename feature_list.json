@@ -2283,7 +2283,7 @@
     ],
     "implementation_approach": "Define a strict save schema from VM state that serializes only script_id, pc, stack, globals, temps, and rng_state in a stable layout that resumed execution can consume directly.",
     "cautions": "Do not include host payloads, transient waiting state, or non-persistable values, and do not let serializer field order drift if golden tests will depend on it.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 178,
