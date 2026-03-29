@@ -41,8 +41,11 @@ Focus especially on the language design constraints around:
 
 ## CRITICAL FIRST TASK: Create `feature_list.json`
 
-Based on `docs/goal.txt`, create a file called `feature_list.json` with 200 detailed, test-driven implementation tasks.
+Based on `docs/goal.txt`, create a file called `feature_list.json` with a detailed, test-driven implementation backlog for the current milestone.
 This file is the single source of truth for what remains to be built.
+
+Do NOT mechanically target 200 tasks.
+Choose the smallest task count that still keeps tasks narrow, testable, and low-drift for future coding agents.
 
 Each entry must describe a verifiable language/compiler/runtime/tooling behavior, not a vague implementation wish.
 
@@ -54,6 +57,14 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
     "id": 1,
     "category": "core_model",
     "description": "Brief description of the behavior or capability this test verifies",
+    "implementation_approach": [
+      "Concrete implementation direction for the future coding agent",
+      "Which layer should change first and what to avoid broadening"
+    ],
+    "cautions": [
+      "Dangerous or forbidden approach #1",
+      "Dangerous or forbidden approach #2"
+    ],
     "steps": [
       "Step 1: Add or locate the relevant source/program/fixture",
       "Step 2: Execute the parser/compiler/evaluator/tooling path",
@@ -77,11 +88,15 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
 
 **Requirements for `feature_list.json`:**
 
-- Minimum 200 tasks total
+- Use enough tasks to keep the milestone narrow and safe to execute one task at a time; do not inflate the count for its own sake
 - Every task must have a stable `id`
 - Initial ids should be simple ascending numbers
 - If tasks are later inserted between existing ids, preserve old ids and use suffixed ids such as `140_1`, `140_2` instead of renumbering the file
 - Every task must be phrased as something that can be verified by tests, fixtures, assertions, or deterministic command output
+- Every task must include `implementation_approach`
+- Every task must include `cautions`
+- `implementation_approach` must say how to implement the task in this repository, not generic advice
+- `cautions` must explicitly name forbidden shortcuts, likely drift paths, or dangerous wrong layers
 - Use project-appropriate categories such as:
   - `core_model`
   - `ast`
@@ -93,16 +108,16 @@ Each entry must describe a verifiable language/compiler/runtime/tooling behavior
   - `diagnostics`
   - `tooling`
 - Mix narrow tasks and comprehensive tasks
-- At least 25 tasks MUST have 10+ steps each
 - Order tasks by dependency and priority: semantic foundations first, then AST/Value/Env, then evaluator, then macros, then modules, then tooling
 - ALL tasks start with `"passes": false`
 - Cover the design goals in `docs/goal.txt` as exhaustively as possible
 - Do not include browser UI, screenshots, page layout, or generic app-shell tasks
+- Prefer more detail in `implementation_approach` and `cautions` over inflating the number of tasks
 
 **CRITICAL INSTRUCTION:**
 IT IS CATASTROPHIC TO REMOVE OR EDIT TASKS IN FUTURE SESSIONS.
 Tasks can ONLY be marked as passing by changing `"passes": false` to `"passes": true`, or reset back to `false` if a regression is found.
-Never remove tasks, never rewrite descriptions, never modify testing steps, never reorder the list.
+Never remove tasks, never rewrite descriptions, never rewrite `implementation_approach`, never rewrite `cautions`, never modify testing steps, never reorder the list.
 
 This is what allows many future agents to continue the work without losing scope.
 

@@ -1,0 +1,10 @@
+Milestone 2 setup
+
+- `docs/goal_milestone1.txt` is the archived milestone 1 baseline.
+- `docs/goal.txt` is the active milestone 2 target document.
+- `docs/feature_list_milestone1.json` is the archived milestone 1 task ledger.
+- `feature_list.json` is the active milestone 2 backlog and currently contains 45 ordered tasks.
+- Every active task includes `implementation_approach` and `cautions`; future coding agents should treat them as binding task-local constraints.
+- Default next task: Task 1 — introduce the stable public Ast helper entrypoint.
+- Current completion status: `0/45 tasks passing`.
+- Recommended first verification command: `npm run check`.

@@ -1,0 +1,1082 @@
+[
+  {
+    "id": 1,
+    "category": "ast_api",
+    "description": "Introduce a stable public Ast helper entrypoint that macro authors can import instead of reaching for raw __ast_op__ calls directly.",
+    "implementation_approach": [
+      "Create a dedicated public AST helper module under src that wraps existing AST primitives behind named JavaScript functions with stable signatures.",
+      "Keep the first version thin: it may delegate to existing __ast_op__ behavior internally, but the public surface should already look like the long-term macro-authoring API.",
+      "Add tests that import and use this API from real macro evaluation paths, not only unit tests over helper functions in isolation."
+    ],
+    "cautions": [
+      "Do not add feature-specific helpers that only serve one DSL or one stdlib macro.",
+      "Do not expose mutable internal QAST objects directly as the public API contract.",
+      "Do not fork a second AST representation for macro authors."
+    ],
+    "steps": [
+      "Step 1: Add focused tests that expect a public AST helper module to be callable from macro-related code paths.",
+      "Step 2: Define the initial exported API shape and keep it intentionally small and explicit.",
+      "Step 3: Implement the module by routing to the existing canonical AST/QAST machinery.",
+      "Step 4: Update one narrow macro fixture to exercise the new public API.",
+      "Step 5: Verify that diagnostics and spans are unchanged by the wrapper layer.",
+      "Step 6: Run targeted macro tests and then run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 2,
+    "category": "ast_api",
+    "description": "Expose immutable read helpers such as kind, attr, attrs, children, and hasAttr through the public Ast API.",
+    "implementation_approach": [
+      "Build read-only helper functions first, because they are lower-risk and immediately useful to both stdlib and user macros.",
+      "Return plain JavaScript-friendly values or frozen snapshots where appropriate so macro authors can inspect AST without learning internal QAST object shapes.",
+      "Lock the behavior with tests that compare helper output across parsed AST, quoted AST, and macro arguments."
+    ],
+    "cautions": [
+      "Do not let helper consumers mutate the compiler's live AST structures through returned arrays or maps.",
+      "Do not make read helper semantics depend on which phase calls them.",
+      "Do not silently coerce missing attrs into surprising types."
+    ],
+    "steps": [
+      "Step 1: Add tests for each intended read helper against representative AST nodes.",
+      "Step 2: Implement immutable snapshots for attrs and children where needed.",
+      "Step 3: Route helper calls through canonical AST accessors rather than duplicating traversal logic.",
+      "Step 4: Verify helper output in macro invocation fixtures that pass AST arguments through quote/unquote.",
+      "Step 5: Confirm no regressions in existing __module_reflect__ or AST inspection tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 3,
+    "category": "ast_api",
+    "description": "Expose builder helpers for core node construction so macros can emit common nodes without hand-writing raw construct calls.",
+    "implementation_approach": [
+      "Start with high-frequency core nodes only, such as group, text, code, if, call, goto, attr, function_ref, and script_ref builders.",
+      "Make builder names and argument order explicit and stable so they become the recommended authoring surface in docs and stdlib.",
+      "Implement builders by delegating to the canonical AST construction path and preserving metadata injection points for later diagnostics."
+    ],
+    "cautions": [
+      "Do not hide required fields behind magic defaults that change semantics.",
+      "Do not build nodes by manually assembling ad hoc object literals that bypass canonical QAST construction rules.",
+      "Do not couple builders to a single macro or stdlib module."
+    ],
+    "steps": [
+      "Step 1: Add unit and pipeline-level tests for builder-produced nodes.",
+      "Step 2: Define a small first wave of builder functions for the most common core nodes.",
+      "Step 3: Route builders through the canonical AST constructor path.",
+      "Step 4: Replace one narrow internal macro fixture to use builders instead of raw primitive calls.",
+      "Step 5: Verify builder output survives expand, normalize, and IR lowering unchanged.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 4,
+    "category": "ast_api",
+    "description": "Expose clone, replaceAttr, replaceChildren, and related update helpers so macros can transform AST without reconstructing whole trees manually.",
+    "implementation_approach": [
+      "Provide persistent-style update helpers that return new AST values while preserving source metadata unless explicitly overridden.",
+      "Keep the update API narrow and composable instead of creating a giant mutation object DSL.",
+      "Exercise these helpers inside a real macro transform that rewrites existing nodes instead of only constructing new ones."
+    ],
+    "cautions": [
+      "Do not mutate input AST nodes in place.",
+      "Do not drop origin, call-site, or span metadata unless the task explicitly requires it.",
+      "Do not create update helpers whose behavior differs between compile and macro phases."
+    ],
+    "steps": [
+      "Step 1: Add tests that transform existing AST and assert old nodes remain unchanged.",
+      "Step 2: Implement focused structural update helpers over canonical AST values.",
+      "Step 3: Use the helpers in a real macro fixture that edits attrs and children.",
+      "Step 4: Verify metadata preservation and expansion provenance.",
+      "Step 5: Re-run existing AST serialization / pretty-print tests if touched.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 5,
+    "category": "ast_api",
+    "description": "Expose public helpers for AST literals, escaped values, function refs, and script refs so macro authors stop constructing these forms manually.",
+    "implementation_approach": [
+      "Wrap existing canonical ref/literal AST forms with stable helpers in the same public AST module.",
+      "Prove the helpers in fixtures that emit remote function refs, script refs, and escaped literal values from user macros.",
+      "Keep the API aligned with existing normalized/core AST forms rather than introducing new surface concepts."
+    ],
+    "cautions": [
+      "Do not encode refs as untyped strings when the compiler already has canonical AST node forms for them.",
+      "Do not reintroduce runtime/script callable confusion through helper naming.",
+      "Do not make escaped literal semantics differ from existing quote/unquote behavior."
+    ],
+    "steps": [
+      "Step 1: Add focused tests for function_ref, script_ref, and literal/escape helper behavior.",
+      "Step 2: Implement wrappers over the existing canonical AST representations.",
+      "Step 3: Update one macro fixture to use these helpers from ordinary JavaScript code.",
+      "Step 4: Verify downstream validation and lowering still treat these nodes as first-class canonical forms.",
+      "Step 5: Run targeted pipeline tests and then npm run check.",
+      "Step 6: Confirm no regressions in remote ref diagnostics."
+    ],
+    "passes": false
+  },
+  {
+    "id": 6,
+    "category": "ast_api",
+    "description": "Expose traversal and matching helpers for AST inspection so DSL macros can walk trees without hand-writing fragile recursive helpers each time.",
+    "implementation_approach": [
+      "Add a small traversal layer such as walk, mapChildren, findFirst, and filterChildren over canonical AST values.",
+      "Keep traversal deterministic and non-magical so authors can predict exactly what is visited and in what order.",
+      "Prove usefulness by simplifying at least one real macro transform that currently has ad hoc traversal logic."
+    ],
+    "cautions": [
+      "Do not build a second hidden visitor framework that bypasses canonical AST semantics.",
+      "Do not make traversal helpers mutate trees during read-only walks.",
+      "Do not expose recursion that can accidentally loop forever on malformed structures without safeguards."
+    ],
+    "steps": [
+      "Step 1: Add tests for traversal order and matching behavior on nested AST samples.",
+      "Step 2: Implement the initial helper set in the public AST module.",
+      "Step 3: Refactor one real macro or helper fixture to use the new traversal utilities.",
+      "Step 4: Verify output AST is unchanged relative to the old implementation.",
+      "Step 5: Run targeted AST/macro tests and then npm run check.",
+      "Step 6: Confirm helper names are stable and documented by tests."
+    ],
+    "passes": false
+  },
+  {
+    "id": 7,
+    "category": "ast_api",
+    "description": "Migrate stdlib choice to the public Ast API so the standard library stops serving as an example of raw primitive-heavy macro authoring.",
+    "implementation_approach": [
+      "Refactor stdlib.choice incrementally so behavior stays identical while the implementation surface moves from raw __ast_op__ soup to named public helpers.",
+      "Use existing choice golden tests as the safety net and add one source-inspection guard that the public API is actually being used.",
+      "Treat stdlib choice as the first migration exemplar for future DSL libraries."
+    ],
+    "cautions": [
+      "Do not change choice semantics, numbering, autosave placement, or runtime behavior while doing the API migration.",
+      "Do not leave a hybrid half-public/half-raw implementation if the raw path remains the primary logic.",
+      "Do not reintroduce compiler-side special cases for choice."
+    ],
+    "steps": [
+      "Step 1: Add a regression test that locks current choice behavior and a source-level guard against raw helper-heavy style.",
+      "Step 2: Refactor stdlib.choice to use the public AST API.",
+      "Step 3: Verify expandedAst, normalizedAst, IR, and runtime transcripts remain stable.",
+      "Step 4: Clean up any now-unused low-level helper glue specific to choice.",
+      "Step 5: Run targeted choice tests and then npm run check.",
+      "Step 6: Confirm stdlib choice remains fully self-hosted through library code."
+    ],
+    "passes": false
+  },
+  {
+    "id": 8,
+    "category": "ast_api",
+    "description": "Lock the public Ast API as the recommended macro-authoring surface through tests and docs-facing examples.",
+    "implementation_approach": [
+      "Add focused tests that import and use the API exactly as future user libraries are expected to do.",
+      "Treat these tests as the public surface contract so refactors underneath can happen without changing authored macro code.",
+      "Keep the initial contract narrow enough to remain stable."
+    ],
+    "cautions": [
+      "Do not overexpose internal helpers just because tests can reach them.",
+      "Do not document unstable or temporary escape hatches as the preferred path.",
+      "Do not lock in low-level primitive names as the public authoring API."
+    ],
+    "steps": [
+      "Step 1: Add contract-style tests for importing and using the public AST API from library code.",
+      "Step 2: Ensure at least one stdlib or fixture-based macro uses the API exactly as documented.",
+      "Step 3: Remove any stale example paths that still imply raw primitive usage is preferred.",
+      "Step 4: Verify the public API can survive build, compile, and test paths cleanly.",
+      "Step 5: Run npm run check.",
+      "Step 6: Confirm the API remains compatible with existing macro semantics."
+    ],
+    "passes": false
+  },
+  {
+    "id": 9,
+    "category": "surface_macro",
+    "description": "Introduce a first-class surface-macro registry in the compile environment instead of treating custom XML tags as impossible by default.",
+    "implementation_approach": [
+      "Extend the compile environment with a dedicated registry or namespace for surface/tag macros without disturbing ordinary function, macro, and script lookup.",
+      "Keep registration order and lexical visibility aligned with existing module/use rules.",
+      "Add narrow tests that prove registration works before changing lowering behavior."
+    ],
+    "cautions": [
+      "Do not overload ordinary function or script lookup with surface-tag resolution.",
+      "Do not make surface macros globally visible by default.",
+      "Do not bypass the existing compile environment model."
+    ],
+    "steps": [
+      "Step 1: Add env-level tests for registering and resolving surface macros.",
+      "Step 2: Extend environment types and helpers with a dedicated surface-macro concept.",
+      "Step 3: Thread the new registry through compile/pipeline artifacts.",
+      "Step 4: Verify no regressions in ordinary macro/function/script name resolution.",
+      "Step 5: Run targeted env and pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 10,
+    "category": "surface_macro",
+    "description": "Change lowering so unresolved non-core tags can survive as candidate surface forms instead of being rejected immediately as unknown elements.",
+    "implementation_approach": [
+      "Introduce an intermediate representation for unresolved custom tags that preserves tag name, attrs, children, spans, and source file.",
+      "Keep core tag lowering unchanged and only divert the path for non-core tags.",
+      "Make unknown-tag rejection happen later, after surface-macro resolution has had a chance to claim the node."
+    ],
+    "cautions": [
+      "Do not weaken validation of truly invalid core syntax.",
+      "Do not treat unknown tags as inert text or silently drop them.",
+      "Do not lose original source spans while preserving unresolved nodes."
+    ],
+    "steps": [
+      "Step 1: Add lowering tests for a known core tag, a known surface tag candidate, and a truly unresolved tag.",
+      "Step 2: Introduce a canonical unresolved-surface node shape or equivalent lowering path.",
+      "Step 3: Preserve attrs, children, and source metadata exactly.",
+      "Step 4: Verify existing core-tag lowering behavior remains stable.",
+      "Step 5: Run targeted lower/validate tests and then npm run check.",
+      "Step 6: Confirm unresolved nodes are available to later expansion stages."
+    ],
+    "passes": false
+  },
+  {
+    "id": 11,
+    "category": "surface_macro",
+    "description": "Resolve visible surface macros using the same lexical/module/use-injected visibility rules that ordinary compile-time names already follow.",
+    "implementation_approach": [
+      "Define a deterministic resolution order for surface macros that mirrors the intended module and use visibility model.",
+      "Exercise local definitions, nested modules, required providers, and use-injected providers in focused tests.",
+      "Keep the algorithm explicit and traceable so diagnostics can explain what was searched."
+    ],
+    "cautions": [
+      "Do not invent a second ad hoc visibility model just for custom tags.",
+      "Do not resolve by global name search across the whole file tree.",
+      "Do not let later definitions become visible earlier than lexical rules allow."
+    ],
+    "steps": [
+      "Step 1: Add fixtures covering local, nested, required, and use-injected surface macro providers.",
+      "Step 2: Implement deterministic lookup order in the compile environment or pipeline layer.",
+      "Step 3: Add diagnostics-friendly resolution traces or structured error context if needed.",
+      "Step 4: Verify ambiguity and shadowing behavior with focused tests.",
+      "Step 5: Run targeted pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 12,
+    "category": "surface_macro",
+    "description": "Expand surface macro invocations inside the same shared QAST fixpoint loop as ordinary macro calls.",
+    "implementation_approach": [
+      "Thread unresolved surface nodes into the existing expand pipeline so surface macros and ordinary macros share one requeue/fixpoint mechanism.",
+      "Prove that surface macro output can itself contain ordinary macro calls or more surface forms and still re-enter the same loop.",
+      "Keep the implementation in pipeline expansion, not in a side lowering pass."
+    ],
+    "cautions": [
+      "Do not create a second expansion loop just for surface macros.",
+      "Do not lower surface macro output to IR or normalized AST early.",
+      "Do not special-case stdlib DSL tags apart from the general surface-macro mechanism."
+    ],
+    "steps": [
+      "Step 1: Add a fixture where a surface macro emits ordinary macro calls or other expandable nodes.",
+      "Step 2: Integrate surface macro dispatch into the shared expand loop.",
+      "Step 3: Verify fixpoint behavior across mixed ordinary and surface macro expansions.",
+      "Step 4: Assert expandedAst contains no residual claimed surface forms after successful expansion.",
+      "Step 5: Run targeted expansion tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 13,
+    "category": "surface_macro",
+    "description": "Pass the raw original element AST and metadata into surface macros so DSL authors can inspect tag names, attrs, children, and spans directly.",
+    "implementation_approach": [
+      "Define the exact AST/value payload surface macros receive and make it a canonical, documented shape.",
+      "Preserve original tag metadata so diagnostics and transforms can refer back to the source form.",
+      "Exercise attrs, nested children, and source spans in real macro fixtures."
+    ],
+    "cautions": [
+      "Do not coerce custom tags into fake core nodes before the macro sees them.",
+      "Do not discard the original tag name or source location.",
+      "Do not pass mutable compiler-internal objects that let macros corrupt pipeline state."
+    ],
+    "steps": [
+      "Step 1: Add tests that assert what a surface macro receives for a representative custom tag.",
+      "Step 2: Define the canonical AST/value contract for surface macro inputs.",
+      "Step 3: Wire the original lowered custom-tag node into macro invocation.",
+      "Step 4: Verify attrs, children, and span metadata survive intact.",
+      "Step 5: Run targeted macro input tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 14,
+    "category": "surface_macro",
+    "description": "Allow a surface macro to emit multiple sibling nodes and let those outputs re-enter expansion naturally.",
+    "implementation_approach": [
+      "Treat surface macro output the same way ordinary macro output is treated: a QAST fragment that can contain zero, one, or many nodes.",
+      "Add fixtures where one custom tag expands into a sequence rather than a single wrapper node.",
+      "Keep grouping explicit when needed instead of sneaking in hidden group wrappers everywhere."
+    ],
+    "cautions": [
+      "Do not force all surface macros to return exactly one node.",
+      "Do not insert silent wrapper groups that change script or compile-block semantics.",
+      "Do not skip requeueing of emitted nodes."
+    ],
+    "steps": [
+      "Step 1: Add a fixture where one custom tag expands into several sibling nodes with visible downstream effects.",
+      "Step 2: Update surface-macro output handling to accept arbitrary QAST fragments.",
+      "Step 3: Verify emitted siblings preserve ordering and metadata.",
+      "Step 4: Confirm those emitted siblings still pass through later expansion stages.",
+      "Step 5: Run targeted expansion tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 15,
+    "category": "surface_macro",
+    "description": "Report unknown-tag diagnostics only after visible surface-macro resolution fails, with clear context about what was searched.",
+    "implementation_approach": [
+      "Move the final unknown-tag error point to the stage that has enough visibility information to say whether the tag was truly unresolved.",
+      "Include candidate module/context information in structured diagnostics where useful.",
+      "Exercise both success and failure paths so the system differentiates syntax errors from missing DSL providers."
+    ],
+    "cautions": [
+      "Do not leave lowering-time generic unknown-element errors in place for tags that could be valid DSL forms.",
+      "Do not degrade errors into vague 'macro failed' messages when the real issue is missing provider visibility.",
+      "Do not swallow unresolved-tag failures and continue compilation."
+    ],
+    "steps": [
+      "Step 1: Add negative tests for missing custom-tag providers in local, required, and use-based contexts.",
+      "Step 2: Move final rejection to the post-resolution point in the pipeline.",
+      "Step 3: Improve diagnostics to distinguish unknown tag from invisible or missing provider.",
+      "Step 4: Verify line/col/sourceFile still point at the original tag.",
+      "Step 5: Run targeted diagnostics tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 16,
+    "category": "surface_macro",
+    "description": "Prevent user-defined surface macros from shadowing core tags while still allowing arbitrary non-core custom tags.",
+    "implementation_approach": [
+      "Define an explicit reserved-tag set for core language forms and reject attempts to register competing surface macros for them.",
+      "Add narrow tests for both rejection of core-tag shadowing and acceptance of adjacent non-core names.",
+      "Keep the rule close to registration/validation so failures are immediate and deterministic."
+    ],
+    "cautions": [
+      "Do not let user libraries replace fundamental core forms such as script, call, function, or quote.",
+      "Do not special-case only a subset of core tags because of the current stdlib examples.",
+      "Do not let the rule drift into a hidden hard-coded list undocumented by tests."
+    ],
+    "steps": [
+      "Step 1: Add tests that attempt to define surface macros for core tags and for safe custom tags.",
+      "Step 2: Define the reserved core-tag policy in the registration/validation path.",
+      "Step 3: Emit precise diagnostics when a reserved name is claimed.",
+      "Step 4: Verify ordinary custom tags still register and expand normally.",
+      "Step 5: Run targeted validation/pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 17,
+    "category": "surface_macro",
+    "description": "Make use-injected surface macros affect later sibling forms in lexical order, just like existing use-injected ordinary macros.",
+    "implementation_approach": [
+      "Reuse the existing lexical-order integration model from use-injected definitions and extend it to the new surface-macro registry.",
+      "Add fixtures where a use directive enables a later custom tag in the same module or compile block.",
+      "Verify earlier custom tags are still unresolved when they appear before the use site."
+    ],
+    "cautions": [
+      "Do not make use-injected surface macros retroactively visible earlier in the file.",
+      "Do not add a second, separate use integration pass just for custom tags.",
+      "Do not let use-injected definitions bypass ambiguity or shadowing checks."
+    ],
+    "steps": [
+      "Step 1: Add positive and negative lexical-order fixtures for use-enabled custom tags.",
+      "Step 2: Extend the use integration path to register surface macros at the correct point.",
+      "Step 3: Verify later sibling expansion succeeds and earlier sibling expansion still fails when expected.",
+      "Step 4: Confirm diagnostics mention lexical visibility, not generic unknown-tag failure, when relevant.",
+      "Step 5: Run targeted use/surface-macro tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 18,
+    "category": "surface_macro",
+    "description": "Support deterministic provider resolution for module-qualified or otherwise explicitly scoped surface macro forms.",
+    "implementation_approach": [
+      "Define one explicit way to name a provider when multiple visible libraries could claim the same custom tag.",
+      "Prefer a model that composes with existing module/alias rules instead of inventing a totally separate scoping syntax.",
+      "Exercise ambiguous and explicitly-scoped fixtures in tests."
+    ],
+    "cautions": [
+      "Do not solve ambiguity with hidden global precedence or file-order hacks.",
+      "Do not require ad hoc compiler configuration outside the source language.",
+      "Do not let explicit scoping skip normal module existence checks."
+    ],
+    "steps": [
+      "Step 1: Add fixtures with two libraries that both provide the same custom tag.",
+      "Step 2: Define and implement the explicit provider-selection mechanism.",
+      "Step 3: Verify ambiguous unscoped usage fails deterministically.",
+      "Step 4: Verify explicitly scoped usage expands through the intended provider.",
+      "Step 5: Run targeted surface-resolution tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 19,
+    "category": "quote_unquote",
+    "description": "Introduce a generic child-list splice helper or equivalent AST operation that can represent list assembly cleanly inside quote output.",
+    "implementation_approach": [
+      "Add the smallest generic primitive needed for child-list assembly rather than a one-off helper for a single DSL.",
+      "Make the splice operation visible through the public AST API, not only through a hidden evaluator special case.",
+      "Lock semantics with fixtures that combine literal nodes and spliced fragments."
+    ],
+    "cautions": [
+      "Do not implement a choice-specific or DSL-specific splice escape hatch.",
+      "Do not let splicing bypass canonical AST normalization rules.",
+      "Do not conflate splicing with arbitrary runtime list flattening."
+    ],
+    "steps": [
+      "Step 1: Add tests that describe the desired child-list assembly behavior.",
+      "Step 2: Implement the generic splice primitive and public API wrapper.",
+      "Step 3: Use it in one focused macro fixture.",
+      "Step 4: Verify emitted QAST structure is stable and deterministic.",
+      "Step 5: Run targeted quote/unquote tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 20,
+    "category": "quote_unquote",
+    "description": "Support unquote_splicing semantics for quote child-list positions in a controlled, deterministic way.",
+    "implementation_approach": [
+      "Build unquote_splicing on top of the generic list-assembly model rather than inventing an unrelated second mechanism.",
+      "Restrict the first version to syntactic positions where child-list splicing is structurally valid and easy to reason about.",
+      "Cover plain children, nested groups, and macro-returned fragments in tests."
+    ],
+    "cautions": [
+      "Do not allow splicing into attribute positions or other structurally invalid contexts.",
+      "Do not make splicing silently coerce scalar values into singleton child lists.",
+      "Do not break existing quote/unquote semantics for ordinary single-node insertion."
+    ],
+    "steps": [
+      "Step 1: Add positive and negative tests for unquote_splicing in quote child positions.",
+      "Step 2: Extend lowering and evaluation to represent and process splicing nodes.",
+      "Step 3: Reuse the new generic splice machinery where possible.",
+      "Step 4: Verify provenance and call-site metadata are preserved across spliced output.",
+      "Step 5: Run targeted quote/unquote tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 21,
+    "category": "quote_unquote",
+    "description": "Allow controlled attribute-level unquote inside quote so DSL macros can compute attribute values without dropping into awkward workarounds.",
+    "implementation_approach": [
+      "Define one explicit syntax and one canonical AST representation for attribute-level unquote inside quote contexts.",
+      "Keep the feature constrained to quoted construction paths so it remains compile-time and structurally analyzable.",
+      "Exercise string, number, boolean, ref, and null-like attr values in tests."
+    ],
+    "cautions": [
+      "Do not allow free-form template-string soup in arbitrary XML attributes.",
+      "Do not make attribute-level unquote available outside quote contexts.",
+      "Do not let attribute-level unquote bypass normal escaping and canonical attr value rules."
+    ],
+    "steps": [
+      "Step 1: Add lowering and pipeline tests for valid and invalid attribute-level unquote usage.",
+      "Step 2: Define the syntax and AST model.",
+      "Step 3: Extend lowering to preserve this construct in quote contexts.",
+      "Step 4: Extend quote evaluation to compute and insert attribute values deterministically.",
+      "Step 5: Verify resulting AST nodes are canonical and validate cleanly.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 22,
+    "category": "quote_unquote",
+    "description": "Evaluate and escape attribute-level unquote values deterministically, including refs and escaped literal forms.",
+    "implementation_approach": [
+      "Build on the attribute-level unquote representation and reuse existing escape rules wherever possible.",
+      "Define exactly which value kinds are legal in attribute positions and reject the rest with precise diagnostics.",
+      "Cover both primitive values and canonical ref/literal AST outputs in tests."
+    ],
+    "cautions": [
+      "Do not silently stringify unsupported complex values into attribute text.",
+      "Do not invent separate attr-value escape semantics from existing quote/escape behavior.",
+      "Do not lose source provenance when attribute values are computed."
+    ],
+    "steps": [
+      "Step 1: Add tests for legal primitive attr values, ref attr values, and illegal complex values.",
+      "Step 2: Implement canonical escaping/coercion rules for attr positions.",
+      "Step 3: Wire diagnostics for unsupported value kinds.",
+      "Step 4: Verify the normalized/serialized AST preserves intended attr values.",
+      "Step 5: Run targeted attr-unquote tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 23,
+    "category": "quote_unquote",
+    "description": "Teach formatter and lint to canonicalize and validate the new attribute-level unquote and splicing syntax instead of treating it as malformed input.",
+    "implementation_approach": [
+      "Extend authored-source normalization, formatter, and lint together so the new syntax lands as one coherent surface rule.",
+      "Lock canonical formatting with fixture-based golden tests.",
+      "Make lint differentiate between supported attr-level unquote and unsupported ad hoc interpolation."
+    ],
+    "cautions": [
+      "Do not add parser support without updating formatter and lint at the same time.",
+      "Do not normalize new syntax into unreadable or lossy authored-source output.",
+      "Do not keep obsolete lint rules that flag the newly supported syntax as invalid."
+    ],
+    "steps": [
+      "Step 1: Add formatter and lint fixtures for the new quote syntax forms.",
+      "Step 2: Extend normalization/formatting to print canonical syntax.",
+      "Step 3: Extend lint to accept supported forms and reject adjacent unsupported ones.",
+      "Step 4: Verify compile output is unchanged by purely formatting-oriented rewrites.",
+      "Step 5: Run npm run check and any focused CLI tests.",
+      "Step 6: Refresh any relevant golden fixtures."
+    ],
+    "passes": false
+  },
+  {
+    "id": 24,
+    "category": "quote_unquote",
+    "description": "Preserve precise spans, call-site metadata, and diagnostics for invalid attr-unquote and splice placements.",
+    "implementation_approach": [
+      "Thread metadata through the new quote constructs the same way existing quote/unquote diagnostics already do.",
+      "Add both positive metadata-preservation assertions and failure-case diagnostics assertions.",
+      "Keep error text short and direct while still exposing enough context to debug DSL authoring mistakes."
+    ],
+    "cautions": [
+      "Do not downgrade new syntax failures to generic parser or formatter errors.",
+      "Do not lose original sourceFile/line/col because of intermediate synthetic nodes.",
+      "Do not overwrap macro expansion failures with nested duplicated error text."
+    ],
+    "steps": [
+      "Step 1: Add tests for invalid splice placement and invalid attr-level unquote placement with exact source positions.",
+      "Step 2: Thread metadata through lowering and quote evaluation changes.",
+      "Step 3: Reuse existing expansion-chain diagnostics infrastructure where appropriate.",
+      "Step 4: Verify source mappings remain stable after formatting and expansion.",
+      "Step 5: Run targeted diagnostics tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 25,
+    "category": "library_layering",
+    "description": "Introduce a minimal Kernel or Prelude layer that is auto-visible while keeping the rest of stdlib and user libraries on ordinary module paths.",
+    "implementation_approach": [
+      "Define the smallest possible default-visible layer and keep it separate from full stdlib loading.",
+      "Use tests to prove what is auto-visible and what still requires ordinary import/require/use.",
+      "Thread the model through compile and runtime lookup only where the design explicitly requires it."
+    ],
+    "cautions": [
+      "Do not auto-import the whole stdlib into every module.",
+      "Do not add a hidden privileged path that user libraries can never match.",
+      "Do not blur Kernel visibility with runtime callable pollution."
+    ],
+    "steps": [
+      "Step 1: Add fixtures that distinguish Kernel-visible names from ordinary library-provided names.",
+      "Step 2: Implement the minimal default-visible layer in the environment/pipeline.",
+      "Step 3: Verify stdlib still loads through ordinary module mechanisms outside Kernel.",
+      "Step 4: Verify runtime callable visibility is unchanged unless explicitly intended.",
+      "Step 5: Run targeted module/pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 26,
+    "category": "library_layering",
+    "description": "Load stdlib through the same ordinary module path as user libraries so the compiler no longer relies on a privileged stdlib-only route.",
+    "implementation_approach": [
+      "Audit current stdlib loading and remove remaining special treatment that user libraries cannot access.",
+      "Keep any bootstrap or file-discovery glue generic enough to serve stdlib and user libraries alike.",
+      "Lock behavior with fixtures that compare stdlib and user library loading paths."
+    ],
+    "cautions": [
+      "Do not break existing stdlib behavior while removing privileged loading shortcuts.",
+      "Do not replace one hidden stdlib special case with another disguised one.",
+      "Do not require manual compiler-side registration for ordinary user libraries."
+    ],
+    "steps": [
+      "Step 1: Add fixtures that exercise stdlib loading and parallel user-library loading.",
+      "Step 2: Remove or generalize remaining stdlib-specific load branches.",
+      "Step 3: Verify require/import/use semantics remain identical after the refactor.",
+      "Step 4: Confirm diagnostics still identify missing library modules precisely.",
+      "Step 5: Run targeted module/stdlib tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 27,
+    "category": "library_layering",
+    "description": "Allow one user library module to publish ordinary macros, surface macros, and __using__ behavior together through a coherent public path.",
+    "implementation_approach": [
+      "Create a fixture library that exposes all three kinds of compile-time behavior and a consumer module that uses them together.",
+      "Make the implementation path reuse ordinary module loading and registration rather than introducing a special 'DSL package' concept.",
+      "Verify visibility and lexical ordering across all three capabilities."
+    ],
+    "cautions": [
+      "Do not require separate compiler registration steps for surface macros versus ordinary macros.",
+      "Do not let __using__ injection bypass the new surface-macro visibility rules.",
+      "Do not treat user libraries as second-class compared with stdlib modules."
+    ],
+    "steps": [
+      "Step 1: Add a multi-capability library fixture and consumer tests.",
+      "Step 2: Ensure one module can register ordinary macros, surface macros, and __using__ together.",
+      "Step 3: Verify lexical order and conflict handling when the consumer uses the library.",
+      "Step 4: Confirm expandedAst reflects all injected definitions and expansions correctly.",
+      "Step 5: Run targeted pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 28,
+    "category": "library_layering",
+    "description": "Make require/import/use visibility rules apply cleanly to surface macro providers and report failures with directive-specific diagnostics.",
+    "implementation_approach": [
+      "Extend existing directive resolution and diagnostics rather than inventing a separate DSL import mechanism.",
+      "Exercise missing provider, wrong directive, and ambiguous visibility failures in tests.",
+      "Keep the wording aligned with the current directive-specific diagnostics style."
+    ],
+    "cautions": [
+      "Do not introduce a new top-level directive just for custom tags if require/import/use can already model the intent.",
+      "Do not let custom tags become visible without an explainable module path.",
+      "Do not regress existing directive diagnostics while adding surface-macro cases."
+    ],
+    "steps": [
+      "Step 1: Add directive-resolution tests for surface macro providers across require/import/use cases.",
+      "Step 2: Extend provider visibility checks and directive-specific errors.",
+      "Step 3: Verify wrong-directive usage produces the right diagnostic class and message.",
+      "Step 4: Confirm successful provider activation enables later custom-tag expansion.",
+      "Step 5: Run targeted diagnostics/pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 29,
+    "category": "library_layering",
+    "description": "Add a meta-level fixture proving that a brand-new DSL library can be added and consumed without modifying compiler source files.",
+    "implementation_approach": [
+      "Create a test fixture under fixtures that defines a new custom tag library in source form and consumes it from another source file.",
+      "Keep the assertion focused on 'no compiler edits required' by driving the whole path through compileSources or equivalent public entrypoints.",
+      "Use this as the milestone-level proof that the extensibility goal is real."
+    ],
+    "cautions": [
+      "Do not fake the proof with inline test-only registration hooks that ordinary users cannot access.",
+      "Do not implement the DSL by adding new hard-coded tags to lowering or validation.",
+      "Do not couple the fixture to a single-process or single-file-only path if the intended workflow is library-based."
+    ],
+    "steps": [
+      "Step 1: Add a multi-file fixture with a new DSL library and a separate consumer.",
+      "Step 2: Compile through the public multi-file pipeline entrypoint.",
+      "Step 3: Verify expansion succeeds and the custom tags disappear into ordinary QAST.",
+      "Step 4: Verify no compiler-source-only helper was required to make the DSL visible.",
+      "Step 5: Run targeted fixture tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 30,
+    "category": "dsl_examples",
+    "description": "Implement a minimal say DSL library that lowers author-friendly tags into ordinary text/script constructs through surface macros.",
+    "implementation_approach": [
+      "Keep the first example intentionally small and narrative-focused so it becomes the simplest reference DSL in the repository.",
+      "Build it entirely as library code using the new surface-macro mechanism and public AST API.",
+      "Lock the result with expandedAst and runtime transcript fixtures."
+    ],
+    "cautions": [
+      "Do not add compiler-side recognition of the say tag.",
+      "Do not make the example depend on raw primitive-heavy macro code if the public AST API can express it.",
+      "Do not make the DSL example so clever that it ceases to be a teaching artifact."
+    ],
+    "steps": [
+      "Step 1: Add a small say DSL fixture library and a consumer source.",
+      "Step 2: Implement the surface macro and any supporting ordinary macros needed.",
+      "Step 3: Verify expandedAst contains only ordinary core nodes.",
+      "Step 4: Verify runtime output matches the authored DSL intent.",
+      "Step 5: Add stable fixture or golden output assertions.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 31,
+    "category": "dsl_examples",
+    "description": "Implement a scene DSL library that expands higher-level narrative scene forms into ordinary script/module structures.",
+    "implementation_approach": [
+      "Use scene as the first example that expands into more than one structural node, not just a single text node.",
+      "Make the library consume the same public AST API and surface-macro route as user code.",
+      "Test both structure and runtime behavior."
+    ],
+    "cautions": [
+      "Do not special-case scene in compiler lowering or validation.",
+      "Do not hide required structure in compiler-only post-processing.",
+      "Do not let the example bypass normal module/script naming and diagnostics."
+    ],
+    "steps": [
+      "Step 1: Add a fixture library and consumer for scene forms.",
+      "Step 2: Implement scene expansion using surface macros and ordinary AST helpers.",
+      "Step 3: Assert expanded and normalized AST shapes.",
+      "Step 4: Verify resulting scripts run through the existing runtime path.",
+      "Step 5: Add diagnostics tests for malformed scene usage.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 32,
+    "category": "dsl_examples",
+    "description": "Implement a menu DSL library that demonstrates dynamic structure assembly without relying on a privileged stdlib path.",
+    "implementation_approach": [
+      "Use menu as the first non-trivial example that needs list assembly, AST traversal, and helper composition.",
+      "Build it on the public AST API and new quote/splicing capabilities instead of raw primitive-heavy code where possible.",
+      "Use choice/menu semantics as inspiration without cloning the old raw stdlib style."
+    ],
+    "cautions": [
+      "Do not reintroduce a menu-specific compiler builtin or helper path.",
+      "Do not treat this as a rewrite of stdlib choice unless the task explicitly requires it.",
+      "Do not skip end-to-end runtime verification just because expandedAst looks right."
+    ],
+    "steps": [
+      "Step 1: Add a fixture library and consumer that define and use menu tags.",
+      "Step 2: Implement the menu DSL with public AST helpers and surface macros.",
+      "Step 3: Verify expandedAst and normalizedAst no longer contain menu tags.",
+      "Step 4: Verify runtime behavior, including input flow, matches expectations.",
+      "Step 5: Add at least one misuse diagnostic fixture.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 33,
+    "category": "dsl_examples",
+    "description": "Implement a structural layout/panel DSL example that proves the system can support non-narrative structural custom tags too.",
+    "implementation_approach": [
+      "Pick a compact structural DSL that mainly rewrites tree shape and attrs rather than runtime control flow.",
+      "Use it to exercise attribute-level unquote and structural AST updates once those capabilities exist.",
+      "Keep the example library small enough to remain understandable."
+    ],
+    "cautions": [
+      "Do not make this example depend on runtime features if the point is structural DSL authoring.",
+      "Do not solve structural rewriting with compiler-side hard-coded special cases.",
+      "Do not let the example bypass ordinary validation of the resulting core nodes."
+    ],
+    "steps": [
+      "Step 1: Add a small layout/panel DSL fixture library and consumer.",
+      "Step 2: Implement structural tag expansion through the public DSL mechanisms.",
+      "Step 3: Verify the resulting expanded and normalized tree shapes precisely.",
+      "Step 4: Add misuse diagnostics for invalid layout/panel nesting or attrs.",
+      "Step 5: Run targeted DSL fixture tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 34,
+    "category": "dsl_examples",
+    "description": "Support composition of multiple DSL libraries in one consumer module without hidden precedence drift.",
+    "implementation_approach": [
+      "Create a consumer that uses several DSL libraries together so visibility, lexical ordering, and ambiguity rules get exercised under realistic pressure.",
+      "Use the fixture to verify both cooperating tags and ambiguous/conflicting tags.",
+      "Keep the precedence model deterministic and explicit."
+    ],
+    "cautions": [
+      "Do not resolve conflicts by accidental module load order or test harness quirks.",
+      "Do not treat one example DSL as privileged over another.",
+      "Do not let composition rely on compiler-global mutable state."
+    ],
+    "steps": [
+      "Step 1: Add a multi-library consumer fixture with both compatible and conflicting tags.",
+      "Step 2: Implement or adjust visibility/ambiguity handling as needed.",
+      "Step 3: Verify compatible tags expand through the intended libraries.",
+      "Step 4: Verify conflicting tags fail with deterministic diagnostics.",
+      "Step 5: Run targeted multi-library pipeline tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 35,
+    "category": "dsl_examples",
+    "description": "Add a full end-to-end DSL fixture that exercises compile, expand, normalize, IR, runtime, autosave, and resume without leaving any custom tags in lower artifacts.",
+    "implementation_approach": [
+      "Build on the existing e2e harness so DSL fixtures prove the whole pipeline, not just expansion.",
+      "Use one realistic authored source that depends on user-defined DSL forms rather than only stdlib/core tags.",
+      "Assert both structural artifacts and runtime/save artifacts."
+    ],
+    "cautions": [
+      "Do not stop at expandedAst-only tests for milestone-level DSL claims.",
+      "Do not let custom tags leak into normalized AST, IR, or save-state artifacts.",
+      "Do not bypass the ordinary runtime entrypoints just to make the fixture pass."
+    ],
+    "steps": [
+      "Step 1: Add one multi-stage DSL e2e fixture under fixtures/e2e.",
+      "Step 2: Compile it through the normal pipeline harness.",
+      "Step 3: Assert expandedAst and normalizedAst contain only intended post-expansion forms.",
+      "Step 4: Run the resulting runtime flow, autosave, and resume path.",
+      "Step 5: Lock transcript and snapshot artifacts.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 36,
+    "category": "diagnostics",
+    "description": "Preserve hygiene for bindings introduced by surface macros so custom tags do not leak or accidentally capture outer names.",
+    "implementation_approach": [
+      "Reuse the existing hygiene identity machinery and extend it to surface-macro expansions rather than inventing a second hygiene path.",
+      "Add fixtures where custom tags introduce temps or helper bindings near identically named outer bindings.",
+      "Verify both expansion output and runtime behavior."
+    ],
+    "cautions": [
+      "Do not disable hygiene for surface macros just because they begin as custom tags instead of ordinary calls.",
+      "Do not solve capture by ad hoc string mangling divorced from the canonical hygiene model.",
+      "Do not only test one expansion path; cover nested and repeated invocations too."
+    ],
+    "steps": [
+      "Step 1: Add custom-tag fixtures that would capture or leak names without hygiene.",
+      "Step 2: Extend hygiene context/origin handling to surface-macro expansion frames.",
+      "Step 3: Verify repeated invocations stay isolated.",
+      "Step 4: Confirm expandedAst metadata shows the right macro/surface origin.",
+      "Step 5: Run targeted hygiene tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 37,
+    "category": "diagnostics",
+    "description": "Preserve hygiene and lexical ordering for helper definitions injected by __using__ when those helpers are themselves surface macros.",
+    "implementation_approach": [
+      "Extend the existing use-injection ordering and helper registration tests to cover surface-macro helpers as well as ordinary macros and scripts.",
+      "Use a fixture where __using__ injects helper tags and supporting bindings into a consumer module.",
+      "Verify both ordering and hygiene under repeated use."
+    ],
+    "cautions": [
+      "Do not let use-injected helper tags become globally visible outside the intended lexical region.",
+      "Do not bypass existing use contract and ambiguity checks.",
+      "Do not make helper hygiene depend on one-off naming conventions."
+    ],
+    "steps": [
+      "Step 1: Add a provider/consumer fixture where __using__ injects helper surface macros.",
+      "Step 2: Extend use integration to register and scope those helpers correctly.",
+      "Step 3: Verify later sibling forms can use the injected helpers while earlier ones cannot.",
+      "Step 4: Verify repeated uses do not capture or collide unexpectedly.",
+      "Step 5: Run targeted use/hygiene tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 38,
+    "category": "diagnostics",
+    "description": "Surface macro failures must report a clear diagnostic class, original tag site, and full expansion chain without nested wrapper noise.",
+    "implementation_approach": [
+      "Build on the existing macro expansion diagnostic model and extend it so surface-macro frames are first-class entries in the expansion chain.",
+      "Add fixtures with nested surface and ordinary macro interactions, including thrown JS errors and structured compile failures.",
+      "Keep one primary cause in the final message."
+    ],
+    "cautions": [
+      "Do not degrade failures into generic unknown-tag or parser errors once a surface macro has actually been claimed.",
+      "Do not double-wrap errors until messages become unreadable.",
+      "Do not lose the outermost user-authored tag location."
+    ],
+    "steps": [
+      "Step 1: Add nested failure fixtures involving both surface and ordinary macros.",
+      "Step 2: Extend expansion-chain and diagnostic classification structures for surface macro frames.",
+      "Step 3: Normalize failure messages to one primary cause.",
+      "Step 4: Verify sourceFile/line/col point at the original authored tag or call site as intended.",
+      "Step 5: Run targeted diagnostics tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 39,
+    "category": "diagnostics",
+    "description": "Apply deterministic recursion and step-budget limits to nested surface-macro expansion the same way ordinary macro fixpoint expansion is guarded.",
+    "implementation_approach": [
+      "Reuse the existing deterministic expansion budget model and make sure surface-macro expansion contributes to the same accounting.",
+      "Add runaway fixtures involving self-recursive custom tags and mixed custom/ordinary recursion.",
+      "Keep the failure mode deterministic and diagnostic-rich."
+    ],
+    "cautions": [
+      "Do not create a separate unbounded recursion path for surface macros.",
+      "Do not hide runaway expansion behind host stack overflows or hanging tests.",
+      "Do not let mixed surface/ordinary recursion bypass the shared budget."
+    ],
+    "steps": [
+      "Step 1: Add runaway custom-tag fixtures and mixed recursion fixtures.",
+      "Step 2: Include surface-macro expansion steps in the shared budget accounting.",
+      "Step 3: Verify deterministic failure messages and expansion chains.",
+      "Step 4: Confirm successful finite expansions still complete normally.",
+      "Step 5: Run targeted expansion-budget tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 40,
+    "category": "tooling",
+    "description": "Expose custom-DSL expanded forms through CLI or REPL inspection commands so authors can see what their DSL compiles into.",
+    "implementation_approach": [
+      "Reuse existing artifact printers and REPL inspection helpers instead of inventing a new inspection subsystem.",
+      "Add CLI/REPL fixtures that compile sources using user-defined custom tags and print expanded artifacts.",
+      "Keep outputs deterministic and suitable for golden fixtures."
+    ],
+    "cautions": [
+      "Do not add a DSL-only debug path that diverges from the normal compile pipeline artifacts.",
+      "Do not print unstable internal object dumps that change every refactor.",
+      "Do not skip multi-file DSL library cases."
+    ],
+    "steps": [
+      "Step 1: Add CLI or REPL tests for inspecting expanded DSL sources.",
+      "Step 2: Wire custom-tag sources through the existing artifact printer path.",
+      "Step 3: Verify printed output contains post-expansion core forms and no leaked custom tags.",
+      "Step 4: Add at least one stable golden output fixture.",
+      "Step 5: Run targeted tooling tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 41,
+    "category": "tooling",
+    "description": "Make formatter round-trip custom surface tags and the new quote syntax into one canonical authored-source form.",
+    "implementation_approach": [
+      "Extend the formatter's authored-source rules only after the parser/lowerer already understand the relevant syntax.",
+      "Use golden fixtures with custom tags, attr-level unquote, and splicing so canonical output is explicit and reviewable.",
+      "Preserve authored intent while still enforcing one stable style."
+    ],
+    "cautions": [
+      "Do not rewrite custom tags into expanded core tags at formatting time.",
+      "Do not normalize supported new syntax into a lossy or unreadable form.",
+      "Do not let formatter behavior drift from lint expectations."
+    ],
+    "steps": [
+      "Step 1: Add formatter fixtures covering custom tags and new quote syntax.",
+      "Step 2: Implement canonical print rules for these forms.",
+      "Step 3: Verify formatter output re-parses and recompiles to the same meaning.",
+      "Step 4: Refresh any relevant golden fixtures.",
+      "Step 5: Run targeted formatter tests.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 42,
+    "category": "tooling",
+    "description": "Teach lint to understand registered custom tags and to warn when library/example code falls back to raw low-level primitives where public APIs should be used.",
+    "implementation_approach": [
+      "Extend lint in two directions: accept valid custom tags when providers are visible, and emit style warnings for discouraged low-level macro authoring patterns in library code.",
+      "Keep warnings focused on repository-defined guidance, especially around raw __ast_op__ usage in example or stdlib code.",
+      "Exercise both acceptance and warning paths with fixtures."
+    ],
+    "cautions": [
+      "Do not turn style guidance into broad false-positive errors that make ordinary low-level tests impossible.",
+      "Do not let lint guess custom-tag validity without the same visibility model the compiler uses.",
+      "Do not ban low-level primitives outright if the task only asks to discourage them as public authoring style."
+    ],
+    "steps": [
+      "Step 1: Add lint fixtures for valid custom tags and for discouraged raw primitive-heavy example code.",
+      "Step 2: Extend lint to resolve visible custom-tag providers in compile context.",
+      "Step 3: Add style warnings for discouraged library/example authoring patterns.",
+      "Step 4: Verify diagnostics classes and messages are stable.",
+      "Step 5: Run targeted lint tests and CLI checks.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 43,
+    "category": "docs",
+    "description": "Write public documentation for the milestone 2 Ast API so macro authors know which helpers are stable and recommended.",
+    "implementation_approach": [
+      "Document only the helpers that are intended to be public and stable enough for real library code.",
+      "Use short, executable examples that match the actual stdlib or fixture code paths.",
+      "Keep the docs aligned with the tests that lock the API surface."
+    ],
+    "cautions": [
+      "Do not document temporary escape hatches as if they were the preferred long-term API.",
+      "Do not duplicate large blocks of implementation detail better expressed by tests.",
+      "Do not let docs drift from the actual exported helper names."
+    ],
+    "steps": [
+      "Step 1: Create or update focused docs for the public AST helper API.",
+      "Step 2: Include a minimal example macro that uses the API in the recommended style.",
+      "Step 3: Cross-check doc examples against actual fixtures or tests.",
+      "Step 4: Verify naming and signatures match exported code.",
+      "Step 5: Run formatting checks if docs change tooling-sensitive files.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 44,
+    "category": "docs",
+    "description": "Write a user-facing tutorial for defining and consuming DSL libraries with surface macros, require/use, and public AST helpers.",
+    "implementation_approach": [
+      "Build the tutorial around one or two real example DSL libraries already present in tests or fixtures.",
+      "Show both provider-side and consumer-side code so the library contract is clear.",
+      "Keep the tutorial grounded in actual repository workflows such as compile, inspect, and run."
+    ],
+    "cautions": [
+      "Do not write aspirational docs for features that have not been implemented yet.",
+      "Do not hide important visibility or lexical-order constraints that real authors need to know.",
+      "Do not use stdlib-only privileges in examples meant to teach user DSL authoring."
+    ],
+    "steps": [
+      "Step 1: Draft a tutorial around one working DSL example and one consumer module.",
+      "Step 2: Explain how require/use and surface macro visibility interact.",
+      "Step 3: Include at least one inspection or debugging workflow for expanded forms.",
+      "Step 4: Cross-check the tutorial against real fixtures or tests.",
+      "Step 5: Format the docs.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  },
+  {
+    "id": 45,
+    "category": "docs",
+    "description": "Add migration guidance from milestone 1 raw macro style to milestone 2 public-AST and DSL-library style.",
+    "implementation_approach": [
+      "Use one before/after example from the existing macro-heavy style and rewrite it into the new preferred style.",
+      "Focus on real migration rules: when raw low-level primitives are still acceptable, and when public helpers or surface macros should be preferred.",
+      "Anchor the guidance to repository examples that are already under test."
+    ],
+    "cautions": [
+      "Do not pretend milestone 1 style was wrong; frame it as a lower-level base that milestone 2 builds on.",
+      "Do not recommend partially migrated hybrids as the ideal end state.",
+      "Do not leave migration examples unverified against current code."
+    ],
+    "steps": [
+      "Step 1: Choose one existing raw-style macro example and one new public-style rewrite.",
+      "Step 2: Document the migration rules and decision points.",
+      "Step 3: Link the guidance to the actual tested examples.",
+      "Step 4: Verify wording is consistent with goal.txt and the public API surface.",
+      "Step 5: Format docs if needed.",
+      "Step 6: Run npm run check."
+    ],
+    "passes": false
+  }
+]

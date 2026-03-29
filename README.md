@@ -9,6 +9,7 @@ Keep this document current. When the project structure, pipeline entrypoints, or
 
 - `docs/goal.txt`: source of truth for language semantics and pipeline requirements
 - `feature_list.json`: durable task list; only update `"passes"`
+- `docs/feature_list_milestone1.json`: archived milestone 1 task ledger; do not keep editing it as the active backlog
 - `claude-progress.txt`: session handoff log; append targeted notes, do not rewrite it
 
 ## Project Shape

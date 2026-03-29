@@ -45,6 +45,7 @@ jq '[.[] | select(.passes == false)] | length' feature_list.json
 
 Understanding `docs/goal.txt` is critical. It defines what must be built.
 Understanding the `feature_list.json` format, the current highest-priority unfinished task, and the few tasks immediately above it is critical. That is the default context.
+For the active task, `implementation_approach` and `cautions` are binding task-local constraints, not optional hints.
 
 Treat task `id` values as stable identifiers, not sortable sequence numbers. If a human later inserts a task between `n` and `n+1`, it may use ids like `n_1`, `n_2`, and so on. Do not renumber tasks.
 
@@ -55,6 +56,7 @@ Do not dump the full contents of `claude-progress.txt` or `feature_list.json`.
 - `claude-progress.txt`: only read the first 20 lines and last 50 lines unless a very specific targeted search is required
 - `feature_list.json`: only read the first 20 lines, then the first unfinished task plus up to 3 tasks immediately above it
 - `claude-progress.txt`: when editing, append or adjust only the relevant progress lines; do not rewrite the whole file
+- `feature_list.json`: read `description`, `implementation_approach`, `cautions`, and `steps` for the active task
 - `feature_list.json`: only change the specific `"passes"` field(s) you are updating; valid states are `false` and `true`; do not reformat or rewrite unrelated entries
 
 If more detail is needed, use a narrowly targeted command and read or edit the smallest relevant slice.
@@ -105,6 +107,7 @@ If `npm run check`, `npm run build`, or relevant targeted tests fail in an area 
 Tasks must be handled strictly from top to bottom. Never skip an earlier task to start a later one.
 
 Use `feature_list.json` to identify the first task with `"passes": false` and treat that as the only valid default target.
+Treat that task's `implementation_approach` as the preferred route and its `cautions` as explicit non-goals / forbidden shortcuts.
 
 The durable task list only tracks two states:
 
@@ -161,6 +164,8 @@ If you find a regression in a previously completed task, change it back to `fals
 
 - remove tasks
 - edit task descriptions
+- edit `implementation_approach`
+- edit `cautions`
 - modify task steps
 - combine tasks
 - reorder tasks
