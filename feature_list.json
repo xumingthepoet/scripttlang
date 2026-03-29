@@ -2309,7 +2309,7 @@
     ],
     "implementation_approach": "Implement restore as the inverse of serialization, reconstructing VM frames, pc, globals, temps, and rng so resumed execution re-enters the shared VM loop in place.",
     "cautions": "Do not restart the script from the beginning, and do not rebuild state by replaying old instructions because that breaks determinism and side-effect boundaries.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 180,

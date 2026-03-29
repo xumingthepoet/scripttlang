@@ -5,6 +5,8 @@ import {
   isMap,
   isSaveSafeValue,
   isScriptRef,
+  vList,
+  vMap,
   type Value,
 } from "../value/types.js";
 
@@ -45,6 +47,69 @@ export interface VmSaveState {
   readonly globals: Readonly<Record<string, SaveJson>>;
   readonly temps: Readonly<Record<string, SaveJson>>;
   readonly rng_state: SaveJson;
+}
+
+function isSaveJsonRecord(value: SaveJson): value is {
+  readonly [key: string]: SaveJson;
+} {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function valueFromSaveJson(json: SaveJson, path: string): Value {
+  if (
+    json === null ||
+    typeof json === "boolean" ||
+    typeof json === "number" ||
+    typeof json === "string"
+  ) {
+    return json;
+  }
+  if (Array.isArray(json)) {
+    return vList(
+      json.map((item, index) => valueFromSaveJson(item, `${path}[${index}]`)),
+    );
+  }
+  if (!isSaveJsonRecord(json)) {
+    throw new Error(`[save] expected save-safe value at ${path}`);
+  }
+  if (json.__type === "map") {
+    const rawEntries = json.entries;
+    if (!Array.isArray(rawEntries)) {
+      throw new Error(`[save] expected map entries array at ${path}.entries`);
+    }
+    const entries: [Value, Value][] = [];
+    for (let i = 0; i < rawEntries.length; i++) {
+      const entry = rawEntries[i];
+      if (
+        !isSaveJsonRecord(entry) ||
+        !("key" in entry) ||
+        !("value" in entry)
+      ) {
+        throw new Error(
+          `[save] expected map entry object at ${path}.entries[${i}]`,
+        );
+      }
+      entries.push([
+        valueFromSaveJson(entry.key, `${path}.entries[${i}].key`),
+        valueFromSaveJson(entry.value, `${path}.entries[${i}].value`),
+      ]);
+    }
+    return vMap(entries);
+  }
+  throw new Error(
+    `[save] expected save-safe scalar/list/map value at ${path}; plain JSON objects are reserved for rng_state only`,
+  );
+}
+
+function restoreValueMap(
+  values: Readonly<Record<string, SaveJson>>,
+  path: string,
+): ReadonlyMap<string, Value> {
+  const out = new Map<string, Value>();
+  for (const [name, json] of Object.entries(values)) {
+    out.set(name, valueFromSaveJson(json, `${path}.${name}`));
+  }
+  return Object.freeze(out);
 }
 
 function saveJsonFromValue(value: Value): SaveJson | undefined {
@@ -126,5 +191,24 @@ export function serializeSaveState(state: VmSerializableState): VmSaveState {
     globals: serializeValueMap(state.globals),
     temps: serializeValueMap(state.temps),
     rng_state: state.rngState,
+  });
+}
+
+export function restoreSaveState(save: VmSaveState): VmSerializableState {
+  return Object.freeze({
+    scriptId: save.script_id,
+    pc: save.pc,
+    stack: Object.freeze(
+      save.stack.map((frame, index) =>
+        Object.freeze({
+          scriptId: frame.script_id,
+          pc: frame.pc,
+          temps: restoreValueMap(frame.temps, `stack[${index}].temps`),
+        }),
+      ),
+    ),
+    globals: restoreValueMap(save.globals, "globals"),
+    temps: restoreValueMap(save.temps, "temps"),
+    rngState: save.rng_state,
   });
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { makeQFRef } from "../qast/types.js";
 import { vList, vMap, vString } from "../value/types.js";
 import { vAst, vFunctionRef, vScriptRef } from "../value/types.js";
-import { serializeSaveState } from "./save.js";
+import { restoreSaveState, serializeSaveState } from "./save.js";
 
 describe("Task 177 — serialize save state using script_id, pc, stack, globals, temps, and rng_state only", () => {
   it("serializes the stable save payload shape with exact top-level fields", () => {
@@ -242,5 +242,68 @@ describe("Task 178 — exclude waiting, input_context, host payload, function va
     expect(save.globals).toEqual({
       safe: 1,
     });
+  });
+});
+
+describe("Task 179 — restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng", () => {
+  it("restores the serialized VM state as the inverse of save serialization", () => {
+    const serialized = serializeSaveState({
+      scriptId: "Game.restore",
+      pc: 11,
+      stack: [
+        {
+          scriptId: "Game.outer",
+          pc: 5,
+          temps: new Map([
+            ["line", "hello"],
+            [
+              "items",
+              vList([
+                1,
+                vMap([
+                  ["kind", "coin"],
+                  ["count", 2],
+                ]),
+              ]),
+            ],
+          ]),
+        },
+      ],
+      globals: new Map([
+        ["score", 9],
+        ["flags", vMap([["visited", true]])],
+      ]),
+      temps: new Map([["answer", "north"]]),
+      rngState: {
+        seed: 41,
+        step: 3,
+      },
+    });
+
+    const restored = restoreSaveState(serialized);
+
+    expect(restored.scriptId).toBe("Game.restore");
+    expect(restored.pc).toBe(11);
+    expect(restored.stack).toHaveLength(1);
+    expect(restored.stack[0]?.scriptId).toBe("Game.outer");
+    expect(restored.stack[0]?.pc).toBe(5);
+    expect(serializeSaveState(restored)).toEqual(serialized);
+  });
+
+  it("rejects malformed persisted values instead of rebuilding impossible runtime bindings", () => {
+    expect(() =>
+      restoreSaveState({
+        script_id: "Game.bad",
+        pc: 0,
+        stack: [],
+        globals: {
+          bad: { nested: true },
+        },
+        temps: {},
+        rng_state: 0,
+      }),
+    ).toThrow(
+      "[save] expected save-safe scalar/list/map value at globals.bad; plain JSON objects are reserved for rng_state only",
+    );
   });
 });

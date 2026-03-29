@@ -5910,3 +5910,15 @@ Verification:
 - npx vitest run src/ir/save.test.ts
 - npm run check
 Next Claude round should focus on: Task 179 - restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng.
+
+Session 9 (continued 21): Complete Task 179
+Date: 2026-03-29
+
+Completed task: Task 179 - restore the VM from save state and resume at the next instruction with preserved stack, globals, temps, and rng
+What changed:
+- added `restoreSaveState()` as the inverse of the save serializer so persisted `script_id`, `pc`, `stack`, `globals`, `temps`, and `rng_state` rebuild the same VM-state shape.
+- added roundtrip and malformed-save regressions that lock nested list/map restoration and reject impossible runtime bindings instead of silently inventing values.
+Verification:
+- npx vitest run src/ir/save.test.ts
+- npm run check
+Next Claude round should focus on: Task 180 - treat autosave empty text as the snapshot boundary only after side effects commit and pc has advanced.
