@@ -2505,7 +2505,7 @@
     ],
     "implementation_approach": "Give alias, import, require, and use resolution failures their own diagnostic classes and deterministic wording paths so tooling and tests can distinguish them cleanly.",
     "cautions": "Do not reuse the generic unresolved-name class for directive failures, and do not let wording depend on whichever internal helper failed first.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 194,

@@ -6069,3 +6069,15 @@ Verification:
 - npx vitest run src/eval/index.test.ts src/pipeline/pipeline.test.ts --testNamePattern='unresolved|undefined script|undefined function|CALL with undefined script|throws when script is not found|child_fn|get99|resolve remote function refs|resolve remote script refs'
 - npm run check
 Next Claude round should focus on: Task 193 - report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording.
+
+Session 9 (continued 34): Complete Task 193
+Date: 2026-03-29
+
+Completed task: Task 193 - report alias, import, require, and use resolution failures as distinct diagnostic classes with deterministic wording
+What changed:
+- centralized directive-module resolution in the expand pipeline so alias/import/require/use failures now emit stable directive-specific messages instead of generic unresolved-name text or helper-dependent wording.
+- tightened import to resolve only against the named provider module, and tightened require to fail when the target module really cannot be resolved.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts src/normalize/index.test.ts --testNamePattern='Task 157|Task 193|directive nodes removed in normalizedAst|directive removal from module body does not disturb sibling order|normalized AST has no directive nodes \\(alias/import/require/use\\)'
+- npm run check
+Next Claude round should focus on: Task 194 - report macro expansion failures with call-site spans, expansion chains, and one primary cause.

@@ -147,6 +147,8 @@ interface BuiltinModuleSource {
   readonly sourceFile: string;
 }
 
+type DirectiveKind = "alias" | "import" | "require" | "use";
+
 const BUILTIN_MODULE_SOURCES: ReadonlyMap<string, BuiltinModuleSource> =
   Object.freeze(
     new Map([
@@ -216,6 +218,86 @@ function wrapMacroExpansionError(
     return makeMacroExpansionError(String(err.message), chain);
   }
   return makeMacroExpansionError(String(err), chain);
+}
+
+function nodeStartSpan(node: QAst): {
+  line: number;
+  col: number;
+  offset: number;
+} {
+  return {
+    line: node.meta.span.start.line,
+    col: node.meta.span.start.col,
+    offset: node.meta.span.offsets.start,
+  };
+}
+
+function throwDirectiveResolutionError(node: QAst, message: string): never {
+  throw {
+    message,
+    span: nodeStartSpan(node),
+    sourceFile: node.meta.sourceFile,
+  };
+}
+
+function formatResolvedModuleTarget(
+  rawModuleName: string,
+  resolvedModuleName: string,
+): string {
+  return rawModuleName === resolvedModuleName
+    ? `module "${rawModuleName}"`
+    : `module "${rawModuleName}" (resolved to "${resolvedModuleName}")`;
+}
+
+function moduleRefExists(env: Env, moduleName: string): boolean {
+  const entry = getModuleEntry(env, moduleName);
+  return entry !== undefined && "node" in entry;
+}
+
+async function resolveDirectiveModuleOrThrow(
+  ctx: EvalCtx,
+  node: QAst,
+  directive: Exclude<DirectiveKind, "alias">,
+  rawModuleName: string,
+  purpose: string,
+): Promise<{ env: Env; resolvedModuleName: string }> {
+  let env = ctx.env;
+  if (BUILTIN_MODULE_SOURCES.has(rawModuleName)) {
+    env = await ensureBuiltinModuleLoaded(env, rawModuleName);
+  }
+
+  const moduleEntry = getModuleEntry(env, rawModuleName);
+  const aliasTarget =
+    moduleEntry !== undefined && "from" in moduleEntry
+      ? moduleEntry.from
+      : undefined;
+  const resolvedModuleName = resolveModuleName(env, rawModuleName);
+
+  if (resolvedModuleName !== undefined) {
+    if (BUILTIN_MODULE_SOURCES.has(resolvedModuleName)) {
+      env = await ensureBuiltinModuleLoaded(env, resolvedModuleName);
+    }
+    if (
+      BUILTIN_MODULE_SOURCES.has(resolvedModuleName) ||
+      moduleRefExists(env, resolvedModuleName)
+    ) {
+      return { env, resolvedModuleName };
+    }
+  }
+
+  if (aliasTarget !== undefined) {
+    throwDirectiveResolutionError(
+      node,
+      `[alias] failed to resolve alias "${rawModuleName}" -> "${aliasTarget}" ` +
+        `while resolving ${purpose}: target module not found or alias chain is cyclic`,
+    );
+  }
+
+  throwDirectiveResolutionError(
+    node,
+    `[${directive}] failed to resolve module "${rawModuleName}" while resolving ${purpose}: ` +
+      `module not found`,
+  );
 }
 
 function makeRunawayExpansionError(
@@ -1213,24 +1295,32 @@ async function expandNode(
     const fn = node.attrs.get("function") as string | undefined;
     const from = node.attrs.get("from") as string | undefined;
     if (fn && from) {
-      // Try to resolve through the expand context's handlers (noop in expand).
-      const resolved = ctx.handlers.resolveModule?.(from, ctx.env) ?? from;
-      const entry =
-        ctx.handlers.lookupCallable?.(`${resolved}.${fn}`, ctx.env) ??
-        ctx.handlers.lookupCallable?.(fn, ctx.env);
-      if (entry) {
+      const { env: resolvedEnv, resolvedModuleName } =
+        await resolveDirectiveModuleOrThrow(
+          ctx,
+          node,
+          "import",
+          from,
+          `import function "${fn}"`,
+        );
+      const entry = getCallableInModule(resolvedEnv, resolvedModuleName, fn);
+      if (
+        entry?.variant === "function" ||
+        entry?.variant === "imported_function"
+      ) {
         const newEnv = registerImportedFunction(
-          ctx.env,
+          resolvedEnv,
           fn,
           fn,
-          (entry as { node: QAst }).node,
-          resolved,
+          entry.node,
+          resolvedModuleName,
         );
         return { nodes: [], ctx: { ...ctx, env: newEnv } };
       }
-      // Task 157: import failed — the function does not exist in the target module.
-      throw new Error(
-        `[expand] import of "${fn}" from "${from}" failed: no such function`,
+      throwDirectiveResolutionError(
+        node,
+        `[import] failed to resolve function "${fn}" from ` +
+          `${formatResolvedModuleTarget(from, resolvedModuleName)}: function not found`,
       );
     }
     return { nodes: [], ctx };
@@ -1243,16 +1333,15 @@ async function expandNode(
   if (isRequire(node)) {
     const moduleName = node.attrs.get("module") as string | undefined;
     if (moduleName) {
-      const isBuiltin = BUILTIN_MODULE_SOURCES.has(moduleName);
-      const loadedEnv = await ensureBuiltinModuleLoaded(ctx.env, moduleName);
-      const isNowRegistered =
-        getModuleEntry(loadedEnv, moduleName) !== undefined;
-      if (isBuiltin && !isNowRegistered) {
-        throw new Error(
-          `[expand] require of builtin module "${moduleName}" failed: module not found`,
+      const { env: resolvedEnv, resolvedModuleName } =
+        await resolveDirectiveModuleOrThrow(
+          ctx,
+          node,
+          "require",
+          moduleName,
+          `require module "${moduleName}"`,
         );
-      }
-      const newEnv = requireModule(loadedEnv, moduleName);
+      const newEnv = requireModule(resolvedEnv, resolvedModuleName);
       return { nodes: [], ctx: { ...ctx, env: newEnv } };
     }
     return { nodes: [], ctx };
@@ -1270,27 +1359,28 @@ async function expandNode(
     }
 
     // Step 1: require M — register module M in the env.
-    const loadedEnv = await ensureBuiltinModuleLoaded(ctx.env, moduleName);
-    const afterRequire = requireModule(loadedEnv, moduleName);
+    const { env: resolvedEnv, resolvedModuleName } =
+      await resolveDirectiveModuleOrThrow(
+        ctx,
+        node,
+        "use",
+        moduleName,
+        `use module "${moduleName}"`,
+      );
+    const afterRequire = requireModule(resolvedEnv, resolvedModuleName);
 
     // Step 2: look up M.__using__ in the provider module's namespace.
     const macroEntry = getCallableInModule(
       afterRequire,
-      moduleName,
+      resolvedModuleName,
       "__using__",
     );
     if (!macroEntry || macroEntry.variant !== "macro") {
-      // Per goal.txt §17.4 and Task 121: use M, opts requires M.__using__ to
-      // be a macro. Throw with the USE node's span so diagnostics point there.
-      const span = node.meta.span;
-      throw {
-        message: `use ${moduleName} requires module "${moduleName}" to define a \`__using__\` macro (via <macro name="__using__">), but none was found`,
-        span: {
-          line: span.start.line,
-          col: span.start.col,
-          offset: span.offsets.start,
-        },
-      };
+      throwDirectiveResolutionError(
+        node,
+        `[use] failed to resolve __using__ macro in ` +
+          `${formatResolvedModuleTarget(moduleName, resolvedModuleName)}: macro not found`,
+      );
     }
 
     const optsValue = (node.attrs.get("opts") as string | undefined) ?? "null";
@@ -1333,7 +1423,7 @@ async function expandNode(
     );
 
     // Step 6: record the use and return the __using__ output at the use site.
-    const newEnv = recordUse(currentCtx.env, moduleName);
+    const newEnv = recordUse(currentCtx.env, resolvedModuleName);
     return { nodes: Object.freeze(allNodes), ctx: { ...ctx, env: newEnv } };
   }
 
@@ -2521,12 +2611,17 @@ function diagFromError(
   if (err !== null && typeof err === "object" && "span" in err) {
     const span = err.span as { line?: number; col?: number; offset?: number };
     const msg = "message" in err ? String(err.message) : "unknown error";
+    const sourceFile =
+      "sourceFile" in err && typeof err.sourceFile === "string"
+        ? err.sourceFile
+        : undefined;
     return {
       message: msg,
       severity,
       line: span?.line ?? 1,
       col: span?.col ?? 1,
       offset: span?.offset ?? 0,
+      sourceFile,
     };
   }
   // Handle standard Error objects

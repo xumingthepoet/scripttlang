@@ -445,7 +445,8 @@ describe("compileSource: directive nodes removed in normalizedAst", () => {
 
   it("require removed from normalizedAst", async () => {
     const result = await compileSource(
-      `<module name="M"><require module="X"/><var name="x"/></module>`,
+      `<module name="X"><script name="helper"><text>ok</text></script></module>
+       <module name="M"><require module="X"/><var name="x"/></module>`,
     );
     const norm = result.normalizedAst as QAst;
     expect(countKind(norm, "require")).toBe(0);
@@ -2427,6 +2428,9 @@ describe("compileSource: file-level child ordering is preserved end-to-end (Task
         <function name="f"/>
         <require module="R"/>
         <script name="s"/>
+      </module>
+      <module name="R">
+        <macro name="m"><quote><group/></quote></macro>
       </module>`,
     );
     expect(
@@ -9304,8 +9308,9 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("no such function");
-    expect(errors[0]!.message).toContain("NonExistent");
+    expect(errors[0]!.message).toBe(
+      '[import] failed to resolve module "NonExistent" while resolving import function "fn": module not found',
+    );
   });
 
   it("import of a non-existent function from an existing module produces a compile error", async () => {
@@ -9320,9 +9325,9 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("no such function");
-    expect(errors[0]!.message).toContain("missing");
-    expect(errors[0]!.message).toContain("Utils");
+    expect(errors[0]!.message).toBe(
+      '[import] failed to resolve function "missing" from module "Utils": function not found',
+    );
   });
 
   it("valid import compiles without error", async () => {
@@ -9342,15 +9347,16 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
 
   // ── require errors ─────────────────────────────────────────────────────────
 
-  it("require of a non-builtin module (not in BUILTIN_MODULE_SOURCES) is silently accepted", async () => {
-    // Non-builtin modules may be provided by the host environment; require is a hint.
+  it("require of a non-existent module produces a compile error", async () => {
     const result = await compileSource(
       `<require module="MaybeProvided"/>
        <module name="M"><script name="start"><text>ok</text></script></module>`,
     );
-    expect(
-      result.diagnostics.filter((d) => d.severity === "error"),
-    ).toHaveLength(0);
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      '[require] failed to resolve module "MaybeProvided" while resolving require module "MaybeProvided": module not found',
+    );
   });
 
   it("require of stdlib (builtin) compiles without error", async () => {
@@ -9377,7 +9383,9 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("__using__");
+    expect(errors[0]!.message).toBe(
+      '[use] failed to resolve __using__ macro in module "Plain": macro not found',
+    );
   });
 
   it("use of a non-existent module produces a compile error", async () => {
@@ -9389,7 +9397,9 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     );
     const errors = result.diagnostics.filter((d) => d.severity === "error");
     expect(errors).toHaveLength(1);
-    expect(errors[0]!.message).toContain("NonExistent");
+    expect(errors[0]!.message).toBe(
+      '[use] failed to resolve module "NonExistent" while resolving use module "NonExistent": module not found',
+    );
   });
 
   it("valid use compiles without error", async () => {
@@ -9409,6 +9419,54 @@ describe("Task 157: reject missing imported functions, macro modules, and use ta
     expect(
       result.diagnostics.filter((d) => d.severity === "error"),
     ).toHaveLength(0);
+  });
+});
+
+describe("Task 193: report directive resolution failures with distinct deterministic classes", () => {
+  it("alias resolution failure is reported distinctly when import follows a broken alias", async () => {
+    const result = await compileSource(
+      `<alias as="U" from="Missing"/>
+       <module name="Consumer">
+         <import function="helper" from="U"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      '[alias] failed to resolve alias "U" -> "Missing" while resolving import function "helper": target module not found or alias chain is cyclic',
+    );
+  });
+
+  it("alias resolution failure is reported distinctly when use follows an alias cycle", async () => {
+    const result = await compileSource(
+      `<alias as="A" from="B"/>
+       <alias as="B" from="A"/>
+       <module name="Consumer">
+         <use module="A"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      '[alias] failed to resolve alias "A" -> "B" while resolving use module "A": target module not found or alias chain is cyclic',
+    );
+  });
+
+  it("import does not fall back to a local same-name function when the provider module is missing", async () => {
+    const result = await compileSource(
+      `<module name="Consumer">
+         <function name="helper"><code>"local"</code></function>
+         <import function="helper" from="Missing"/>
+         <script name="start"><text>ok</text></script>
+       </module>`,
+    );
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toBe(
+      '[import] failed to resolve module "Missing" while resolving import function "helper": module not found',
+    );
   });
 });
 
