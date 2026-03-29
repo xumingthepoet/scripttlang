@@ -307,3 +307,33 @@ describe("Task 179 — restore the VM from save state and resume at the next ins
     );
   });
 });
+
+describe("Task 184 — capture and restore deterministic RNG state so saved games resume reproducibly", () => {
+  it("preserves rng_state exactly across save serialization and restore", () => {
+    const serialized = serializeSaveState({
+      scriptId: "Game.rng",
+      pc: 2,
+      stack: [],
+      globals: new Map(),
+      temps: new Map(),
+      rngState: {
+        seed: 1234,
+        step: 88,
+        branch: "story",
+      },
+    });
+
+    const restored = restoreSaveState(serialized);
+
+    expect(restored.rngState).toEqual({
+      seed: 1234,
+      step: 88,
+      branch: "story",
+    });
+    expect(serializeSaveState(restored).rng_state).toEqual({
+      seed: 1234,
+      step: 88,
+      branch: "story",
+    });
+  });
+});

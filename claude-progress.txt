@@ -5961,3 +5961,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 183|Task 136|Task 127|Task 135|require enables macro resolution from the required module'
 - npm run check
 Next Claude round should focus on: Task 184 - capture and restore deterministic RNG state so saved games resume reproducibly.
+
+Session 9 (continued 25): Complete Task 184
+Date: 2026-03-29
+
+Completed task: Task 184 - capture and restore deterministic RNG state so saved games resume reproducibly
+What changed:
+- added explicit save/restore regressions that keep `rng_state` stable across serialization and restore roundtrips.
+- added an autosave runtime regression showing that runtime save snapshots capture handler-provided deterministic RNG state instead of falling back to host-global randomness.
+Verification:
+- npx vitest run src/ir/save.test.ts src/eval/index.test.ts --testNamePattern='Task 184|Task 180|Task 179|Task 177|Task 178'
+- npm run check
+Next Claude round should focus on: Task 185 - reject save attempts when runtime state contains non-persistable values and report the responsible location.

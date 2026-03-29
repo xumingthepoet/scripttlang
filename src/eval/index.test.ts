@@ -9376,6 +9376,48 @@ describe("Task 86: executeScript — one runtime wrapper", () => {
     ]);
   });
 
+  it("Task 184: autosave snapshot captures deterministic rng state from the runtime handler", async () => {
+    const snapshots: unknown[] = [];
+    const handlers: EvalHandlers = Object.freeze({
+      evalCode: () => vNull(),
+      lookupCallable: () => undefined,
+      resolveModule: () => undefined,
+      emitAutosave: (save) => {
+        snapshots.push(save);
+      },
+      captureRngState: () => ({
+        seed: 2026,
+        step: 4,
+      }),
+      emitInput: async () => "ok",
+    });
+    const compileCtx = makeCompileCtx(emptyEnv(), handlers);
+    const scriptBody = node(QAST_KIND.COMPILE_BLOCK, {}, [
+      node(QAST_KIND.TEXT, { text: "", tag: "autosave" }),
+      node(QAST_KIND.INPUT, { prompt: "> " }),
+    ]);
+    const script = node(QAST_KIND.SCRIPT, { name: "rng_checkpoint" }, [
+      scriptBody,
+    ]);
+    const { ctx: afterCompile } = await evaluate(script, compileCtx);
+
+    await executeScript(afterCompile.env, "rng_checkpoint", handlers);
+
+    expect(snapshots).toEqual([
+      {
+        script_id: "rng_checkpoint",
+        pc: 1,
+        stack: [],
+        globals: {},
+        temps: {},
+        rng_state: {
+          seed: 2026,
+          step: 4,
+        },
+      },
+    ]);
+  });
+
   it("Task 180: autosave inside a called script snapshots the active callee and caller return pc", async () => {
     const snapshots: unknown[] = [];
     const handlers: EvalHandlers = Object.freeze({

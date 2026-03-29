@@ -2381,7 +2381,7 @@
     ],
     "implementation_approach": "Thread a deterministic RNG state object through the VM and save payload so every random operation consumes serialized state rather than host-global randomness.",
     "cautions": "Do not rely on Math.random or process-global RNG, and do not store only an initial seed if resumed games must continue mid-stream reproducibly.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 185,
