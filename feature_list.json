@@ -2146,7 +2146,7 @@
     ],
     "implementation_approach": "Collect contract metadata emitted by templates during expand/normalize and validate it after the full consumer module body is known, so later handwritten or injected definitions can satisfy the contract.",
     "cautions": "Do not validate too early before later module items exist, and do not conflate contract mismatch diagnostics with ordinary missing-name resolution errors.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 168,

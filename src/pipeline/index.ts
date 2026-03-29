@@ -45,6 +45,7 @@ import {
   isFunction,
   isMacro,
   isScript,
+  isAttr,
 } from "../qast/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { parseXml } from "../parser/index.js";
@@ -117,6 +118,16 @@ interface MacroExpansionErrorShape {
 interface DefinitionIdentity {
   readonly key: string;
   readonly name: string;
+}
+
+interface TemplateContractRequirement {
+  readonly kind: "hook" | "contract";
+  readonly expectedName: string;
+  readonly rawValue: string;
+  readonly moduleName: string;
+  readonly line: number;
+  readonly col: number;
+  readonly offset: number;
 }
 
 interface BuiltinModuleSource {
@@ -1483,6 +1494,123 @@ async function integrateExpandedModuleNodes(
   return currentCtx;
 }
 
+function collectTemplateContractDiagnostics(
+  root: QAst,
+): readonly PipelineDiagnostic[] {
+  const diagnostics: PipelineDiagnostic[] = [];
+
+  const walkModules = (node: QAst): void => {
+    if (isModule(node)) {
+      diagnostics.push(...validateTemplateContractsInModule(node));
+    }
+    for (const child of node.children as QAst[]) {
+      walkModules(child);
+    }
+  };
+
+  walkModules(root);
+  return Object.freeze(diagnostics);
+}
+
+function validateTemplateContractsInModule(
+  moduleNode: QAst,
+): readonly PipelineDiagnostic[] {
+  const diagnostics: PipelineDiagnostic[] = [];
+  const pending: TemplateContractRequirement[] = [];
+  const moduleName =
+    (moduleNode.attrs.get("name") as string | undefined) ?? "<anonymous>";
+
+  const visit = (node: QAst): void => {
+    const requirement = parseTemplateContractRequirement(node, moduleName);
+    if (requirement !== undefined) {
+      pending.push(requirement);
+      return;
+    }
+
+    const definitionName =
+      (node.attrs.get("name") as string | undefined) ?? undefined;
+    if (definitionName !== undefined && (isFunction(node) || isScript(node))) {
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i]!.expectedName === definitionName) {
+          pending.splice(i, 1);
+        }
+      }
+      return;
+    }
+
+    if (
+      node.kind === QAST_KIND.GROUP ||
+      node.kind === QAST_KIND.COMPILE_BLOCK
+    ) {
+      for (const child of node.children as QAst[]) {
+        visit(child);
+      }
+    }
+  };
+
+  for (const child of moduleNode.children as QAst[]) {
+    if (isModule(child)) {
+      continue;
+    }
+    visit(child);
+  }
+
+  for (const requirement of pending) {
+    diagnostics.push({
+      message:
+        `template ${requirement.kind} contract \`${requirement.rawValue}\` ` +
+        `in module "${requirement.moduleName}" requires a later local function or script named ` +
+        `\`${requirement.expectedName}\``,
+      severity: "error",
+      line: requirement.line,
+      col: requirement.col,
+      offset: requirement.offset,
+      sourceFile: moduleNode.meta.sourceFile,
+    });
+  }
+
+  return Object.freeze(diagnostics);
+}
+
+function parseTemplateContractRequirement(
+  node: QAst,
+  moduleName: string,
+): TemplateContractRequirement | undefined {
+  if (!isAttr(node)) {
+    return undefined;
+  }
+
+  const attrName = node.attrs.get("name") as string | undefined;
+  const mode = (node.attrs.get("mode") as string | undefined) ?? "persist";
+  const rawValue = node.attrs.get("value");
+  if (
+    mode !== "compile" ||
+    (attrName !== "hook" && attrName !== "contract") ||
+    typeof rawValue !== "string"
+  ) {
+    return undefined;
+  }
+
+  const expectedName =
+    attrName === "hook"
+      ? rawValue.trim()
+      : (rawValue.split("/", 1)[0]!.split(".").filter(Boolean).at(-1) ?? "");
+
+  if (expectedName.length === 0) {
+    return undefined;
+  }
+
+  return {
+    kind: attrName,
+    expectedName,
+    rawValue,
+    moduleName,
+    line: node.meta.span.start.line,
+    col: node.meta.span.start.col,
+    offset: node.meta.span.offsets.start,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Module metadata extraction
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1671,6 +1799,22 @@ export async function compileSource(
   if (
     expandedValidationErrors.some((ve) => (ve.severity ?? "error") === "error")
   ) {
+    return {
+      sourceFile: sourcePath,
+      parsedAst,
+      expandedAst,
+      compileEnv,
+      normalizedAst: null,
+      ir: [],
+      moduleMeta: Object.freeze([]),
+      diagnostics,
+    };
+  }
+
+  const templateContractDiagnostics =
+    collectTemplateContractDiagnostics(expandedAst);
+  diagnostics.push(...templateContractDiagnostics);
+  if (templateContractDiagnostics.some((diag) => diag.severity === "error")) {
     return {
       sourceFile: sourcePath,
       parsedAst,

@@ -7790,6 +7790,8 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
       </module>
       <module name="Consumer">
         <use module="Hooks"/>
+        <script name="on_enter"><text>ok</text></script>
+        <function name="enter">1</function>
       </module>`,
     );
 
@@ -7810,6 +7812,68 @@ describe("Task 135: choice uses the ordinary macro invocation route", () => {
       "compile",
       "compile",
     ]);
+  });
+
+  it("Task 167: hook contracts emitted by templates are satisfied by later local scripts", async () => {
+    const result = await compileSource(
+      `<module name="Hooks">
+        <macro name="__using__">
+          <quote>
+            <attr name="hook" mode="compile" value="on_enter"/>
+          </quote>
+        </macro>
+      </module>
+      <module name="Scene">
+        <use module="Hooks"/>
+        <script name="on_enter"><text>ok</text></script>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("Task 167: behaviour-like contract attrs can be matched against later local definitions", async () => {
+    const result = await compileSource(
+      `<module name="Contracts">
+        <macro name="__using__">
+          <quote>
+            <attr name="contract" mode="compile" value="scene.enter/0"/>
+          </quote>
+        </macro>
+      </module>
+      <module name="Scene">
+        <use module="Contracts"/>
+        <function name="enter">1</function>
+      </module>`,
+    );
+
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+  });
+
+  it("Task 167: template contracts require a later local definition, not an earlier one", async () => {
+    const result = await compileSource(
+      `<module name="Hooks">
+        <macro name="__using__">
+          <quote>
+            <attr name="hook" mode="compile" value="on_enter"/>
+          </quote>
+        </macro>
+      </module>
+      <module name="Scene">
+        <script name="on_enter"><text>already here</text></script>
+        <use module="Hooks"/>
+      </module>`,
+    );
+
+    const errors = result.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("hook");
+    expect(errors[0]!.message).toContain("on_enter");
+    expect(errors[0]!.message).toContain("later local function or script");
   });
 
   it("Task 165: use templates inject definitions and helper nodes into the consumer module body in lexical order", async () => {
