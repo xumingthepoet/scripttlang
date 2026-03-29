@@ -6129,3 +6129,15 @@ Verification:
 - npx vitest run src/pipeline/pipeline.test.ts --testNamePattern='Task 197|Task 196|Task 189'
 - npm run check
 Next Claude round should focus on: Task 198 - pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs.
+
+Session 9 (continued 39): Complete Task 198
+Date: 2026-03-29
+
+Completed task: Task 198 - pretty-print expanded AST, normalized AST, and IR deterministically for debug output and failure diffs
+What changed:
+- added a stable QAST pretty-printer and a shared pipeline artifact printer so expanded AST, normalized AST, and IR can all be rendered as deterministic JSON with trailing-newline output.
+- kept the IR printer on the existing stable serializer path so later tooling and golden tests can reuse one formatting implementation instead of ad hoc JSON dumps.
+Verification:
+- npx vitest run src/pipeline/pipeline.test.ts src/qast/serialize.test.ts src/ir/serialize.test.ts --testNamePattern='Task 198|Task 197|Task 187|serializeQast stability'
+- npm run check
+Next Claude round should focus on: Task 199 - add golden tests for parser, expander, normalizer, and IR artifacts over representative language fixtures.

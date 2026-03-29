@@ -43,11 +43,12 @@ import {
   diagnosticFromError,
   executeCompiledScript,
   inspectModulesForRepl,
+  printPipelineArtifact,
   resumeCompiledScriptInput,
 } from "./index.js";
 import { QAST_KIND, makeQMeta } from "../qast/types.js";
 import type { QAst } from "../qast/types.js";
-import { serializeQast } from "../qast/serialize.js";
+import { printSerializedQast, serializeQast } from "../qast/serialize.js";
 import type { IrSpan } from "../ir/types.js";
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { getModuleEntry, getValue, setModuleContext } from "../env/index.js";
@@ -10397,6 +10398,68 @@ describe("Task 197: classify diagnostics into syntax, compile, runtime, lint, an
       expect(diagnostic.scriptId).toBe("main");
       expect(diagnostic.pc).toBe(0);
     }
+  });
+});
+
+describe("Task 198: pretty-print expanded AST, normalized AST, and IR deterministically", () => {
+  it("pretty-prints expandedAst and normalizedAst as stable JSON", async () => {
+    const result = await compileSource(
+      `<module name="M">
+         <macro name="wrap">
+           <quote><group><text text="hi"/></group></quote>
+         </macro>
+         <script name="main"><call script="wrap"/></script>
+       </module>`,
+    );
+
+    expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual(
+      [],
+    );
+
+    const expanded = printPipelineArtifact(result, "expandedAst");
+    const normalized = printPipelineArtifact(result, "normalizedAst");
+
+    expect(expanded).toContain('"kind": "group"');
+    expect(expanded).toContain('"kind": "text"');
+    expect(normalized).toContain('"kind": "group"');
+    expect(expanded.endsWith("\n")).toBe(true);
+    expect(normalized.endsWith("\n")).toBe(true);
+    expect(() => JSON.parse(expanded)).not.toThrow();
+    expect(() => JSON.parse(normalized)).not.toThrow();
+  });
+
+  it("pretty-prints IR deterministically from the normal compile pipeline", async () => {
+    const source = `<module name="Story">
+      <script name="main">
+        <text>Hello</text>
+        <input bind="answer" prompt="> "/>
+        <end/>
+      </script>
+    </module>`;
+
+    const left = await compileSource(source);
+    const right = await compileSource(source);
+
+    expect(left.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(right.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+
+    const leftIr = printPipelineArtifact(left, "ir");
+    const rightIr = printPipelineArtifact(right, "ir");
+
+    expect(leftIr).toBe(rightIr);
+    expect(leftIr).toContain('"kind": "text"');
+    expect(leftIr).toContain('"kind": "input"');
+    expect(leftIr.endsWith("\n")).toBe(true);
+    expect(() => JSON.parse(leftIr)).not.toThrow();
+  });
+
+  it("shares the same stable QAST pretty-printer outside the pipeline", async () => {
+    const result = await compileSource(
+      `<module name="M"><script name="main"/></module>`,
+    );
+    const direct = printSerializedQast(result.expandedAst as QAst);
+    const pipeline = printPipelineArtifact(result, "expandedAst");
+    expect(direct).toBe(pipeline);
   });
 });
 

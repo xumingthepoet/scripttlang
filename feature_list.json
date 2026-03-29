@@ -2570,7 +2570,7 @@
     ],
     "implementation_approach": "Add deterministic pretty-printers for expanded AST, normalized AST, and IR that traverse artifacts in stable order and omit ephemeral fields so debug diffs stay useful.",
     "cautions": "Do not rely on raw JSON.stringify over Maps or unstable internal node IDs, and do not let printer output vary across runs for the same artifact.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 199,

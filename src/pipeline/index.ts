@@ -51,9 +51,11 @@ import {
 import { STDLIB_SOURCE } from "../stdlib/index.js";
 import { isXmlSyntaxError, parseXml } from "../parser/index.js";
 import { lowerFile } from "../qast/lower.js";
+import { printSerializedQast } from "../qast/serialize.js";
 import { validateQast } from "../validate/index.js";
 import { normalizeCodeSurface, normalizeQast } from "../normalize/index.js";
 import { lowerToIr } from "../ir/lower.js";
+import { printSerializedIrProgram } from "../ir/serialize.js";
 import type { ModuleMeta } from "../ir/types.js";
 import type {
   ModuleGraphDependency,
@@ -150,6 +152,7 @@ interface BuiltinModuleSource {
 }
 
 type DirectiveKind = "alias" | "import" | "require" | "use";
+export type PrintablePipelineArtifact = "expandedAst" | "normalizedAst" | "ir";
 
 const BUILTIN_MODULE_SOURCES: ReadonlyMap<string, BuiltinModuleSource> =
   Object.freeze(
@@ -2546,6 +2549,30 @@ export async function compileSourcesForReplLoad(
   sources: readonly PipelineSourceInput[],
 ): Promise<PipelineArtifacts> {
   return compileSources(sources);
+}
+
+export function printPipelineArtifact(
+  artifacts: Pick<PipelineArtifacts, PrintablePipelineArtifact>,
+  artifact: PrintablePipelineArtifact,
+): string {
+  switch (artifact) {
+    case "expandedAst":
+      if (!artifacts.expandedAst) {
+        throw new Error(
+          "expandedAst artifact is unavailable because compilation did not reach expansion",
+        );
+      }
+      return printSerializedQast(artifacts.expandedAst as QAst);
+    case "normalizedAst":
+      if (!artifacts.normalizedAst) {
+        throw new Error(
+          "normalizedAst artifact is unavailable because compilation did not reach normalization",
+        );
+      }
+      return printSerializedQast(artifacts.normalizedAst as QAst);
+    case "ir":
+      return printSerializedIrProgram(artifacts.ir);
+  }
 }
 
 export function diagnosticFromError(

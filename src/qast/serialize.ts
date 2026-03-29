@@ -61,6 +61,11 @@ export function serializeQast(
   return serializeQastSingle(node as QAst);
 }
 
+/** Pretty-print a QAST node (or node array) as stable JSON for diffs/debugging. */
+export function printSerializedQast(node: QAst | readonly QAst[]): string {
+  return `${JSON.stringify(serializeQast(node), null, 2)}\n`;
+}
+
 /**
  * Convert a Value to a plain JSON-serializable object.
  *
