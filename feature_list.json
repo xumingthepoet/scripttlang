@@ -2420,7 +2420,7 @@
     ],
     "implementation_approach": "Stabilize IR and runtime serialization printers around deterministic field order, explicit versioned shapes, and normalized labels so golden files can compare artifacts directly.",
     "cautions": "Do not include ephemeral IDs, host-specific paths, or nondeterministic map iteration order in serialized artifacts.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 188,
