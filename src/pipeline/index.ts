@@ -94,6 +94,8 @@ import { isSignal, type EvalCtx } from "../eval/types.js";
 import type { Value } from "../value/types.js";
 import { vAst, vList, vMap, vNull, vString } from "../value/types.js";
 
+const MODULE_REFLECTION_TEMP = "__MODULE_REFLECTION__";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Macro expansion — quote/unquote + macro invocation to fixpoint (Task 108)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -521,6 +523,138 @@ function resolveAstOpArg(arg: unknown, env: Env): unknown {
   return arg;
 }
 
+function currentModuleFrame(env: Env): Env["frames"][number] | undefined {
+  const currentModuleName = moduleRefName(env.currentModule);
+  if (!currentModuleName) return undefined;
+  for (let i = env.frames.length - 1; i >= 0; i--) {
+    const frame = env.frames[i]!;
+    if (frame.frameType !== "module" || frame.name === undefined) continue;
+    const entry = frame.modules.get(frame.name);
+    if (
+      entry !== undefined &&
+      "node" in entry &&
+      entry.absoluteName === currentModuleName
+    ) {
+      return frame;
+    }
+  }
+  return undefined;
+}
+
+function moduleReflectionDefinitionsValue(nodes: readonly QAst[]): Value {
+  const byNamespace = new Map<string, string[]>();
+  const seen = new Set<string>();
+  for (const node of nodes) {
+    const name = node.attrs.get("name" as Symbol) as string | undefined;
+    if (!name) continue;
+    let namespace: string | undefined;
+    if (isFunction(node)) namespace = "function";
+    else if (isMacro(node)) namespace = "macro";
+    else if (isScript(node)) namespace = "script";
+    else if (isModule(node)) namespace = "module";
+    if (!namespace) continue;
+    const key = `${namespace}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const bucket = byNamespace.get(namespace) ?? [];
+    bucket.push(name);
+    byNamespace.set(namespace, bucket);
+  }
+  return vMap(
+    [...byNamespace.entries()].map(([namespace, names]) => [
+      namespace,
+      vList(names.map((name) => vString(name))),
+    ]),
+  );
+}
+
+function buildModuleReflectionValue(
+  env: Env,
+  visibleDefinitionNodes: readonly QAst[],
+): Value {
+  const frame = currentModuleFrame(env);
+  const attrs =
+    frame === undefined
+      ? vMap([])
+      : vMap(
+          [...frame.attrs.entries()].map(([name, value]) => [
+            name,
+            value ?? vNull(),
+          ]),
+        );
+  return vMap([
+    ["attrs", attrs],
+    ["definitions", moduleReflectionDefinitionsValue(visibleDefinitionNodes)],
+  ]);
+}
+
+function getModuleReflectionValue(env: Env): Value | undefined {
+  return getValue(env, MODULE_REFLECTION_TEMP);
+}
+
+function mapValueGet(map: Value | undefined, key: string): Value | undefined {
+  if (!isMapValue(map)) return undefined;
+  for (let i = 0; i < map.keys.length; i++) {
+    if (map.keys[i] === key) return map.values[i];
+  }
+  return undefined;
+}
+
+function moduleReflectionQuery(
+  env: Env,
+  query: string,
+  args: readonly unknown[],
+): unknown {
+  const state = getModuleReflectionValue(env);
+  if (!isMapValue(state)) return undefined;
+  const attrsValue = mapValueGet(state, "attrs");
+  const defsValue = mapValueGet(state, "definitions");
+  const attrs = isMapValue(attrsValue) ? valueToJs(attrsValue) : new Map();
+  const defs = isMapValue(defsValue)
+    ? (valueToJs(defsValue) as Map<unknown, unknown>)
+    : new Map();
+
+  switch (query) {
+    case "get_attr": {
+      const name = typeof args[0] === "string" ? args[0] : undefined;
+      return name === undefined
+        ? undefined
+        : (attrs as Map<unknown, unknown>).get(name);
+    }
+    case "has_attr": {
+      const name = typeof args[0] === "string" ? args[0] : undefined;
+      return name !== undefined && (attrs as Map<unknown, unknown>).has(name);
+    }
+    case "attrs":
+      return Object.fromEntries((attrs as Map<unknown, unknown>).entries());
+    case "has_definition": {
+      const namespace = typeof args[0] === "string" ? args[0] : undefined;
+      const name = typeof args[1] === "string" ? args[1] : undefined;
+      if (namespace === undefined || name === undefined) return false;
+      const names = defs.get(namespace);
+      return Array.isArray(names) && names.includes(name);
+    }
+    case "definitions": {
+      const entries = [...defs.entries()].map(([namespace, names]) => [
+        String(namespace),
+        Array.isArray(names) ? [...names] : [],
+      ]);
+      return Object.fromEntries(entries);
+    }
+    default:
+      return undefined;
+  }
+}
+
+function reflectionVisibleDefinitions(
+  previousNodes: readonly QAst[],
+  currentChild: QAst,
+): readonly QAst[] {
+  const currentIdentity = getDefinitionIdentity(currentChild);
+  if (currentIdentity === undefined) return previousNodes;
+  return Object.freeze([...previousNodes, currentChild]);
+}
+
 function asAstNode(value: unknown): QAst | undefined {
   if (
     typeof value === "object" &&
@@ -764,12 +898,20 @@ function makePipelineJsScope(env: Env) {
   const locals = new Map<string, unknown>();
   const astOp = (op: string, ...args: unknown[]) =>
     valueToJs(handlePipelineAstOp(op, args, env));
+  const moduleReflect = (query: string, ...args: unknown[]) =>
+    moduleReflectionQuery(env, query, args);
 
   return new Proxy(Object.create(null) as Record<string, unknown>, {
     has(_target, prop) {
       if (typeof prop !== "string") return false;
       if (locals.has(prop)) return true;
-      if (prop === "__ast_op__" || prop === "undefined") return true;
+      if (
+        prop === "__ast_op__" ||
+        prop === "__module_reflect__" ||
+        prop === "undefined"
+      ) {
+        return true;
+      }
       if (getValue(env, prop) !== undefined) return true;
       return prop in globalThis;
     },
@@ -778,6 +920,7 @@ function makePipelineJsScope(env: Env) {
       if (typeof prop !== "string") return undefined;
       if (locals.has(prop)) return locals.get(prop);
       if (prop === "__ast_op__") return astOp;
+      if (prop === "__module_reflect__") return moduleReflect;
       if (prop === "undefined") return undefined;
       const bound = getValue(env, prop);
       if (bound !== undefined) return valueToJs(bound);
@@ -1238,9 +1381,20 @@ async function expandNode(
     >();
 
     for (const child of node.children) {
+      const reflectionEnv = setTemp(
+        currentCtx.env,
+        MODULE_REFLECTION_TEMP,
+        buildModuleReflectionValue(
+          currentCtx.env,
+          reflectionVisibleDefinitions(result, child),
+        ),
+      );
       const { nodes: expanded, ctx: childCtx } = await expandNode(
         child,
-        currentCtx,
+        {
+          ...currentCtx,
+          env: reflectionEnv,
+        },
         state,
       );
 

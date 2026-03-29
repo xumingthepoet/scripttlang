@@ -231,6 +231,13 @@ async function _invokeJsHelper(
   return helper(args, ctx);
 }
 
+function hasRegisteredJsHelperCall(code: string): boolean {
+  const openParen = code.indexOf("(");
+  if (openParen <= 0) return false;
+  const fnName = code.slice(0, openParen).trim();
+  return _jsHelpers.has(fnName);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Capability checking
 // ─────────────────────────────────────────────────────────────────────────────
@@ -541,6 +548,7 @@ function enforceDeclaredCodeLookups(
       name === "undefined" ||
       name === "__MODULE__" ||
       name === "__CALLER__" ||
+      name === "__module_reflect__" ||
       name === "__ast_op__" ||
       name.startsWith("__arg_")
     ) {
@@ -2186,9 +2194,14 @@ async function lowerQuoteNode(
       const moduleName = moduleRefName(ctx.env.currentModule);
       value = vString(moduleName ?? "null");
     } else {
-      // Task 136: Check for registered JavaScript helpers before falling through
-      // to evalCode.  Helper names start with `__` to avoid collisions.
-      if (code.startsWith("__") && !code.startsWith("__ast_op__(")) {
+      // Task 136: registered JavaScript helpers keep their fast path, but
+      // ordinary embedded JS like __module_reflect__(...) must still flow
+      // through the shared evalCode path rather than collapsing to null.
+      if (
+        code.startsWith("__") &&
+        !code.startsWith("__ast_op__(") &&
+        hasRegisteredJsHelperCall(code)
+      ) {
         value = await _invokeJsHelper(code, ctx, node.meta);
       } else {
         value = await evalCodeWithSpan(code, ctx, node);

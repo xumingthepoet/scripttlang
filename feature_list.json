@@ -2198,7 +2198,7 @@
     ],
     "implementation_approach": "Implement compile-time reflection as evaluator helpers over the current module's compile env, metadata, and registered definitions so macros and use templates can query the current scope without special one-off hooks.",
     "cautions": "Do not let reflection see future lexical items that are not yet in scope, and do not allow reflection helpers to mutate compile env as a side effect.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 172,

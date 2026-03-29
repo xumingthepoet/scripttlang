@@ -9704,6 +9704,90 @@ describe("Task 170: build a deterministic module graph for validation without re
   });
 });
 
+describe("Task 171: support compile-time reflection queries over current-module attrs and definitions", () => {
+  function collectTextAndCode(root: QAst): {
+    texts: string[];
+    codes: string[];
+  } {
+    const texts: string[] = [];
+    const codes: string[] = [];
+    const walk = (n: QAst) => {
+      if (n.kind === "text") {
+        const t = n.attrs.get("text" as unknown as symbol);
+        if (typeof t === "string" && t.length > 0) texts.push(t);
+      } else if (n.kind === "code") {
+        const c = n.attrs.get("text" as unknown as symbol);
+        if (typeof c === "string") codes.push(c);
+      }
+      for (const c of n.children as QAst[]) walk(c);
+    };
+    walk(root);
+    return { texts, codes };
+  }
+
+  it("__module_reflect__ sees current-module attrs and only currently visible definitions", async () => {
+    const result = await compileSource(
+      `<module name="Tools">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <script name="snapshot">
+                <text>
+                  theme=<unquote code="__module_reflect__('get_attr', 'theme')"/>
+                  known=<unquote code="__module_reflect__('has_definition', 'function', 'known')"/>
+                  later=<unquote code="__module_reflect__('has_definition', 'function', 'later')"/>
+                </text>
+              </script>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <attr name="theme" mode="compile" value='"dark"'/>
+        <function name="known">"ok"</function>
+        <use module="Tools"/>
+        <function name="later">"later"</function>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    expect(codes).toContain('"dark"');
+    expect(codes).toContain("true");
+    expect(codes).toContain("false");
+  });
+
+  it("__module_reflect__ returns snapshots that cannot mutate compile-time state", async () => {
+    const result = await compileSource(
+      `<module name="Tools">
+        <macro name="__using__">
+          <compile_block>
+            <quote>
+              <script name="snapshot">
+                <text>
+                  mutated=<unquote code="(() => { const defs = __module_reflect__('definitions'); defs.function.push('hack'); return __module_reflect__('has_definition', 'function', 'hack'); })()"/>
+                </text>
+              </script>
+            </quote>
+          </compile_block>
+        </macro>
+      </module>
+      <module name="Consumer">
+        <function name="known">"ok"</function>
+        <use module="Tools"/>
+      </module>`,
+    );
+    expect(
+      result.diagnostics.filter((d) => d.severity === "error"),
+    ).toHaveLength(0);
+
+    const { codes } = collectTextAndCode(result.expandedAst as QAst);
+    expect(codes).toContain("false");
+  });
+});
+
 describe("Task 159: compile persist attrs into module metadata that reflection APIs can read after normalization", () => {
   // ═══════════════════════════════════════════════════════════════════════════════
   // Per goal.txt §24 and Task 159: attr mode="persist" is compiled into module
