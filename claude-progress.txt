@@ -6165,3 +6165,15 @@ Verification:
 - npx vitest run src/tooling/format.test.ts src/pipeline/pipeline.test.ts --testNamePattern='Task 200|Task 198'
 - npm run check
 Next Claude round should focus on: Task 201 - add a lint command that prints diagnostics directly against source locations and diagnostic classes.
+
+Session 9 (continued 42): Complete Task 201
+Date: 2026-03-29
+
+Completed task: Task 201 - add a lint command that prints diagnostics directly against source locations and diagnostic classes
+What changed:
+- extended the shared tooling CLI with a `lint` command that prints one stable line per diagnostic, including source location, diagnostic class, severity, and message.
+- kept lint on the normal compile pipeline so it reports syntax, compile, lint, and style diagnostics without executing runtime hosts, and returns a non-zero exit code only when errors are present.
+Verification:
+- npx vitest run src/tooling/diagnostics.test.ts src/tooling/lint.test.ts --testNamePattern='formatPipelineDiagnostic|Task 201'
+- npm run check
+Next Claude round should focus on: Task 202 - add a compile command that can emit expanded AST, normalized AST, and IR artifacts on demand.

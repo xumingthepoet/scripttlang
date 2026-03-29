@@ -2609,7 +2609,7 @@
     ],
     "implementation_approach": "Expose lint diagnostics through a CLI that prints source locations, diagnostic classes, and stable exit codes using the same validator/lint pipeline as the library API.",
     "cautions": "Do not execute runtime code or host adapters during lint, and do not print diagnostics in nondeterministic order.",
-    "passes": false
+    "passes": true
   },
   {
     "id": 202,

@@ -1,17 +1,19 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatSourceXml } from "../src/tooling/format.ts";
+import { compileSource } from "../src/pipeline/index.ts";
+import { formatPipelineDiagnostic } from "../src/tooling/diagnostics.ts";
 
 function usage(): never {
   throw new Error(
-    'usage: npm run tool -- fmt <path> [--stdout]\ncurrently supported commands: "fmt"',
+    'usage: npm run tool -- <fmt|lint> <path> [--stdout]\ncurrently supported commands: "fmt", "lint"',
   );
 }
 
 const args = process.argv.slice(2);
 const [command, ...rest] = args;
 
-if (command !== "fmt") {
+if (command !== "fmt" && command !== "lint") {
   usage();
 }
 
@@ -31,11 +33,24 @@ if (positional.length !== 1) {
 }
 
 const target = resolve(positional[0]!);
-const source = readFileSync(target, "utf8");
-const formatted = formatSourceXml(source);
+if (command === "fmt") {
+  const source = readFileSync(target, "utf8");
+  const formatted = formatSourceXml(source);
 
-if (writeToStdout) {
-  process.stdout.write(formatted);
+  if (writeToStdout) {
+    process.stdout.write(formatted);
+  } else {
+    writeFileSync(target, formatted);
+  }
 } else {
-  writeFileSync(target, formatted);
+  const source = readFileSync(target, "utf8");
+  const result = await compileSource(source, target);
+  for (const diagnostic of result.diagnostics) {
+    process.stdout.write(`${formatPipelineDiagnostic(diagnostic, target)}\n`);
+  }
+  if (
+    result.diagnostics.some((diagnostic) => diagnostic.severity === "error")
+  ) {
+    process.exitCode = 1;
+  }
 }
