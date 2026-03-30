@@ -17,12 +17,15 @@ Keep this document current. When the project structure, pipeline entrypoints, or
 - `src/parser`: XML surface syntax parser that builds CST with stable spans
 - `src/qast`: CST -> QAST lowering plus QAST types and serialization helpers
 - `src/validate`: structural validation over lowered QAST
-- `src/eval`: canonical evaluator core shared by compile, macro, and runtime phases
-- `src/env`: lexical environment frames, scope entry helpers, symbol/module registration
-- `src/normalize`: expanded QAST -> normalized AST pass; strips compile-only nodes and rewrites code surface
-- `src/ir`: normalized AST -> IR lowering and artifact types
-- `src/pipeline`: end-to-end `compileSource()` pipeline returning stable artifacts
+- `src/eval`: canonical evaluator core split by subsystem (evaluator, runtime, quote, js-helpers); shared by compile, macro, and runtime phases
+- `src/env`: lexical environment frames split by subsystem (hygiene, frames, values, callables, modules, context); scope entry helpers, symbol/module registration
+- `src/normalize`: expanded QAST -> normalized AST pass split by subsystem (code-surface, inline-attrs, node-normalize, builders); strips compile-only nodes and rewrites code surface
+- `src/ir`: normalized AST -> IR lowering, artifact types, serialization, and save
+- `src/pipeline`: end-to-end `compileSource()` / `compileSources()` pipeline returning stable artifacts; includes compile-env, expand, lint, and module-artifacts
 - `src/value`: runtime value types shared by evaluator and tests
+- `src/ast`: stable public AST helper API (`AstApi`) for macro authors; wraps `__ast_op__` primitive
+- `src/stdlib`: kernel standard library shipped as XML source (`stdlib.xml`)
+- `src/tooling`: CLI-facing utilities — REPL (`repl.ts`), run driver (`run.ts`), formatter (`format.ts`), diagnostic printer (`diagnostics.ts`), JS bridge (`js.ts`)
 - `src/utils`: shared low-level helpers such as source span tracking
 
 Most directories keep tests beside implementation files. When changing behavior, start with the nearest `*.test.ts`.
@@ -54,10 +57,11 @@ Current entrypoints:
 - `src/parser/index.ts`: `parseXml()`
 - `src/qast/lower.ts`: `lowerFile()`
 - `src/validate/index.ts`: `validateQast()`
-- `src/eval/index.ts`: `evaluate()` and compile-context helpers
-- `src/normalize/index.ts`: `normalizeQast()`
+- `src/eval/index.ts`: re-exports from `evaluator.ts`, `runtime.ts`, `quote.ts`, `js-helpers.ts` — `evaluate()`, `makeCompileCtx()`, `makeRuntimeCtx()`, runtime execution helpers
+- `src/env/index.ts`: re-exports from `hygiene.ts`, `frames.ts`, `values.ts`, `callables.ts`, `modules.ts`, `context.ts` — `emptyEnv()`, `makeFrame()`, lookup helpers
+- `src/normalize/index.ts`: `normalizeQast()` — re-exports code-surface canonicalizers
 - `src/ir/lower.ts`: IR lowering
-- `src/pipeline/index.ts`: `compileSource()`
+- `src/pipeline/index.ts`: `compileSource()`, `compileSources()`, `printPipelineArtifact()`
 
 If you are unsure where a task belongs, trace it through `src/pipeline/index.ts` first, then drop into the owning stage.
 
